@@ -1,0 +1,23 @@
+name: Sync Kiwoom Portfolio
+
+on:
+  schedule:
+    - cron: '20 21 * * *' # 매일 06:20 KST
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sync Kiwoom holdings to Supabase
+        env:
+          KIWOOM_ISA_APP_KEY: ${{ secrets.KIWOOM_ISA_APP_KEY }}
+          KIWOOM_ISA_SECRET_KEY: ${{ secrets.KIWOOM_ISA_SECRET_KEY }}
+          KIWOOM_US_APP_KEY: ${{ secrets.KIWOOM_US_APP_KEY }}
+          KIWOOM_US_SECRET_KEY: ${{ secrets.KIWOOM_US_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 scripts/sync_kiwoom.py
