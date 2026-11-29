@@ -16,7 +16,7 @@ let cooldownInterval = null;
 let currentArchiveCategory = "ALL";
 let currentArchiveSort = "desc";
 let archiveCardSlideIdx = {};
-let lightboxState = { images: [], index: 0, title: "", meta: "" };
+let lightboxState = { images: [], index: 0, title: "", meta: "", desc: "" };
 
 const ARCHIVE_CATEGORY_META = {
   TRAVEL:     { label: "여행",          tag: "TRAVEL" },
@@ -80,14 +80,12 @@ async function trackAndRenderSiteVisits() {
   };
 
   try {
-    // 봇이거나 오늘 이미 카운트된 경우 읽기 전용 조회만 수행
     if (isBot || alreadyCountedToday) {
       const { data, error } = await sb.rpc("get_site_visits");
       if (!error) renderCount(Array.isArray(data) ? data[0] : data);
       return;
     }
 
-    // 실제 사용자 체류 확인 (1.5초 후 화면이 보이는 상태일 때만 1회 카운트)
     setTimeout(async () => {
       if (document.visibilityState !== "visible") return;
       try {
@@ -720,7 +718,6 @@ async function compressArchiveImage(file, maxDim = 2048, quality = 0.85) {
         const ctx = canvas.getContext("2d");
         ctx.drawImage(img, 0, 0, w, h);
 
-        // Prefer WebP; if browser falls back to PNG (older iOS Safari), encode as JPEG
         let blob = await encodeCanvasBlob(canvas, "image/webp", quality);
         let outType = "image/webp";
         let outExt = "webp";
@@ -731,7 +728,6 @@ async function compressArchiveImage(file, maxDim = 2048, quality = 0.85) {
           outExt = "jpg";
         }
 
-        // Second pass if still over 3.8MB (Vercel 4.5MB safety margin)
         if (blob && blob.size > 3.8 * 1024 * 1024) {
           const scale = 1600 / Math.max(w, h);
           if (scale < 1) {
@@ -974,7 +970,8 @@ function openArchiveLightbox(id) {
     images: imgs,
     index: startIdx,
     title: item.title || "",
-    meta: `${recordDate} · ${catLabel}${loc ? ` · ${loc}` : ""}`
+    meta: `${recordDate} · ${catLabel}${loc ? ` · ${loc}` : ""}`,
+    desc: (item.description || "").trim()
   };
 
   renderArchiveLightbox();
@@ -982,16 +979,21 @@ function openArchiveLightbox(id) {
 }
 
 function renderArchiveLightbox() {
-  const { images, index, title, meta } = lightboxState;
+  const { images, index, title, meta, desc } = lightboxState;
   const imgEl = document.getElementById("lb-img");
   const titleEl = document.getElementById("lb-title");
   const metaEl = document.getElementById("lb-meta");
+  const descEl = document.getElementById("lb-desc");
   const prevBtn = document.getElementById("lb-prev");
   const nextBtn = document.getElementById("lb-next");
 
   if (imgEl) imgEl.src = images[index] || "";
   if (titleEl) titleEl.innerText = title;
   if (metaEl) metaEl.innerText = `${meta}${images.length > 1 ? ` (${index + 1} / ${images.length})` : ""}`;
+  if (descEl) {
+    descEl.innerText = desc || "";
+    descEl.style.display = desc ? "block" : "none";
+  }
   if (prevBtn) prevBtn.style.display = images.length > 1 ? "flex" : "none";
   if (nextBtn) nextBtn.style.display = images.length > 1 ? "flex" : "none";
 }
@@ -1014,6 +1016,23 @@ document.addEventListener("keydown", e => {
   if (e.key === "ArrowLeft") stepArchiveLightbox(-1);
   if (e.key === "ArrowRight") stepArchiveLightbox(1);
 });
+
+// 라이트박스 모바일 좌우 스와이프 지원
+let lbTouchStartX = null;
+document.addEventListener("touchstart", e => {
+  const stage = e.target.closest && e.target.closest(".arc-lightbox-stage");
+  if (!stage || e.touches.length !== 1) return;
+  lbTouchStartX = e.touches[0].clientX;
+}, { passive: true });
+
+document.addEventListener("touchend", e => {
+  if (lbTouchStartX === null || !e.changedTouches.length) return;
+  const dx = e.changedTouches[0].clientX - lbTouchStartX;
+  lbTouchStartX = null;
+  if (Math.abs(dx) > 45) {
+    stepArchiveLightbox(dx < 0 ? 1 : -1);
+  }
+}, { passive: true });
 
 async function publishArchive() {
   if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
