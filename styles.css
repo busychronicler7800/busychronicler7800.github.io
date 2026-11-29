@@ -1093,6 +1093,10 @@ select:focus {
   z-index: 1;
 }
 
+#fp-map.fp-map-osm .leaflet-tile-pane {
+  filter: grayscale(100%) invert(100%) brightness(72%) contrast(88%);
+}
+
 .fp-cluster-wrap {
   background: transparent;
   border: none;
