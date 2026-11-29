@@ -1909,3 +1909,61 @@ html, body {
     text-align: center;
   }
 }
+
+/* =========================================================
+   MOBILE HEADER COMPACT FIX & 3D TOUCH LOCK
+   ========================================================= */
+@media (max-width: 768px) {
+  header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand status"
+      "nav nav";
+    align-items: center;
+    padding: 10px 12px 8px;
+    row-gap: 7px;
+    column-gap: 8px;
+  }
+
+  .brand {
+    grid-area: brand;
+    font-size: 0.84rem;
+    letter-spacing: 0.09em;
+    white-space: nowrap;
+  }
+
+  .header-status {
+    grid-area: status;
+    font-size: 0.62rem;
+    text-align: right;
+    max-width: 145px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  header nav {
+    grid-area: nav;
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 10px;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  header nav .nav-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    font-size: 0.64rem;
+    letter-spacing: 0.03em;
+    padding: 3px 0;
+  }
+
+  #anatomy-stage {
+    touch-action: none;
+  }
+}
