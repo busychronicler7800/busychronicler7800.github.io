@@ -661,30 +661,19 @@ select:focus {
   border: 1px solid var(--line);
   background: var(--bg);
   padding: 22px 24px;
-  border-top: 2px solid #334155;
 }
-
-.brief-card--strategy { border-top-color: #a78bfa; }
-.brief-card--market   { border-top-color: #38bdf8; }
-.brief-card--news     { border-top-color: #34d399; }
-.brief-card--exhibition { border-top-color: #fbbf24; }
 
 .brief-card h3 {
-  font-size: 0.84rem;
-  letter-spacing: 0.1em;
-  color: #f8fafc;
+  font-size: 0.82rem;
+  letter-spacing: 0.12em;
+  color: #ffffff;
   padding-bottom: 12px;
   margin-bottom: 16px;
-  border-bottom: 1px solid #1e293b;
+  border-bottom: 1px solid #222222;
 }
 
-.brief-card--strategy h3   { color: #c4b5fd; }
-.brief-card--market h3     { color: #7dd3fc; }
-.brief-card--news h3       { color: #6ee7b7; }
-.brief-card--exhibition h3 { color: #fcd34d; }
-
 .brief-text {
-  font-size: 0.9rem;
+  font-size: 0.89rem;
   color: #d4d4d8;
   white-space: normal;
   line-height: 1.75;
@@ -802,7 +791,7 @@ select:focus {
 }
 
 .log-detail-block {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
 .log-detail-block:last-child {
@@ -810,21 +799,21 @@ select:focus {
 }
 
 .log-detail-block h3 {
-  font-size: 0.8rem;
-  color: #93c5fd;
+  font-size: 0.78rem;
+  color: #f4f4f5;
   padding-bottom: 8px;
   margin-bottom: 12px;
-  border-bottom: 1px solid #1e293b;
+  border-bottom: 1px solid #222222;
 }
 
 .log-detail-content {
-  font-size: 0.9rem;
+  font-size: 0.89rem;
   color: #d4d4d8;
   white-space: normal;
   line-height: 1.75;
 }
 
-/* 05. REPORT RICH FORMATTER & KOREAN MARKET COLORS */
+/* 05. REPORT MONOCHROME HIERARCHY + SUBTLE SEMANTIC COLORS */
 .rf-body {
   display: flex;
   flex-direction: column;
@@ -832,7 +821,7 @@ select:focus {
 }
 
 .rf-spacer {
-  height: 8px;
+  height: 10px;
 }
 
 .rf-empty {
@@ -840,48 +829,51 @@ select:focus {
   font-size: 0.85rem;
 }
 
+/* 기준·안내 배너 (※) — 은은한 웜그레이 포인트 */
 .rf-notice {
-  background: rgba(251, 191, 36, 0.08);
-  border: 1px solid rgba(251, 191, 36, 0.32);
-  border-left: 3px solid #fbbf24;
-  color: #fde68a;
-  padding: 10px 14px;
-  font-size: 0.84rem;
+  background: rgba(217, 190, 130, 0.04);
+  border: 1px solid #27272a;
+  border-left: 2px solid #b59d6b;
+  color: #d6cbb2;
+  padding: 9px 13px;
+  font-size: 0.82rem;
   line-height: 1.6;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
+/* [소제목] — 순수 화이트 볼드 + 얇은 좌측 화이트 바 */
 .rf-heading {
-  font-size: 0.96rem;
+  font-size: 0.94rem;
   font-weight: 700;
-  color: #7dd3fc;
-  border-left: 3px solid #38bdf8;
-  padding: 3px 0 3px 10px;
-  margin-top: 12px;
+  color: #ffffff;
+  border-left: 2px solid #e4e4e7;
+  padding: 2px 0 2px 10px;
+  margin-top: 14px;
   margin-bottom: 4px;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
 }
 
 .rf-body > .rf-heading:first-child {
   margin-top: 2px;
 }
 
+/* • 주요 항목 & 1. 번호 항목 */
 .rf-bullet,
 .rf-numbered {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 5px;
 }
 
 .rf-dot {
-  color: #38bdf8;
+  color: #a1a1aa;
   font-weight: 700;
   flex-shrink: 0;
 }
 
 .rf-num {
-  color: #c4b5fd;
+  color: #d4d4d8;
   font-weight: 700;
   min-width: 18px;
   flex-shrink: 0;
@@ -889,7 +881,7 @@ select:focus {
 
 .rf-lead,
 .rf-strong {
-  color: #f8fafc;
+  color: #ffffff;
   font-weight: 700;
 }
 
@@ -898,43 +890,45 @@ select:focus {
 }
 
 .rf-news-head {
-  margin-top: 8px;
+  margin-top: 9px;
 }
 
+/* - 하위 항목 */
 .rf-sub {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   padding-left: 16px;
-  color: #cbd5e1;
-  font-size: 0.87rem;
+  color: #a1a1aa;
+  font-size: 0.86rem;
 }
 
 .rf-dash {
-  color: #64748b;
+  color: #52525b;
   flex-shrink: 0;
 }
 
 .rf-key {
-  color: #f1f5f9;
+  color: #e4e4e7;
   font-weight: 600;
 }
 
+/* → 해석 / 인사이트 — 모노크롬 좌측 라인 + 미세한 명암 */
 .rf-insight {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   margin: 2px 0 6px 14px;
-  padding: 8px 12px;
-  background: rgba(56, 189, 248, 0.06);
-  border-left: 2px solid #38bdf8;
-  color: #bae6fd;
-  font-size: 0.86rem;
+  padding: 7px 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border-left: 2px solid #52525b;
+  color: #d4d4d8;
+  font-size: 0.85rem;
   line-height: 1.65;
 }
 
 .rf-arrow {
-  color: #38bdf8;
+  color: #a1a1aa;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -943,48 +937,50 @@ select:focus {
   color: #d4d4d8;
 }
 
+/* 뉴스 카테고리 배지 — 저채도 은은한 색감 */
 .rf-tag {
   display: inline-block;
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 1px 7px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 1px 6px;
   margin-right: 7px;
-  border-radius: 3px;
+  border-radius: 2px;
   vertical-align: 1px;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
 }
 
 .rf-tag-econ {
-  background: rgba(52, 211, 153, 0.16);
-  color: #6ee7b7;
-  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: rgba(147, 197, 171, 0.08);
+  color: #93c5ab;
+  border: 1px solid rgba(147, 197, 171, 0.32);
 }
 
 .rf-tag-it {
-  background: rgba(167, 139, 250, 0.16);
-  color: #c4b5fd;
-  border: 1px solid rgba(167, 139, 250, 0.45);
+  background: rgba(183, 169, 223, 0.08);
+  color: #b7a9df;
+  border: 1px solid rgba(183, 169, 223, 0.32);
 }
 
 .rf-tag-pol {
-  background: rgba(251, 191, 36, 0.16);
-  color: #fcd34d;
-  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(217, 190, 130, 0.08);
+  color: #d9be82;
+  border: 1px solid rgba(217, 190, 130, 0.32);
 }
 
 .rf-tag-world {
-  background: rgba(56, 189, 248, 0.16);
-  color: #7dd3fc;
-  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(141, 185, 216, 0.08);
+  color: #8db9d8;
+  border: 1px solid rgba(141, 185, 216, 0.32);
 }
 
+/* 한국식 등락률 — 저채도 로즈레드(상승) / 슬레이트블루(하락) */
 .rf-up {
-  color: #f87171;
+  color: #e58585;
   font-weight: 700;
 }
 
 .rf-down {
-  color: #60a5fa;
+  color: #82a9db;
   font-weight: 700;
 }
 
