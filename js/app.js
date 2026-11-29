@@ -52,32 +52,60 @@ function escapeHtml(str) {
 }
 
 // =========================================================
-// SITE VISITOR COUNTER (TODAY / TOTAL IN FOOTER)
+// SITE VISITOR COUNTER (BOT-FILTERED TODAY / TOTAL)
 // =========================================================
+function isLikelyBotVisitor() {
+  const ua = (navigator.userAgent || "").toLowerCase();
+  if (navigator.webdriver) return true;
+  if (!ua) return true;
+  return /bot|crawl|spider|slurp|mediapartners|headless|lighthouse|pingdom|uptime|kakaotalk|facebookexternalhit|twitterbot|slackbot|discordbot|whatsapp|telegrambot|preview|curl|wget|python-requests/.test(ua);
+}
+
 async function trackAndRenderSiteVisits() {
   const counterEl = document.getElementById("footer-visit-counter");
   if (!counterEl) return;
 
   const today = getTodayKST();
   const storageKey = "bc7800_last_visit_kst";
-  const alreadyCountedToday = localStorage.getItem(storageKey) === today;
+  const alreadyCountedToday =
+    localStorage.getItem(storageKey) === today ||
+    sessionStorage.getItem(storageKey) === today;
+  const isBot = isLikelyBotVisitor();
+
+  const renderCount = row => {
+    if (!row) return;
+    const todayCnt = Number(row.today_count || 0).toLocaleString("ko-KR");
+    const totalCnt = Number(row.total_count || 0).toLocaleString("ko-KR");
+    counterEl.innerText = `TODAY ${todayCnt} · TOTAL ${totalCnt}`;
+  };
 
   try {
-    const rpcName = alreadyCountedToday ? "get_site_visits" : "increment_site_visit";
-    const { data, error } = await sb.rpc(rpcName);
-    if (error) {
-      console.error("Visit counter error:", error.message);
+    // 봇이거나 오늘 이미 카운트된 경우 읽기 전용 조회만 수행
+    if (isBot || alreadyCountedToday) {
+      const { data, error } = await sb.rpc("get_site_visits");
+      if (!error) renderCount(Array.isArray(data) ? data[0] : data);
       return;
     }
-    const row = Array.isArray(data) ? data[0] : data;
-    if (row) {
-      if (!alreadyCountedToday) {
-        localStorage.setItem(storageKey, today);
+
+    // 실제 사용자 체류 확인 (1.5초 후 화면이 보이는 상태일 때만 1회 카운트)
+    setTimeout(async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const { data, error } = await sb.rpc("increment_site_visit");
+        if (error) {
+          console.error("Visit counter error:", error.message);
+          return;
+        }
+        const row = Array.isArray(data) ? data[0] : data;
+        if (row) {
+          localStorage.setItem(storageKey, today);
+          sessionStorage.setItem(storageKey, today);
+          renderCount(row);
+        }
+      } catch (e) {
+        console.error("Visit counter increment exception:", e);
       }
-      const todayCnt = Number(row.today_count || 0).toLocaleString("ko-KR");
-      const totalCnt = Number(row.total_count || 0).toLocaleString("ko-KR");
-      counterEl.innerText = `TODAY ${todayCnt} · TOTAL ${totalCnt}`;
-    }
+    }, 1500);
   } catch (e) {
     console.error("Visit counter exception:", e);
   }
@@ -1314,7 +1342,7 @@ async function deleteGuestbook(id) {
 }
 
 // =========================================================
-// INITIALIZE ON LOAD
+// INITIALIZE ON LOAD & MOBILE ORIENTATION RECOVERY
 // =========================================================
 window.addEventListener("DOMContentLoaded", async () => {
   initAnatomyEngine();
@@ -1326,3 +1354,21 @@ window.addEventListener("DOMContentLoaded", async () => {
   loadArchives();
   loadGuestbook();
 });
+
+let viewportRecoverTimer = null;
+function recoverViewportAfterRotate() {
+  if (viewportRecoverTimer) clearTimeout(viewportRecoverTimer);
+  viewportRecoverTimer = setTimeout(() => {
+    document.documentElement.scrollLeft = 0;
+    document.body.scrollLeft = 0;
+    if (typeof resizeAnatomyViewport === "function") {
+      resizeAnatomyViewport();
+    }
+    if (typeof fpMap !== "undefined" && fpMap) {
+      fpMap.invalidateSize();
+    }
+  }, 260);
+}
+
+window.addEventListener("orientationchange", recoverViewportAfterRotate);
+window.addEventListener("resize", recoverViewportAfterRotate);
