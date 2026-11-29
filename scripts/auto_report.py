@@ -59,10 +59,10 @@ METNO_SYMBOL_KO = {
 }
 
 DEFAULT_ROADMAP_CONTEXT = """[프로젝트 현재 기반 및 예정 로드맵]
-- 완료 기반: busychronicler7800.github.io(커스텀 도메인 미보유) 5개 모듈 분리, PC·모바일 간 Supabase DB 읽음 동기화(날짜 단일 키 YYYY-MM-DD)·점멸 알림 점, cron-job.org 정시 트리거 + GitHub Actions + Gemini 4 Hydrogen 무료 자동 적재 파이프라인(생성 모델 표시·3중 날씨 폴백·심야 작업 이월 반영).
+- 완료 기반: busychronicler7800.github.io(커스텀 도메인 미보유) 5개 모듈 분리, PC·모바일 간 Supabase DB 읽음 동기화(날짜 단일 키 YYYY-MM-DD)·점멸 알림 점, cron-job.org 정시 트리거 + GitHub Actions + Gemini 4 Hydrogen 무료 자동 적재 파이프라인(생성 모델 표시·3중 날씨 폴백·심야 작업 이월 반영), 키움증권 REST API 잔고 자동 동기화(오라클 클라우드 오사카 고정 IP Self-Hosted Runner로 국내 ISA·미국 위탁 계좌 매일 06:20 KST portfolio_holdings 자동 갱신).
 - 다음 예정 작업:
   1) 3단계 구글 타임라인 지도 탭 신설: 스마트폰 타임라인 JSON 일괄 업로드 파서 및 관리자 전용 Leaflet.js 모노크롬 이동거리 지도 구현.
-  2) 2단계 B-2 키움증권 잔고 자동화: 현재 키움증권 미연동(연동 대기) 상태. 국내 중개형 ISA REST API 연동 + 해외 위탁 체결 메일(Gmail) 파싱으로 portfolio_holdings 자동 갱신.
+  2) 4단계 02. ARCHIVE 탭 개편: 사진 다중 선택 일괄 업로드, 필터·관리 기능 보완 및 갤러리 디자인 고도화.
 - 궁극적 목표 (모든 리포트에서 지속 발전 방향 제시):
   동일한 리포트 1본을 [리포트 자동 제작 → 웹사이트 자동 게시(가독성 고도화) → 아이폰/아이패드 앱 푸시 알림(클릭 시 바로 리포트 열람)]으로 단일 통합하는 파이프라인 구축."""
 
@@ -87,7 +87,82 @@ def sb_upsert(table: str, conflict_col: str, payload: dict) -> None:
         raise RuntimeError(f"Supabase UPSERT failed [{table}] ({r.status_code}): {r.text}")
 
 
-def build_dynamic_context() -> str:
+def fetch_recent_github_commits(limit: int = 12) -> list:
+    headers = {"Accept": "application/vnd.github+json"}
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    try:
+        r = requests.get(
+            f"https://api.github.com/repos/{GITHUB_REPO}/commits",
+            headers=headers,
+            params={"per_page": limit},
+            timeout=20,
+        )
+        if r.status_code != 200:
+            return []
+        entries = []
+        for item in r.json():
+            msg = item.get("commit", {}).get("message", "").splitlines()[0]
+            ts_raw = item.get("commit", {}).get("author", {}).get("date", "")
+            if not ts_raw:
+                continue
+            dt_kst = datetime.fromisoformat(ts_raw.replace("Z", "+00:00")).astimezone(KST)
+            entries.append(f"- [{dt_kst.strftime('%Y-%m-%d %H:%M')}] {msg}")
+        return entries
+    except Exception as e:
+        print(f"[WARN] recent github commits fetch failed: {e}")
+        return []
+
+
+def build_recent_work_context(include_commits: bool = True) -> str:
+    sections = []
+
+    try:
+        logs = sb_select(
+            "work_logs",
+            {
+                "select": "log_date,title,status_type,completed_summary,active_pipelines",
+                "order": "log_date.desc",
+                "limit": 3,
+            },
+        )
+        if logs:
+            lines = []
+            for log in logs:
+                summary = (log.get("completed_summary") or "").strip().replace("\r\n", "\n")
+                if len(summary) > 350:
+                    summary = summary[:350] + "..."
+                lines.append(
+                    f"- [{log.get('log_date')}] {log.get('title')} ({log.get('status_type')})\n"
+                    f"  요약: {summary}"
+                )
+            sections.append(
+                "[최근 완료된 작업 일지 (work_logs — report_config보다 우선하는 최신 사실)]\n"
+                + "\n".join(lines)
+            )
+    except Exception as e:
+        print(f"[WARN] recent work_logs fetch failed: {e}")
+
+    if include_commits:
+        recent_commits = fetch_recent_github_commits(limit=12)
+        if recent_commits:
+            sections.append(
+                "[최근 GitHub 커밋 내역 (실시간 반영 — 작업 일지에 아직 반영 전인 최신 변경 포함)]\n"
+                + "\n".join(recent_commits)
+            )
+
+    if sections:
+        sections.append(
+            "[컨텍스트 충돌 시 우선순위 규칙]\n"
+            "- 위 [최근 완료된 작업 일지] 또는 [최근 GitHub 커밋 내역]에 이미 구축·완료된 것으로 확인되는 기능(예: 키움증권 API 연동 등)은 "
+            "report_config의 예정 작업에 남아 있더라도 완료된 현재 기반으로 서술하라."
+        )
+
+    return "\n\n".join(sections)
+
+
+def build_dynamic_context(include_recent_activity: bool = True) -> str:
+    base_context = DEFAULT_ROADMAP_CONTEXT
     try:
         rows = sb_select(
             "report_config",
@@ -97,12 +172,53 @@ def build_dynamic_context() -> str:
             roadmap = (rows[0].get("roadmap_context") or "").strip() or DEFAULT_ROADMAP_CONTEXT
             extra = (rows[0].get("extra_instructions") or "").strip()
             print("[OK] Loaded report_config from Supabase")
-            if extra:
-                return f"{roadmap}\n\n[관리자 실시간 추가 지침 (웹사이트 report_config)]\n{extra}"
-            return roadmap
+            base_context = (
+                f"{roadmap}\n\n[관리자 실시간 추가 지침 (웹사이트 report_config)]\n{extra}"
+                if extra
+                else roadmap
+            )
     except Exception as e:
         print(f"[WARN] report_config fetch failed, using default: {e}")
-    return DEFAULT_ROADMAP_CONTEXT
+
+    recent_work = build_recent_work_context(include_commits=include_recent_activity)
+    return f"{base_context}\n\n{recent_work}" if recent_work else base_context
+
+
+def build_portfolio_sync_status(holdings_rows: list, now_kst: datetime) -> dict:
+    latest_dt = None
+    for row in holdings_rows:
+        ts_raw = row.get("updated_at")
+        if not ts_raw:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00")).astimezone(KST)
+            if latest_dt is None or dt > latest_dt:
+                latest_dt = dt
+        except Exception:
+            continue
+
+    if latest_dt is None:
+        return {
+            "is_fresh": False,
+            "label": "Supabase 저장 잔고(동기화 시각 미확인) × 최신 종가·환율 자동 산출",
+            "notice": "※ 안내: 포트폴리오 동기화 시각이 확인되지 않아 마지막 저장 잔고 × 최신 종가·환율 기준으로 산출되었습니다.",
+        }
+
+    age_hours = (now_kst - latest_dt).total_seconds() / 3600.0
+    ts_str = latest_dt.strftime("%Y-%m-%d %H:%M KST")
+
+    if age_hours <= 36:
+        return {
+            "is_fresh": True,
+            "label": f"키움증권 REST API 자동 동기화 실계좌 잔고 ({ts_str}) × 최신 종가·환율 자동 산출",
+            "notice": f"※ 기준: 키움증권 REST API 자동 동기화 실계좌 잔고({ts_str}) × 최신 종가·환율 자동 산출 기준입니다.",
+        }
+
+    return {
+        "is_fresh": False,
+        "label": f"키움증권 마지막 동기화 잔고 ({ts_str}, 약 {int(age_hours)}시간 전) × 최신 종가·환율 자동 산출",
+        "notice": f"※ 안내: 키움증권 API 마지막 동기화({ts_str}) 이후 {int(age_hours)}시간 경과 — 마지막 동기화 잔고 × 최신 종가·환율 기준입니다.",
+    }
 
 
 def fetch_quote(symbol: str) -> dict:
@@ -351,7 +467,7 @@ def run_morning_brief():
     today_str = now_kst.strftime("%Y-%m-%d")
     weekday_ko = WEEKDAYS_KO[now_kst.weekday()]
     is_monday = now_kst.weekday() == 0
-    dynamic_context = build_dynamic_context()
+    dynamic_context = build_dynamic_context(include_recent_activity=True)
 
     macro_tickers = {
         "S&P 500": "^GSPC",
@@ -367,6 +483,8 @@ def run_morning_brief():
     usdkrw = macro["USD/KRW"]["price"] or 1350.0
 
     holdings_rows = sb_select("portfolio_holdings", {"select": "*"})
+    sync_status = build_portfolio_sync_status(holdings_rows, now_kst)
+
     total_buy, total_eval = 0.0, 0.0
     us_buy, us_eval = 0.0, 0.0
     kr_buy, kr_eval = 0.0, 0.0
@@ -415,6 +533,9 @@ def run_morning_brief():
         h["weight_pct"] = round((h["eval_krw"] / total_eval * 100.0), 1) if total_eval > 0 else 0.0
 
     holding_details.sort(key=lambda x: x["eval_krw"], reverse=True)
+    us_names = [h["ticker"] for h in holding_details if h["account_type"] == "US"]
+    kr_names = [h["ticker"] for h in holding_details if h["account_type"] != "US"]
+
     total_pnl = total_eval - total_buy
     total_ret = (total_pnl / total_buy * 100.0) if total_buy else 0.0
     us_ret = ((us_eval - us_buy) / us_buy * 100.0) if us_buy else 0.0
@@ -479,7 +600,11 @@ def run_morning_brief():
 [확정 거시 지수 데이터 (Yahoo Finance)]
 {json.dumps(macro, ensure_ascii=False, indent=2)}
 
-[확정 포트폴리오 평가 현황 (키움증권 API 미연동 — Supabase 기준 수량 × 최신 종가·환율 자동 산출)]
+[실시간 계좌 동기화 상태]
+- 데이터 출처: {sync_status["label"]}
+- market_summary 맨 첫 줄에 반드시 그대로 표기할 기준 문구: {sync_status["notice"]}
+
+[확정 포트폴리오 평가 현황 ({sync_status["label"]})]
 - 총 매입원금: {round(total_buy):,}원 / 총 평가금액: {round(total_eval):,}원 / 평가손익: {round(total_pnl):+,}원 ({total_ret:+.2f}%)
 - 해외 위탁종합: 평가 {round(us_eval):,}원 ({us_ret:+.2f}%)
 - 국내 중개형 ISA: 평가 {round(kr_eval):,}원 ({kr_ret:+.2f}%)
@@ -500,15 +625,16 @@ def run_morning_brief():
 2. 마크다운 기호(**, ##)를 절대 쓰지 말고, 웹사이트 모노크롬 텍스트 스타일([소제목], • 불릿, - 하위 항목, → 해석)을 사용하라.
 3. headline: "{today_str} ({weekday_ko}) 07:00 모닝 브리핑 — 핵심 시장·프로젝트 테마 한 줄 요약"
 4. dev_strategy (최소 12~16줄, 구체적 기술 실행안 중심):
-   - [A. 현재 운영 인프라 및 예정 실행 계획·준비사항]: 위 실시간 로드맵(report_config)에 적힌 다음 예정 작업과 사전 준비 체크리스트 정리.
-   - [B. 궁극적 목표 로드맵 (단일 리포트 → 웹 게시 → 아이폰/아이패드 푸시)]: 동일한 리포트 1본을 웹사이트에 고가독성으로 게시하고 iOS/iPadOS(홈 화면 PWA 웹 푸시 vs Discord/ntfy 등)로 즉시 알림 받아 열람하는 구체적 아키텍처 및 UI 가독성 개선 아이디어 제시.
+  - [A. 현재 운영 인프라 및 예정 실행 계획·준비사항]: [최근 완료된 작업 일지]와 [최근 GitHub 커밋 내역]을 최우선 최신 사실로 반영해 현재 완료 기반을 정확히 기술하고, 남은 다음 예정 작업과 사전 준비 체크리스트를 정리.
+  - [B. 궁극적 목표 로드맵 (단일 리포트 → 웹 게시 → 아이폰/아이패드 푸시)]: 동일한 리포트 1본을 웹사이트에 고가독성으로 게시하고 iOS/iPadOS(홈 화면 PWA 웹 푸시 vs Discord/ntfy 등)로 즉시 알림 받아 열람하는 구체적 아키텍처 및 UI 가독성 개선 아이디어 제시.
 5. market_summary (가장 상세하게 작성, 최소 18~25줄):
-   - [1. 한·미 주요 지수 및 거시 환경]: 8개 확정 지표(S&P500, 나스닥, 다우, 미 국채 10년물, VIX, 코스피, 코스닥, 원/달러)를 빠짐없이 수치·등락률·기준일과 함께 정리하고, 수집된 뉴스 헤드라인과 연결한 시장 배경 코멘트 2~3문장 작성.
-   - [2. 보유 6종목별 정밀 분석]: 해외 위탁(GOOGL, QLD, JEPQ)과 국내 ISA(TIME 나스닥100, KODEX S&P500, KODEX 배당커버드콜) 6종목 모두 각각에 대해 보유 주수, 비중(%), 최신 종가(일간 등락률), 평가금액(평가손익·누적 수익률)을 적고, 바로 아래 `→` 기호로 해당 종목의 성격에 맞는 구체적 흐름 분석을 1~2문장씩 작성.
-   - [3. 포트폴리오 리스크 및 운용 체크포인트]: 현재 레버리지·기술주 집중도와 환율·변동성(VIX)을 근거로 오늘 장 대응 원칙 2~3가지 제시.
+  - 맨 첫 줄에 위 [실시간 계좌 동기화 상태]의 지정 기준 문구를 그대로 적고, "키움증권 API 연동 전까지는" 같은 과거 임시 문구는 절대 쓰지 마라.
+  - [1. 한·미 주요 지수 및 거시 환경]: 8개 확정 지표(S&P500, 나스닥, 다우, 미 국채 10년물, VIX, 코스피, 코스닥, 원/달러)를 빠짐없이 수치·등락률·기준일과 함께 정리하고, 수집된 뉴스 헤드라인과 연결한 시장 배경 코멘트 2~3문장 작성.
+  - [2. 보유 {len(holding_details)}종목별 정밀 분석]: 해외 위탁({", ".join(us_names) if us_names else "없음"})과 국내 ISA({", ".join(kr_names) if kr_names else "없음"}) 등 위 확정 포트폴리오 JSON의 보유 종목 전체({len(holding_details)}종목) 각각에 대해 보유 주수, 비중(%), 최신 종가(일간 등락률), 평가금액(평가손익·누적 수익률)을 적고, 바로 아래 `→` 기호로 해당 종목의 성격에 맞는 구체적 흐름 분석을 1~2문장씩 작성.
+  - [3. 포트폴리오 리스크 및 운용 체크포인트]: 현재 레버리지·기술주·원자재(금 등) 비중과 환율·변동성(VIX)을 근거로 오늘 장 대응 원칙 2~3가지 제시.
 6. news_weather (최소 8~10줄):
-   - [지난 24시간 주요 경제·IT 뉴스]: 위 RSS 헤드라인 중 영향력이 큰 4건을 선정해 사건 요약과 시장·기술 시사점을 각각 2줄 이상 정리.
-   - [경기도 평택시 오늘의 날씨 예보 ({today_str} {weekday_ko})]: 위 날씨 JSON 수치를 반영해 최저·최고 기온, 일교차, 강수확률, 날씨 상태 및 옷차림 한 줄 팁.
+  - [지난 24시간 주요 경제·IT 뉴스]: 위 RSS 헤드라인 중 영향력이 큰 4건을 선정해 사건 요약과 시장·기술 시사점을 각각 2줄 이상 정리.
+  - [경기도 평택시 오늘의 날씨 예보 ({today_str} {weekday_ko})]: 위 날씨 JSON 수치를 반영해 최저·최고 기온, 일교차, 강수확률, 날씨 상태 및 옷차림 한 줄 팁.
 7. exhibition_picks: {exhibition_rule}
 """
 
@@ -538,7 +664,7 @@ def run_daily_review():
     target_str = target_dt.strftime("%Y-%m-%d")
     prev_str = prev_dt.strftime("%Y-%m-%d")
     weekday_ko = WEEKDAYS_KO[target_dt.weekday()]
-    dynamic_context = build_dynamic_context()
+    dynamic_context = build_dynamic_context(include_recent_activity=False)
 
     commit_data = fetch_github_commits_window(target_dt, cutoff_hour=2)
     recent_reviews = sb_select("daily_reviews", {"select": "review_date,headline,next_priorities", "order": "review_date.desc", "limit": 2})
@@ -581,7 +707,7 @@ def run_daily_review():
 4. 커밋 총 건수가 0건이면 작업을 지어내지 말고, 휴무·점검일 기준으로 시스템 안정성과 다음 단계 준비사항 중심으로 작성하라.
 5. 심야 연장 커밋(섹션 2)이 있으면 자정 넘긴 새벽 작업까지 {target_str} 성과에 빠짐없이 통합 기록하라.
 6. 직전 날 새벽 이월 커밋(섹션 3)이 있으면 지정된 안내 문구와 함께 별도 항목으로 반드시 첨부하라.
-7. next_priorities에는 위 실시간 로드맵(report_config)의 다음 예정 작업, 사전 준비 체크리스트, 그리고 궁극적 목표 실행 단계를 구체적으로 반영하라.
+7. next_priorities에는 이미 완료된 커밋·작업 일지 항목을 제외하고, 남은 예정 작업과 사전 준비 체크리스트, 그리고 궁극적 목표 실행 단계를 구체적으로 반영하라.
 """
 
     result, used_model = call_gemini_json(prompt)
@@ -607,7 +733,7 @@ def run_work_log():
     target_str = target_dt.strftime("%Y-%m-%d")
     prev_str = prev_dt.strftime("%Y-%m-%d")
     weekday_ko = WEEKDAYS_KO[target_dt.weekday()]
-    dynamic_context = build_dynamic_context()
+    dynamic_context = build_dynamic_context(include_recent_activity=False)
 
     commit_data = fetch_github_commits_window(target_dt, cutoff_hour=3)
     status_type = "ACTIVE" if commit_data["total_count"] > 0 else "REST"
@@ -653,7 +779,7 @@ def run_work_log():
 2. 마크다운 기호(**, ##)를 쓰지 말고 • 불릿과 번호(1., 2.)로 정리하라.
 3. title은 1줄 핵심 제목(날짜 제외), tools는 문자열 배열(예: ["GitHub Actions", "Supabase", "Gemini API"])로 반환하라.
 4. completed_summary는 "• {target_str} ({weekday_ko}) 완료 작업 요약"으로 시작하고, 심야 연장 커밋까지 빠짐없이 포함하라. 커밋이 0건이면 휴무일 점검 내용으로 솔직하게 작성하라. 직전 날 새벽 이월 커밋이 있으면 지정 문구와 함께 반드시 별도 첨부하라.
-5. active_pipelines는 가동 중인 파이프라인(busychronicler7800.github.io, Supabase, cron-job.org + GitHub Actions 자동 리포트, 항공권 트래커)과 최근 포트폴리오 평가 현황을 정리하라.
+5. active_pipelines는 현재 가동 중인 모든 파이프라인(busychronicler7800.github.io, Supabase, cron-job.org + GitHub Actions 자동 리포트, 오라클 Self-Hosted Runner 키움증권 잔고 자동 동기화, 항공권 트래커 등 최신 커밋 반영)과 최근 포트폴리오 평가 현황을 정리하라.
 6. problem_analysis는 문제점 진단·해결책, 물리치료학 전공/개발 학습 포인트, 그리고 위 로드맵의 궁극적 목표 및 다음 단계 준비 포인트를 기록하라.
 """
 
