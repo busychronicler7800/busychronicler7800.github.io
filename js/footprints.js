@@ -192,7 +192,11 @@ async function loadFootprintsHub(forceReload = false) {
     fpLoaded = true;
 
     if (!cachedArchives || cachedArchives.length === 0) {
-      const { data: arcData } = await sb.from("archives").select("*").order("created_at", { ascending: false });
+      const { data: arcData } = await sb
+        .from("archives")
+        .select("*")
+        .order("record_date", { ascending: false })
+        .order("created_at", { ascending: false });
       if (arcData) cachedArchives = arcData;
     }
 
@@ -567,7 +571,7 @@ function getFilteredFootprintData() {
   });
 
   const archives = (cachedArchives || []).filter(arc => {
-    const d = fpKstDate(arc.created_at);
+    const d = arc.record_date || fpKstDate(arc.created_at);
     return matchDate(d);
   });
 
@@ -733,12 +737,10 @@ function aggregateRouteCorridors(activities, zoom, viewBounds) {
     };
   });
 
-  // Rank by composite score (frequency + distance) and cap cleanly at 45
   list.sort((a, b) => b.score - a.score);
   const maxLines = zoom < 11 ? 45 : 40;
   list = list.slice(0, maxLines);
 
-  // Draw lower-score lines first so thickest/core corridors sit cleanly on top
   return list.sort((a, b) => a.score - b.score);
 }
 
@@ -821,7 +823,6 @@ function drawFootprintMapLayers(visits, activities) {
         const meta = FP_MODE_META[topMode] || FP_MODE_META.unknown;
         const distKm = c.totalDistM / 1000;
 
-        // Pronounced thickness & brightness scaling by frequency + cumulative distance
         const weight = Math.min(6.8, 2.0 + Math.log2(c.count) * 0.95 + Math.log10(distKm + 1) * 0.8);
         const opacity = Math.min(0.92, 0.50 + Math.log2(c.count) * 0.08 + Math.log10(distKm + 1) * 0.06);
         const dash = topMode === "flying" ? "6 6" : undefined;
@@ -1138,7 +1139,7 @@ function renderFootprintOverviewPanels(visits, activities, archives) {
       row.distM += Number(a.distance_m) || 0;
     });
     archives.forEach(arc => {
-      const d = fpKstDate(arc.created_at);
+      const d = arc.record_date || fpKstDate(arc.created_at);
       if (d) ensureDay(d).archives += 1;
     });
 
@@ -1229,18 +1230,25 @@ function renderFootprintDayChronicle(visits, activities, archives) {
     if (archives.length === 0) {
       archiveEl.innerHTML = `
         <p class="fp-empty">이 날짜(${escapeHtml(fpSelectedDay)})에 등록된 02. ARCHIVE 게시물이 없습니다.</p>
-        <p class="fp-empty" style="margin-top:6px;">※ 02. ARCHIVE에 올린 기록은 날짜(KST) 기준으로 자동 연동되며, 4단계 개편 시 사진 위치(EXIF) 핀 연동이 추가됩니다.</p>
+        <p class="fp-empty" style="margin-top:6px;">※ 02. ARCHIVE에 올린 기록은 기록 날짜(record_date) 기준으로 자동 연동됩니다.</p>
       `;
     } else {
-      archiveEl.innerHTML = archives.map(arc => `
-        <div class="fp-arc-card" onclick="switchTab('archive')">
-          ${arc.image_url ? `<img src="${escapeHtml(arc.image_url)}" alt="${escapeHtml(arc.title)}" />` : ""}
-          <div class="fp-arc-card-body">
-            <div class="fp-arc-card-title">${escapeHtml(arc.title)}</div>
-            <div class="fp-arc-card-desc">${escapeHtml(arc.description || "")}</div>
+      archiveEl.innerHTML = archives.map(arc => {
+        const imgs = Array.isArray(arc.image_urls) && arc.image_urls.length > 0
+          ? arc.image_urls
+          : (arc.image_url ? [arc.image_url] : []);
+        const thumb = imgs[0] || "";
+        const photoTag = imgs.length > 1 ? `<span class="fp-cat-tag">+${imgs.length - 1}장</span>` : "";
+        return `
+          <div class="fp-arc-card" onclick="switchTab('archive')">
+            ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(arc.title)}" />` : ""}
+            <div class="fp-arc-card-body">
+              <div class="fp-arc-card-title">${escapeHtml(arc.title)}${photoTag}</div>
+              <div class="fp-arc-card-desc">${escapeHtml(arc.description || "")}</div>
+            </div>
           </div>
-        </div>
-      `).join("");
+        `;
+      }).join("");
     }
   }
 }
