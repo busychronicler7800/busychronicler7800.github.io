@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="styles.css?v=2j" />
+  <link rel="stylesheet" href="styles.css?v=2k" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -54,26 +54,66 @@
     <section id="sec-archive" class="section">
       <div class="box" id="admin-archive-box" style="display:none;">
         <h2>ADMIN : PUBLISH ARCHIVE</h2>
+        <div class="form-row-3">
+          <div class="form-group" style="margin:0;">
+            <label>RECORD DATE (기록 날짜)</label>
+            <input type="date" id="arc-date" />
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>CATEGORY (분류)</label>
+            <select id="arc-category">
+              <option value="TRAVEL">여행 (TRAVEL)</option>
+              <option value="EXHIBITION">전시회 (EXHIBITION)</option>
+              <option value="STUDY">공부·물리치료 (STUDY)</option>
+              <option value="WORK">3D·작업 (WORK)</option>
+              <option value="DAILY" selected>일상 (DAILY)</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>LOCATION (장소 — 선택)</label>
+            <input type="text" id="arc-location" placeholder="예: 도쿄 시부야, 국립현대미술관" maxlength="60" />
+          </div>
+        </div>
         <div class="form-row">
           <div class="form-group" style="margin:0;">
             <label>TITLE</label>
             <input type="text" id="arc-title" placeholder="작품 또는 기록 제목" />
           </div>
           <div class="form-group" style="margin:0;">
-            <label>IMAGE FILE (OPTIONAL)</label>
-            <input type="file" id="arc-file" accept="image/*" />
+            <label>IMAGES (다중 선택 가능 · OPTIONAL)</label>
+            <input type="file" id="arc-file" accept="image/*" multiple onchange="updateArchiveFileHint('arc-file', 'arc-file-hint')" />
+            <div id="arc-file-hint" style="margin-top:4px; font-size:0.72rem; color:var(--muted);"></div>
           </div>
         </div>
         <div class="form-group">
           <label>DESCRIPTION</label>
           <textarea id="arc-desc" rows="3" placeholder="설명 및 기록 내용을 입력하세요"></textarea>
         </div>
-        <button class="btn" onclick="publishArchive()">PUBLISH ENTRY</button>
+        <button class="btn" id="btn-publish-arc" onclick="publishArchive()">PUBLISH ENTRY</button>
         <span id="arc-status" style="margin-left:12px; font-size:0.8rem; color:var(--muted);"></span>
       </div>
 
       <div class="box">
-        <h2>02. ARCHIVE</h2>
+        <div class="arc-header-bar">
+          <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">02. ARCHIVE</h2>
+          <span id="arc-count-label" style="font-size:0.74rem; color:var(--muted); letter-spacing:0.06em;"></span>
+        </div>
+
+        <div class="arc-toolbar">
+          <div class="arc-cat-group" id="arc-category-filters">
+            <button type="button" class="btn-outline active" data-cat="ALL" onclick="setArchiveCategory('ALL')">전체</button>
+            <button type="button" class="btn-outline" data-cat="TRAVEL" onclick="setArchiveCategory('TRAVEL')">여행</button>
+            <button type="button" class="btn-outline" data-cat="EXHIBITION" onclick="setArchiveCategory('EXHIBITION')">전시회</button>
+            <button type="button" class="btn-outline" data-cat="STUDY" onclick="setArchiveCategory('STUDY')">공부·물리치료</button>
+            <button type="button" class="btn-outline" data-cat="WORK" onclick="setArchiveCategory('WORK')">3D·작업</button>
+            <button type="button" class="btn-outline" data-cat="DAILY" onclick="setArchiveCategory('DAILY')">일상</button>
+          </div>
+          <select id="arc-sort-select" style="width:auto;" onchange="setArchiveSort(this.value)">
+            <option value="desc">기록 날짜 최신순</option>
+            <option value="asc">기록 날짜 오래된순</option>
+          </select>
+        </div>
+
         <div class="archive-grid" id="archive-list">
           <p style="font-size:0.84rem; color:var(--muted);">LOADING ARCHIVES...</p>
         </div>
@@ -592,7 +632,26 @@
     <div class="modal-box">
       <h2>EDIT ARCHIVE ENTRY</h2>
       <input type="hidden" id="edit-arc-id" />
-      <input type="hidden" id="edit-arc-old-url" />
+      <div class="form-row">
+        <div class="form-group" style="margin:0;">
+          <label>RECORD DATE (기록 날짜)</label>
+          <input type="date" id="edit-arc-date" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>CATEGORY</label>
+          <select id="edit-arc-category">
+            <option value="TRAVEL">여행 (TRAVEL)</option>
+            <option value="EXHIBITION">전시회 (EXHIBITION)</option>
+            <option value="STUDY">공부·물리치료 (STUDY)</option>
+            <option value="WORK">3D·작업 (WORK)</option>
+            <option value="DAILY">일상 (DAILY)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>LOCATION (장소 — 선택)</label>
+        <input type="text" id="edit-arc-location" maxlength="60" placeholder="장소명" />
+      </div>
       <div class="form-group">
         <label>TITLE</label>
         <input type="text" id="edit-arc-title" />
@@ -602,14 +661,40 @@
         <textarea id="edit-arc-desc" rows="4"></textarea>
       </div>
       <div class="form-group">
-        <label>REPLACE IMAGE (선택 사항 — 비워두면 기존 이미지 유지)</label>
-        <input type="file" id="edit-arc-file" accept="image/*" />
+        <label>ADD / REPLACE IMAGES (다중 선택 가능 — 비워두면 기존 사진 유지)</label>
+        <input type="file" id="edit-arc-file" accept="image/*" multiple onchange="updateArchiveFileHint('edit-arc-file', 'edit-arc-file-hint')" />
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:6px;">
+          <span id="edit-arc-current-info" style="font-size:0.72rem; color:var(--muted);"></span>
+          <label style="display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; text-transform:none; color:#cccccc;">
+            <input type="checkbox" id="edit-arc-append" checked style="width:auto;" />
+            <span>기존 사진 유지하고 뒤에 추가 (해제 시 새 사진으로 교체)</span>
+          </label>
+        </div>
+        <div id="edit-arc-file-hint" style="margin-top:4px; font-size:0.72rem; color:var(--muted);"></div>
       </div>
       <div style="display:flex; gap:10px; justify-content:flex-end;">
         <button class="btn-outline" onclick="closeArchiveEditModal()">CANCEL</button>
-        <button class="btn" onclick="submitArchiveEdit()">SAVE CHANGES</button>
+        <button class="btn" id="btn-submit-arc-edit" onclick="submitArchiveEdit()">SAVE CHANGES</button>
       </div>
       <div id="edit-arc-status" style="margin-top:10px; font-size:0.78rem; color:var(--muted);"></div>
+    </div>
+  </div>
+
+  <!-- ARCHIVE LIGHTBOX MODAL -->
+  <div id="archive-lightbox" class="modal-backdrop" onclick="if (event.target === this) closeArchiveLightbox()">
+    <div class="arc-lightbox-inner">
+      <div class="arc-lightbox-top">
+        <div class="arc-lightbox-info">
+          <strong id="lb-title"></strong>
+          <span id="lb-meta"></span>
+        </div>
+        <button type="button" class="btn-sm" onclick="closeArchiveLightbox()">CLOSE ✕</button>
+      </div>
+      <div class="arc-lightbox-stage">
+        <button type="button" class="arc-lb-nav prev" id="lb-prev" onclick="stepArchiveLightbox(-1)">‹</button>
+        <img id="lb-img" src="" alt="" />
+        <button type="button" class="arc-lb-nav next" id="lb-next" onclick="stepArchiveLightbox(1)">›</button>
+      </div>
     </div>
   </div>
 
@@ -662,8 +747,8 @@
   </footer>
 
   <script src="js/sculpture.js?v=2a"></script>
-  <script src="js/app.js?v=2f"></script>
+  <script src="js/app.js?v=2k"></script>
   <script src="js/report.js?v=2e"></script>
-  <script src="js/footprints.js?v=2j"></script>
+  <script src="js/footprints.js?v=2k"></script>
 </body>
 </html>
