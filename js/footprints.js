@@ -12,22 +12,24 @@ let fpSelectedMonth = "";
 let fpSelectedDay = "";
 let fpModeFilter = "ALL";
 let fpShowRoutes = true;
+let fpMapStyle = "osm"; // 'osm' (최신 한국 지명·오룡지구 반영) | 'esri' (미니멀 영문)
 
 let fpMap = null;
+let fpBaseLayerGroup = null;
 let fpRouteLayer = null;
 let fpMarkerLayer = null;
 let fpCharts = {};
 let fpCurrentFiltered = { visits: [], activities: [] };
 
 const FP_MODE_META = {
-  walking:                { label: "도보",     color: "#d4d4d8", weight: 1.8, dash: null },
-  cycling:                { label: "자전거",   color: "#93c5ab", weight: 2.0, dash: null },
-  "in bus":               { label: "버스",     color: "#d9be82", weight: 2.2, dash: null },
-  "in subway":            { label: "지하철",   color: "#8db9d8", weight: 2.4, dash: null },
-  "in train":             { label: "기차",     color: "#b7a9df", weight: 2.4, dash: null },
-  "in passenger vehicle": { label: "차량",     color: "#e4e4e7", weight: 2.0, dash: "4 4" },
-  flying:                 { label: "비행",     color: "#e58585", weight: 1.8, dash: "6 6" },
-  unknown:                { label: "고속/기타", color: "#888888", weight: 1.8, dash: "3 5" }
+  walking:                { label: "도보",     color: "#e4e4e7", weight: 2.0, dash: null },
+  cycling:                { label: "자전거",   color: "#86efac", weight: 2.3, dash: null },
+  "in bus":               { label: "버스",     color: "#fcd34d", weight: 2.5, dash: null },
+  "in subway":            { label: "지하철",   color: "#7dd3fc", weight: 2.7, dash: null },
+  "in train":             { label: "기차",     color: "#c4b5fd", weight: 2.7, dash: null },
+  "in passenger vehicle": { label: "차량",     color: "#ffffff", weight: 2.4, dash: "5 4" },
+  flying:                 { label: "비행",     color: "#fca5a5", weight: 2.0, dash: "6 6" },
+  unknown:                { label: "고속/기타", color: "#a1a1aa", weight: 2.0, dash: "3 5" }
 };
 
 const FP_CATEGORY_LABELS = {
@@ -140,6 +142,7 @@ function resetFootprintsViewState() {
   if (fpMap) {
     fpMap.remove();
     fpMap = null;
+    fpBaseLayerGroup = null;
     fpRouteLayer = null;
     fpMarkerLayer = null;
   }
@@ -213,32 +216,50 @@ function initFootprintsMapIfNeeded() {
     zoomControl: true
   });
 
-  // Esri Dark Gray Canvas (Base + Reference labels)
-  L.tileLayer(
-    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-    {
-      attribution: "Tiles &copy; Esri",
-      maxZoom: 16
-    }
-  ).addTo(fpMap);
-
-  L.tileLayer(
-    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-    {
-      maxZoom: 16,
-      opacity: 0.85
-    }
-  ).addTo(fpMap);
-
+  fpBaseLayerGroup = L.layerGroup().addTo(fpMap);
   fpRouteLayer = L.layerGroup().addTo(fpMap);
   fpMarkerLayer = L.layerGroup().addTo(fpMap);
 
-  // Re-render viewport-culled clusters & core corridors on zoom/pan
+  applyFootprintBaseMap();
+
   fpMap.on("moveend", () => {
     if (fpLoaded) {
       drawFootprintMapLayers(fpCurrentFiltered.visits, fpCurrentFiltered.activities);
     }
   });
+}
+
+function applyFootprintBaseMap() {
+  if (!fpMap || !fpBaseLayerGroup) return;
+  fpBaseLayerGroup.clearLayers();
+
+  const mapEl = document.getElementById("fp-map");
+  const styleBtn = document.getElementById("btn-fp-map-style");
+
+  if (fpMapStyle === "osm") {
+    if (mapEl) mapEl.classList.add("fp-map-osm");
+    if (styleBtn) styleBtn.innerText = "지도 : OSM 최신";
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19
+    }).addTo(fpBaseLayerGroup);
+  } else {
+    if (mapEl) mapEl.classList.remove("fp-map-osm");
+    if (styleBtn) styleBtn.innerText = "지도 : Esri 미니멀";
+    L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      { attribution: "Tiles &copy; Esri", maxZoom: 16 }
+    ).addTo(fpBaseLayerGroup);
+    L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+      { maxZoom: 16, opacity: 0.85 }
+    ).addTo(fpBaseLayerGroup);
+  }
+}
+
+function toggleFootprintMapStyle() {
+  fpMapStyle = fpMapStyle === "osm" ? "esri" : "osm";
+  applyFootprintBaseMap();
 }
 
 function toggleFootprintRoutes() {
@@ -625,7 +646,7 @@ function renderFootprintKPIs(visits, activities, archives) {
 }
 
 // =========================================================
-// SMART ZOOM-ADAPTIVE MAP (CLUSTERING + CLEAN CORE CORRIDORS)
+// SMART ZOOM-ADAPTIVE MAP (CLUSTERING + WEIGHTED CORRIDORS)
 // =========================================================
 function renderFootprintMap(visits, activities) {
   initFootprintsMapIfNeeded();
@@ -654,14 +675,12 @@ function renderFootprintMap(visits, activities) {
 }
 
 function aggregateRouteCorridors(activities, zoom, viewBounds) {
-  // Coarser snap grid prevents GPS jitter from splitting repeated trips into parallel spiderwebs
-  const step = zoom < 9 ? 0.06 : (zoom < 11 ? 0.025 : (zoom < 13 ? 0.008 : (zoom < 15 ? 0.0045 : 0.0025)));
+  const step = zoom < 9 ? 0.06 : (zoom < 11 ? 0.022 : (zoom < 13 ? 0.008 : (zoom < 15 ? 0.004 : 0.0022)));
   const quant = v => Math.round(v / step) * step;
   const corridorMap = new Map();
-  const paddedBounds = viewBounds ? viewBounds.pad(0.25) : null;
+  const paddedBounds = viewBounds ? viewBounds.pad(0.3) : null;
 
   for (const a of activities) {
-    // When zoomed in, ignore routes whose endpoints are completely outside the current viewport
     if (paddedBounds && zoom >= 10) {
       const startIn = paddedBounds.contains([a.start_lat, a.start_lng]);
       const endIn = paddedBounds.contains([a.end_lat, a.end_lng]);
@@ -700,31 +719,27 @@ function aggregateRouteCorridors(activities, zoom, viewBounds) {
     c.modeCounts[t] = (c.modeCounts[t] || 0) + 1;
   }
 
-  let list = [...corridorMap.values()].map(c => ({
-    lat1: c.sumLat1 / c.count,
-    lng1: c.sumLng1 / c.count,
-    lat2: c.sumLat2 / c.count,
-    lng2: c.sumLng2 / c.count,
-    count: c.count,
-    totalDistM: c.totalDistM,
-    modeCounts: c.modeCounts
-  }));
+  let list = [...corridorMap.values()].map(c => {
+    const totalKm = c.totalDistM / 1000;
+    return {
+      lat1: c.sumLat1 / c.count,
+      lng1: c.sumLng1 / c.count,
+      lat2: c.sumLat2 / c.count,
+      lng2: c.sumLng2 / c.count,
+      count: c.count,
+      totalDistM: c.totalDistM,
+      score: c.count * 2.5 + Math.sqrt(totalKm) * 1.4,
+      modeCounts: c.modeCounts
+    };
+  });
 
-  // Rank by frequency first, then total distance
-  list.sort((a, b) => b.count - a.count || b.totalDistM - a.totalDistM);
-
-  // Drop 1-time noise when zoomed in if enough repeated corridors exist
-  const repeated = list.filter(c => c.count >= 2);
-  if (zoom >= 11 && repeated.length >= 8) {
-    list = repeated;
-  }
-
-  // Cap visible corridors to keep zoomed-in map ultra clean
-  const maxLines = zoom < 11 ? 40 : 35;
+  // Rank by composite score (frequency + distance) and cap cleanly at 45
+  list.sort((a, b) => b.score - a.score);
+  const maxLines = zoom < 11 ? 45 : 40;
   list = list.slice(0, maxLines);
 
-  // Draw least frequent first so core routes sit crisply on top
-  return list.sort((a, b) => a.count - b.count);
+  // Draw lower-score lines first so thickest/core corridors sit cleanly on top
+  return list.sort((a, b) => a.score - b.score);
 }
 
 function clusterPlacesByPixels(placeList, zoom) {
@@ -778,12 +793,14 @@ function drawFootprintMapLayers(visits, activities) {
     if (fpScope === "day") {
       activities.forEach(a => {
         const meta = FP_MODE_META[a.activity_type] || FP_MODE_META.unknown;
+        const distKm = (Number(a.distance_m) || 0) / 1000;
+        const weight = Math.min(5.5, meta.weight + 0.8 + Math.log10(distKm + 1) * 0.7);
         L.polyline(
           [[a.start_lat, a.start_lng], [a.end_lat, a.end_lng]],
           {
             color: meta.color,
-            weight: meta.weight + 0.6,
-            opacity: 0.85,
+            weight,
+            opacity: 0.92,
             dashArray: meta.dash || undefined
           }
         )
@@ -802,8 +819,11 @@ function drawFootprintMapLayers(visits, activities) {
       corridors.forEach(c => {
         const topMode = Object.entries(c.modeCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || "unknown";
         const meta = FP_MODE_META[topMode] || FP_MODE_META.unknown;
-        const weight = Math.min(4.0, 1.1 + Math.log2(c.count + 1) * 0.55);
-        const opacity = Math.min(0.7, 0.18 + Math.log2(c.count + 1) * 0.1);
+        const distKm = c.totalDistM / 1000;
+
+        // Pronounced thickness & brightness scaling by frequency + cumulative distance
+        const weight = Math.min(6.8, 2.0 + Math.log2(c.count) * 0.95 + Math.log10(distKm + 1) * 0.8);
+        const opacity = Math.min(0.92, 0.50 + Math.log2(c.count) * 0.08 + Math.log10(distKm + 1) * 0.06);
         const dash = topMode === "flying" ? "6 6" : undefined;
 
         L.polyline(
@@ -817,8 +837,8 @@ function drawFootprintMapLayers(visits, activities) {
         )
           .bindPopup(`
             <div class="fp-popup">
-              <div class="fp-popup-title">주요 반복 구간 (${escapeHtml(fpModeLabel(topMode))})</div>
-              <div class="fp-popup-meta">총 ${c.count.toLocaleString("ko-KR")}회 왕복 · 누적 ${fpFormatKm(c.totalDistM)}</div>
+              <div class="fp-popup-title">핵심 이동 구간 (${escapeHtml(fpModeLabel(topMode))})</div>
+              <div class="fp-popup-meta">총 ${c.count.toLocaleString("ko-KR")}회 이동 · 누적 ${fpFormatKm(c.totalDistM)}</div>
             </div>
           `)
           .addTo(fpRouteLayer);
@@ -863,10 +883,10 @@ function drawFootprintMapLayers(visits, activities) {
 
       const marker = L.circleMarker([g.lat, g.lng], {
         radius,
-        color: g.isNamed ? "#ffffff" : "#a1a1aa",
-        weight: g.isNamed ? 1.8 : 1.2,
+        color: g.isNamed ? "#ffffff" : "#d4d4d8",
+        weight: g.isNamed ? 2.0 : 1.3,
         fillColor: g.isNamed ? "#ffffff" : "#71717a",
-        fillOpacity: g.isNamed ? 0.45 : 0.25
+        fillOpacity: g.isNamed ? 0.5 : 0.3
       });
 
       const catLabel = FP_CATEGORY_LABELS[g.category] || "기타";
@@ -896,9 +916,9 @@ function drawFootprintMapLayers(visits, activities) {
         const marker = L.circleMarker([g.lat, g.lng], {
           radius: Math.min(11, Math.max(5, 4 + Math.sqrt(g.count))),
           color: "#ffffff",
-          weight: 1.5,
+          weight: 1.6,
           fillColor: "#ffffff",
-          fillOpacity: 0.35
+          fillOpacity: 0.4
         });
         marker.bindTooltip(`${g.name} (${g.count}회)`, { direction: "top", offset: [0, -6] });
         marker.on("click", () => fpMap.setView([g.lat, g.lng], 15, { animate: true }));
