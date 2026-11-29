@@ -58,6 +58,53 @@ METNO_SYMBOL_KO = {
     "sleet": "진눈깨비",
 }
 
+MORNING_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "headline": {"type": "STRING"},
+        "dev_strategy": {"type": "STRING"},
+        "market_summary": {"type": "STRING"},
+        "news_weather": {"type": "STRING"},
+        "exhibition_picks": {"type": "STRING"},
+    },
+    "required": [
+        "headline",
+        "dev_strategy",
+        "market_summary",
+        "news_weather",
+        "exhibition_picks",
+    ],
+}
+
+REVIEW_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "headline": {"type": "STRING"},
+        "achievements": {"type": "STRING"},
+        "insights": {"type": "STRING"},
+        "next_priorities": {"type": "STRING"},
+    },
+    "required": ["headline", "achievements", "insights", "next_priorities"],
+}
+
+WORKLOG_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "tools": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "completed_summary": {"type": "STRING"},
+        "active_pipelines": {"type": "STRING"},
+        "problem_analysis": {"type": "STRING"},
+    },
+    "required": [
+        "title",
+        "tools",
+        "completed_summary",
+        "active_pipelines",
+        "problem_analysis",
+    ],
+}
+
 DEFAULT_ROADMAP_CONTEXT = """[프로젝트 현재 기반 및 예정 로드맵]
 - 완료 기반: busychronicler7800.github.io(커스텀 도메인 미보유) 5개 모듈 분리, PC·모바일 간 Supabase DB 읽음 동기화(날짜 단일 키 YYYY-MM-DD)·점멸 알림 점, cron-job.org 정시 트리거 + GitHub Actions + Gemini 4 Hydrogen 무료 자동 적재 파이프라인(생성 모델 표시·3중 날씨 폴백·심야 작업 이월 반영), 키움증권 REST API 잔고 자동 동기화(오라클 클라우드 오사카 고정 IP Self-Hosted Runner로 국내 ISA·미국 위탁 계좌 매일 06:20 KST portfolio_holdings 자동 갱신).
 - 다음 예정 작업:
@@ -416,8 +463,13 @@ def fetch_github_commits_window(target_dt: datetime, cutoff_hour: int) -> dict:
         return result
 
 
-def build_generation_config(model_name: str) -> types.GenerateContentConfig:
-    kwargs = {"response_mime_type": "application/json"}
+def build_generation_config(model_name: str, response_schema: dict = None) -> types.GenerateContentConfig:
+    kwargs = {
+        "response_mime_type": "application/json",
+        "max_output_tokens": 8192,
+    }
+    if response_schema:
+        kwargs["response_schema"] = response_schema
     if model_name.startswith("gemini-4-"):
         try:
             kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="MEDIUM")
@@ -426,8 +478,15 @@ def build_generation_config(model_name: str) -> types.GenerateContentConfig:
     return types.GenerateContentConfig(**kwargs)
 
 
-def call_gemini_json(prompt: str) -> tuple:
-    client = genai.Client(api_key=GEMINI_API_KEY)
+def call_gemini_json(prompt: str, response_schema: dict = None) -> tuple:
+    try:
+        client = genai.Client(
+            api_key=GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=120_000),
+        )
+    except Exception:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+
     candidates = []
     for m in [GEMINI_MODEL, "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]:
         if m and m not in candidates:
@@ -442,7 +501,7 @@ def call_gemini_json(prompt: str) -> tuple:
                 resp = client.models.generate_content(
                     model=model_name,
                     contents=prompt,
-                    config=build_generation_config(model_name),
+                    config=build_generation_config(model_name, response_schema),
                 )
                 text = (resp.text or "").strip()
                 cleaned = re.sub(r"^```(?:json)?\s*", "", text)
@@ -451,13 +510,14 @@ def call_gemini_json(prompt: str) -> tuple:
                 end = cleaned.rfind("}")
                 if start == -1 or end == -1:
                     raise ValueError(f"Invalid JSON from {model_name}:\n{text[:400]}")
+                parsed = json.loads(cleaned[start : end + 1], strict=False)
                 print(f"[OK] Gemini succeeded with model: {model_name}")
-                return json.loads(cleaned[start : end + 1]), model_name
+                return parsed, model_name
             except Exception as e:
                 print(f"[WARN] Model {model_name} attempt {attempt} failed: {e}")
                 last_err = e
                 if attempt < max_attempts:
-                    time.sleep(5)
+                    time.sleep(4)
 
     raise RuntimeError(f"All Gemini models failed. Last error: {last_err}")
 
@@ -628,15 +688,14 @@ def run_morning_brief():
 {json.dumps(weather, ensure_ascii=False)}
 
 [출력 형식 및 분량 규칙]
-1. 반드시 순수 JSON 객체 하나만 반환하라. 키는 정확히 5개:
-   "headline", "dev_strategy", "market_summary", "news_weather", "exhibition_picks"
+1. 반드시 지정된 JSON 스키마(headline, dev_strategy, market_summary, news_weather, exhibition_picks)에 맞춰 반환하라.
 2. 마크다운 기호(**, ##)를 절대 쓰지 말고, 웹사이트 리포트 파서 규칙([소제목], • 항목, - 하위 항목, → 해석)을 정확히 지켜라. 각 [소제목] 앞에는 빈 줄을 1줄 넣어 시각적 여백을 확보하라.
 3. headline: "{today_str} ({weekday_ko}) 07:00 모닝 브리핑 — 핵심 시장·프로젝트 테마 한 줄 요약"
 4. dev_strategy (최소 12~16줄, 구체적 기술 실행안 중심):
   - [A. 현재 운영 인프라 및 예정 실행 계획·준비사항]: [최근 완료된 작업 일지]와 [최근 GitHub 커밋 내역]을 최우선 최신 사실로 반영해 현재 완료 기반을 정확히 기술하고, 남은 다음 예정 작업과 사전 준비 체크리스트를 정리.
   - [B. 궁극적 목표 로드맵 (단일 리포트 → 웹 게시 → 아이폰/아이패드 푸시)]: 동일한 리포트 1본을 웹사이트에 고가독성으로 게시하고 iOS/iPadOS(홈 화면 PWA 웹 푸시 vs Discord/ntfy 등)로 즉시 알림 받아 열람하는 구체적 아키텍처 및 UI 가독성 개선 아이디어 제시.
 5. market_summary (가장 상세하게 작성, 최소 18~25줄):
-  - 맨 첫 줄에 위 [실시간 계좌 동기화 상태]의 지정 기준 문구를 그대로 적고, "키움증권 API 연동 전까지는" 같은 과거 임시 문구는 절대 쓰지 마라.
+  - 맨 첫 줄에 위 [실시간 계좌 동기화 상태]의 지정 기준 문구를 그대로 적고, 과거 임시 기준 문구는 절대 쓰지 마라.
   - [1. 한·미 주요 지수 및 거시 환경]: 8개 확정 지표(S&P500, 나스닥, 다우, 미 국채 10년물, VIX, 코스피, 코스닥, 원/달러)를 빠짐없이 수치·등락률·기준일과 함께 정리하고, 수집된 뉴스 헤드라인과 연결한 시장 배경 코멘트 2~3문장 작성.
   - [2. 보유 {len(holding_details)}종목별 정밀 분석]: 해외 위탁({", ".join(us_names) if us_names else "없음"})과 국내 ISA({", ".join(kr_names) if kr_names else "없음"}) 등 위 확정 포트폴리오 JSON의 보유 종목 전체({len(holding_details)}종목) 각각에 대해 보유 주수, 비중(%), 최신 종가(일간 등락률), 평가금액(평가손익·누적 수익률)을 적고, 바로 아래 `→` 기호로 해당 종목의 성격에 맞는 구체적 흐름 분석을 1~2문장씩 작성.
   - [3. 포트폴리오 리스크 및 운용 체크포인트]: 현재 레버리지·기술주·원자재(금 등) 비중과 환율·변동성(VIX)을 근거로 오늘 장 대응 원칙 2~3가지 제시.
@@ -647,7 +706,7 @@ def run_morning_brief():
 7. exhibition_picks: {exhibition_rule}
 """
 
-    result, used_model = call_gemini_json(prompt)
+    result, used_model = call_gemini_json(prompt, response_schema=MORNING_SCHEMA)
 
     sb_upsert(
         "morning_briefings",
@@ -709,8 +768,7 @@ def run_daily_review():
 {json.dumps(recent_reviews, ensure_ascii=False, indent=2)}
 
 [작성 규칙]
-1. 반드시 순수 JSON 객체 하나만 반환하라. 키는 정확히 4개:
-   "headline", "achievements", "insights", "next_priorities"
+1. 반드시 지정된 JSON 스키마(headline, achievements, insights, next_priorities)에 맞춰 반환하라.
 2. 마크다운 기호(**, ##)를 쓰지 말고 • 불릿과 번호(1., 2.)를 사용한 고밀도 한국어 평문으로 작성하라.
 3. headline은 "{target_str} ({weekday_ko}) 작업 분석 리포트: 핵심 성과 한 줄 요약" 형식으로 작성하라.
 4. 커밋 총 건수가 0건이면 작업을 지어내지 말고, 휴무·점검일 기준으로 시스템 안정성과 다음 단계 준비사항 중심으로 작성하라.
@@ -719,7 +777,7 @@ def run_daily_review():
 7. next_priorities에는 이미 완료된 커밋·작업 일지 항목을 제외하고, 남은 예정 작업과 사전 준비 체크리스트, 그리고 궁극적 목표 실행 단계를 구체적으로 반영하라.
 """
 
-    result, used_model = call_gemini_json(prompt)
+    result, used_model = call_gemini_json(prompt, response_schema=REVIEW_SCHEMA)
     sb_upsert(
         "daily_reviews",
         "review_date",
@@ -783,8 +841,7 @@ def run_work_log():
 {json.dumps(latest_brief, ensure_ascii=False, indent=2)}
 
 [작성 규칙]
-1. 반드시 순수 JSON 객체 하나만 반환하라. 키는 정확히 5개:
-   "title", "tools", "completed_summary", "active_pipelines", "problem_analysis"
+1. 반드시 지정된 JSON 스키마(title, tools, completed_summary, active_pipelines, problem_analysis)에 맞춰 반환하라.
 2. 마크다운 기호(**, ##)를 쓰지 말고 • 불릿과 번호(1., 2.)로 정리하라.
 3. title은 1줄 핵심 제목(날짜 제외), tools는 문자열 배열(예: ["GitHub Actions", "Supabase", "Gemini API"])로 반환하라.
 4. completed_summary는 "• {target_str} ({weekday_ko}) 완료 작업 요약"으로 시작하고, 심야 연장 커밋까지 빠짐없이 포함하라. 커밋이 0건이면 휴무일 점검 내용으로 솔직하게 작성하라. 직전 날 새벽 이월 커밋이 있으면 지정 문구와 함께 반드시 별도 첨부하라.
@@ -792,7 +849,7 @@ def run_work_log():
 6. problem_analysis는 문제점 진단·해결책, 물리치료학 전공/개발 학습 포인트, 그리고 위 로드맵의 궁극적 목표 및 다음 단계 준비 포인트를 기록하라.
 """
 
-    result, used_model = call_gemini_json(prompt)
+    result, used_model = call_gemini_json(prompt, response_schema=WORKLOG_SCHEMA)
     tools = result.get("tools", ["GitHub Actions", "Supabase", "Gemini API"])
     if not isinstance(tools, list):
         tools = ["GitHub Actions", "Supabase"]
