@@ -11,21 +11,23 @@ let fpSelectedYear = "";
 let fpSelectedMonth = "";
 let fpSelectedDay = "";
 let fpModeFilter = "ALL";
+let fpShowRoutes = true;
 
 let fpMap = null;
 let fpRouteLayer = null;
 let fpMarkerLayer = null;
 let fpCharts = {};
+let fpCurrentFiltered = { visits: [], activities: [] };
 
 const FP_MODE_META = {
-  walking:                { label: "도보",     color: "#d4d4d8", weight: 2.2, dash: null },
-  cycling:                { label: "자전거",   color: "#93c5ab", weight: 2.5, dash: null },
-  "in bus":               { label: "버스",     color: "#d9be82", weight: 2.8, dash: null },
-  "in subway":            { label: "지하철",   color: "#8db9d8", weight: 3.0, dash: null },
-  "in train":             { label: "기차",     color: "#b7a9df", weight: 3.0, dash: null },
-  "in passenger vehicle": { label: "차량",     color: "#e4e4e7", weight: 2.6, dash: "4 4" },
-  flying:                 { label: "비행",     color: "#e58585", weight: 2.0, dash: "6 6" },
-  unknown:                { label: "고속/기타", color: "#888888", weight: 2.2, dash: "3 5" }
+  walking:                { label: "도보",     color: "#d4d4d8", weight: 2.0, dash: null },
+  cycling:                { label: "자전거",   color: "#93c5ab", weight: 2.3, dash: null },
+  "in bus":               { label: "버스",     color: "#d9be82", weight: 2.5, dash: null },
+  "in subway":            { label: "지하철",   color: "#8db9d8", weight: 2.7, dash: null },
+  "in train":             { label: "기차",     color: "#b7a9df", weight: 2.7, dash: null },
+  "in passenger vehicle": { label: "차량",     color: "#e4e4e7", weight: 2.4, dash: "4 4" },
+  flying:                 { label: "비행",     color: "#e58585", weight: 1.8, dash: "6 6" },
+  unknown:                { label: "고속/기타", color: "#888888", weight: 2.0, dash: "3 5" }
 };
 
 const FP_CATEGORY_LABELS = {
@@ -132,6 +134,7 @@ function resetFootprintsViewState() {
   fpActivities = [];
   fpPlacesMap.clear();
   fpLoaded = false;
+  fpCurrentFiltered = { visits: [], activities: [] };
   Object.values(fpCharts).forEach(ch => ch && ch.destroy());
   fpCharts = {};
   if (fpMap) {
@@ -205,18 +208,47 @@ function initFootprintsMapIfNeeded() {
 
   fpMap = L.map("fp-map", {
     center: [37.4256, 126.6813],
-    zoom: 12,
+    zoom: 10,
     preferCanvas: true,
     zoomControl: true
   });
 
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: "&copy; OpenStreetMap contributors",
-    maxZoom: 19
-  }).addTo(fpMap);
+  // Esri Dark Gray Canvas (Base + Reference labels) — clean minimal dark map, no API key
+  L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    {
+      attribution: "Tiles &copy; Esri",
+      maxZoom: 16
+    }
+  ).addTo(fpMap);
+
+  L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+    {
+      maxZoom: 16,
+      opacity: 0.85
+    }
+  ).addTo(fpMap);
 
   fpRouteLayer = L.layerGroup().addTo(fpMap);
   fpMarkerLayer = L.layerGroup().addTo(fpMap);
+
+  // Re-render clusters & route aggregation dynamically on zoom
+  fpMap.on("zoomend", () => {
+    if (fpLoaded) {
+      drawFootprintMapLayers(fpCurrentFiltered.visits, fpCurrentFiltered.activities);
+    }
+  });
+}
+
+function toggleFootprintRoutes() {
+  fpShowRoutes = !fpShowRoutes;
+  const btn = document.getElementById("btn-fp-routes-toggle");
+  if (btn) {
+    btn.innerText = fpShowRoutes ? "이동선 : 요약 ON" : "이동선 : OFF";
+    btn.classList.toggle("active", fpShowRoutes);
+  }
+  drawFootprintMapLayers(fpCurrentFiltered.visits, fpCurrentFiltered.activities);
 }
 
 // =========================================================
@@ -523,6 +555,7 @@ function getFilteredFootprintData() {
 
 function renderFootprintsView() {
   const { visits, activities, archives } = getFilteredFootprintData();
+  fpCurrentFiltered = { visits, activities };
 
   renderFootprintKPIs(visits, activities, archives);
   renderFootprintMap(visits, activities);
@@ -592,49 +625,177 @@ function renderFootprintKPIs(visits, activities, archives) {
 }
 
 // =========================================================
-// LEAFLET MONOCHROME MAP RENDERING
+// SMART ZOOM-ADAPTIVE MAP (CLUSTERING + ROUTE CORRIDOR MERGE)
 // =========================================================
 function renderFootprintMap(visits, activities) {
   initFootprintsMapIfNeeded();
+  if (!fpMap) return;
+
+  if (visits.length === 0 && activities.length === 0) {
+    fpRouteLayer.clearLayers();
+    fpMarkerLayer.clearLayers();
+    const metaEl = document.getElementById("fp-map-meta");
+    if (metaEl) metaEl.innerText = "선택한 기간에 표시할 위치 데이터가 없습니다. 상단에서 Timeline.json을 업로드해 주세요.";
+    return;
+  }
+
+  // Fit bounds first, then draw layers for that zoom level
+  const boundsPts = [];
+  visits.forEach(v => boundsPts.push([v.lat, v.lng]));
+  if (boundsPts.length === 0) {
+    activities.forEach(a => boundsPts.push([a.start_lat, a.start_lng], [a.end_lat, a.end_lng]));
+  }
+
+  if (boundsPts.length > 0) {
+    const bounds = L.latLngBounds(boundsPts);
+    fpMap.fitBounds(bounds, { padding: [40, 40], maxZoom: fpScope === "day" ? 15 : 12, animate: false });
+  }
+
+  drawFootprintMapLayers(visits, activities);
+}
+
+function aggregateRouteCorridors(activities, zoom) {
+  // Adaptive grid step by zoom level (larger grid when zoomed out to remove spiderweb)
+  const step = zoom < 9 ? 0.04 : (zoom < 11 ? 0.015 : (zoom < 13 ? 0.005 : 0.0015));
+  const quant = v => Math.round(v / step) * step;
+  const corridorMap = new Map();
+
+  for (const a of activities) {
+    const qSLat = quant(a.start_lat);
+    const qSLng = quant(a.start_lng);
+    const qELat = quant(a.end_lat);
+    const qELng = quant(a.end_lng);
+
+    // Skip tiny intra-cell jitter when zoomed out
+    if (qSLat === qELat && qSLng === qELng) continue;
+
+    const p1 = `${qSLat.toFixed(4)},${qSLng.toFixed(4)}`;
+    const p2 = `${qELat.toFixed(4)},${qELng.toFixed(4)}`;
+    const key = p1 < p2 ? `${p1}|${p2}` : `${p2}|${p1}`;
+
+    if (!corridorMap.has(key)) {
+      corridorMap.set(key, {
+        lat1: p1 < p2 ? qSLat : qELat,
+        lng1: p1 < p2 ? qSLng : qELng,
+        lat2: p1 < p2 ? qELat : qSLat,
+        lng2: p1 < p2 ? qELng : qSLng,
+        count: 0,
+        totalDistM: 0,
+        modeCounts: {}
+      });
+    }
+    const c = corridorMap.get(key);
+    c.count += 1;
+    c.totalDistM += Number(a.distance_m) || 0;
+    const t = a.activity_type || "unknown";
+    c.modeCounts[t] = (c.modeCounts[t] || 0) + 1;
+  }
+
+  return [...corridorMap.values()].sort((a, b) => a.count - b.count);
+}
+
+function clusterPlacesByPixels(placeList, zoom) {
+  const radiusPx = zoom < 9 ? 54 : (zoom < 11 ? 46 : 38);
+  const clusters = [];
+
+  // Sort by visit count descending so major hubs anchor each cluster
+  const sorted = [...placeList].sort((a, b) => b.count - a.count);
+
+  for (const p of sorted) {
+    const pt = fpMap.project([p.lat, p.lng], zoom);
+    let target = null;
+    for (const cl of clusters) {
+      const dx = cl.px.x - pt.x;
+      const dy = cl.px.y - pt.y;
+      if (dx * dx + dy * dy <= radiusPx * radiusPx) {
+        target = cl;
+        break;
+      }
+    }
+    if (target) {
+      target.places.push(p);
+      target.totalVisits += p.count;
+      target.totalMin += p.totalMin;
+    } else {
+      clusters.push({
+        lat: p.lat,
+        lng: p.lng,
+        px: pt,
+        places: [p],
+        totalVisits: p.count,
+        totalMin: p.totalMin
+      });
+    }
+  }
+  return clusters;
+}
+
+function drawFootprintMapLayers(visits, activities) {
   if (!fpMap || !fpRouteLayer || !fpMarkerLayer) return;
 
   fpRouteLayer.clearLayers();
   fpMarkerLayer.clearLayers();
 
-  const metaEl = document.getElementById("fp-map-meta");
-  const boundsPts = [];
+  const zoom = fpMap.getZoom();
+  const isDetailed = fpScope === "day" || zoom >= 13;
 
-  if (visits.length === 0 && activities.length === 0) {
-    if (metaEl) metaEl.innerText = "선택한 기간에 표시할 위치 데이터가 없습니다. 상단에서 Timeline.json을 업로드해 주세요.";
-    return;
+  // 1) Routes
+  let renderedRouteCount = 0;
+  if (fpShowRoutes) {
+    if (fpScope === "day") {
+      // Exact chronological segments for single day
+      activities.forEach(a => {
+        const meta = FP_MODE_META[a.activity_type] || FP_MODE_META.unknown;
+        L.polyline(
+          [[a.start_lat, a.start_lng], [a.end_lat, a.end_lng]],
+          {
+            color: meta.color,
+            weight: meta.weight + 0.6,
+            opacity: 0.85,
+            dashArray: meta.dash || undefined
+          }
+        )
+          .bindPopup(`
+            <div class="fp-popup">
+              <div class="fp-popup-title">${escapeHtml(fpModeLabel(a.activity_type))} 이동</div>
+              <div class="fp-popup-meta">${escapeHtml(a.activity_date)} · ${fpKstTime(a.start_time)} ~ ${fpKstTime(a.end_time)}</div>
+              <div class="fp-popup-meta">거리 ${fpFormatKm(a.distance_m)} · 소요 ${fpFormatDuration(a.duration_min)}</div>
+            </div>
+          `)
+          .addTo(fpRouteLayer);
+      });
+      renderedRouteCount = activities.length;
+    } else {
+      // Merged corridors to eliminate spiderweb
+      const corridors = aggregateRouteCorridors(activities, zoom);
+      corridors.forEach(c => {
+        const topMode = Object.entries(c.modeCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || "unknown";
+        const meta = FP_MODE_META[topMode] || FP_MODE_META.unknown;
+        const weight = Math.min(5.2, 1.3 + Math.log2(c.count + 1) * 0.75);
+        const opacity = Math.min(0.85, 0.24 + Math.log2(c.count + 1) * 0.14);
+
+        L.polyline(
+          [[c.lat1, c.lng1], [c.lat2, c.lng2]],
+          {
+            color: meta.color,
+            weight,
+            opacity,
+            dashArray: meta.dash || undefined
+          }
+        )
+          .bindPopup(`
+            <div class="fp-popup">
+              <div class="fp-popup-title">반복 이동 구간 (${escapeHtml(fpModeLabel(topMode))})</div>
+              <div class="fp-popup-meta">총 ${c.count.toLocaleString("ko-KR")}회 왕복 · 누적 ${fpFormatKm(c.totalDistM)}</div>
+            </div>
+          `)
+          .addTo(fpRouteLayer);
+      });
+      renderedRouteCount = corridors.length;
+    }
   }
 
-  // 1) Draw movement polylines
-  const lineOpacity = fpScope === "day" ? 0.85 : (activities.length > 600 ? 0.28 : 0.48);
-  activities.forEach(a => {
-    const meta = FP_MODE_META[a.activity_type] || FP_MODE_META.unknown;
-    const line = L.polyline(
-      [[a.start_lat, a.start_lng], [a.end_lat, a.end_lng]],
-      {
-        color: meta.color,
-        weight: fpScope === "day" ? meta.weight + 0.6 : meta.weight,
-        opacity: lineOpacity,
-        dashArray: meta.dash || undefined
-      }
-    );
-
-    line.bindPopup(`
-      <div class="fp-popup">
-        <div class="fp-popup-title">${escapeHtml(fpModeLabel(a.activity_type))} 이동</div>
-        <div class="fp-popup-meta">${escapeHtml(a.activity_date)} · ${fpKstTime(a.start_time)} ~ ${fpKstTime(a.end_time)}</div>
-        <div class="fp-popup-meta">거리 ${fpFormatKm(a.distance_m)} · 소요 ${fpFormatDuration(a.duration_min)}</div>
-      </div>
-    `);
-    line.addTo(fpRouteLayer);
-    boundsPts.push([a.start_lat, a.start_lng], [a.end_lat, a.end_lng]);
-  });
-
-  // 2) Aggregate visits by place_id for clean markers
+  // 2) Places (Aggregate by place_id first)
   const placeGroups = new Map();
   visits.forEach((v, idx) => {
     const info = fpResolvePlaceInfo(v);
@@ -646,8 +807,7 @@ function renderFootprintMap(visits, activities) {
         count: 0,
         totalMin: 0,
         lastDate: v.visit_date,
-        orders: [],
-        firstVisit: v
+        orders: []
       });
     }
     const g = placeGroups.get(info.placeId);
@@ -657,67 +817,105 @@ function renderFootprintMap(visits, activities) {
     g.orders.push(idx + 1);
   });
 
-  placeGroups.forEach(g => {
-    const radius = fpScope === "day"
-      ? 7
-      : Math.min(18, Math.max(4.5, 4 + Math.sqrt(g.count) * 1.9));
+  const placeList = [...placeGroups.values()];
 
-    const marker = L.circleMarker([g.lat, g.lng], {
-      radius,
-      color: g.isNamed ? "#ffffff" : "#a1a1aa",
-      weight: g.isNamed ? 1.8 : 1.2,
-      fillColor: g.isNamed ? "#ffffff" : "#71717a",
-      fillOpacity: g.isNamed ? 0.35 : 0.25
-    });
+  if (isDetailed) {
+    // Individual place markers
+    placeList.forEach(g => {
+      const radius = fpScope === "day"
+        ? 7
+        : Math.min(14, Math.max(4.5, 4 + Math.sqrt(g.count) * 1.5));
 
-    const catLabel = FP_CATEGORY_LABELS[g.category] || "기타";
-    const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${g.lat},${g.lng}`;
-    const orderInfo = fpScope === "day"
-      ? `<div class="fp-popup-meta">방문 순서: #${g.orders.join(", #")} · 체류 ${fpFormatDuration(g.totalMin)}</div>`
-      : `<div class="fp-popup-meta">방문 ${g.count}회 · 총 체류 ${fpFormatDuration(g.totalMin)} · 최근 ${escapeHtml(g.lastDate)}</div>`;
+      const marker = L.circleMarker([g.lat, g.lng], {
+        radius,
+        color: g.isNamed ? "#ffffff" : "#a1a1aa",
+        weight: g.isNamed ? 1.8 : 1.2,
+        fillColor: g.isNamed ? "#ffffff" : "#71717a",
+        fillOpacity: g.isNamed ? 0.4 : 0.25
+      });
 
-    marker.bindPopup(`
-      <div class="fp-popup">
-        <div class="fp-popup-title">${escapeHtml(g.name)} <span class="fp-cat-tag">${escapeHtml(catLabel)}</span></div>
-        ${orderInfo}
-        ${g.note ? `<div class="fp-popup-note">${escapeHtml(g.note)}</div>` : ""}
-        <div class="fp-popup-actions">
-          <button type="button" class="btn-sm fp-popup-btn" onclick="openFootprintPlaceModal('${escapeHtml(g.placeId)}', ${g.lat}, ${g.lng})">장소명 지정/수정</button>
-          <a class="btn-sm fp-popup-btn" href="${gmapUrl}" target="_blank" rel="noopener noreferrer">구글 지도 확인 ↗</a>
+      const catLabel = FP_CATEGORY_LABELS[g.category] || "기타";
+      const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${g.lat},${g.lng}`;
+      const orderInfo = fpScope === "day"
+        ? `<div class="fp-popup-meta">방문 순서: #${g.orders.join(", #")} · 체류 ${fpFormatDuration(g.totalMin)}</div>`
+        : `<div class="fp-popup-meta">방문 ${g.count}회 · 총 체류 ${fpFormatDuration(g.totalMin)} · 최근 ${escapeHtml(g.lastDate)}</div>`;
+
+      marker.bindPopup(`
+        <div class="fp-popup">
+          <div class="fp-popup-title">${escapeHtml(g.name)} <span class="fp-cat-tag">${escapeHtml(catLabel)}</span></div>
+          ${orderInfo}
+          ${g.note ? `<div class="fp-popup-note">${escapeHtml(g.note)}</div>` : ""}
+          <div class="fp-popup-actions">
+            <button type="button" class="btn-sm fp-popup-btn" onclick="openFootprintPlaceModal('${escapeHtml(g.placeId)}', ${g.lat}, ${g.lng})">장소명 지정/수정</button>
+            <a class="btn-sm fp-popup-btn" href="${gmapUrl}" target="_blank" rel="noopener noreferrer">구글 지도 확인 ↗</a>
+          </div>
         </div>
-      </div>
-    `);
+      `);
+      marker.addTo(fpMarkerLayer);
+    });
+  } else {
+    // Zoomed-out overview: monochrome numbered clusters
+    const clusters = clusterPlacesByPixels(placeList, zoom);
+    clusters.forEach(cl => {
+      if (cl.places.length === 1) {
+        const g = cl.places[0];
+        const marker = L.circleMarker([g.lat, g.lng], {
+          radius: Math.min(11, Math.max(5, 4 + Math.sqrt(g.count))),
+          color: "#ffffff",
+          weight: 1.5,
+          fillColor: "#ffffff",
+          fillOpacity: 0.35
+        });
+        marker.bindTooltip(`${g.name} (${g.count}회)`, { direction: "top", offset: [0, -6] });
+        marker.on("click", () => fpMap.setView([g.lat, g.lng], 14, { animate: true }));
+        marker.addTo(fpMarkerLayer);
+      } else {
+        const size = Math.min(44, Math.max(26, 22 + Math.round(Math.log2(cl.places.length + 1) * 4)));
+        const icon = L.divIcon({
+          className: "fp-cluster-wrap",
+          html: `<div class="fp-cluster-circle" style="width:${size}px;height:${size}px;line-height:${size - 2}px;">${cl.places.length}</div>`,
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2]
+        });
 
-    marker.addTo(fpMarkerLayer);
-    boundsPts.push([g.lat, g.lng]);
-  });
-
-  if (boundsPts.length > 0) {
-    const bounds = L.latLngBounds(boundsPts);
-    fpMap.fitBounds(bounds, { padding: [36, 36], maxZoom: fpScope === "day" ? 15 : 13 });
+        const topNames = cl.places.slice(0, 2).map(p => p.name).join(", ");
+        const marker = L.marker([cl.lat, cl.lng], { icon });
+        marker.bindTooltip(
+          `장소 ${cl.places.length}곳 · 방문 ${cl.totalVisits}회 (${topNames}${cl.places.length > 2 ? " 외" : ""}) — 클릭하여 확대`,
+          { direction: "top", offset: [0, -size / 2] }
+        );
+        marker.on("click", () => {
+          const pts = cl.places.map(p => [p.lat, p.lng]);
+          fpMap.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: Math.min(15, zoom + 3) });
+        });
+        marker.addTo(fpMarkerLayer);
+      }
+    });
   }
 
+  const metaEl = document.getElementById("fp-map-meta");
   if (metaEl) {
-    const scopeLabel = fpScope === "all"
-      ? "전체 기간"
-      : (fpScope === "year" ? `${fpSelectedYear}년` : (fpScope === "month" ? fpSelectedMonth : fpSelectedDay));
-    metaEl.innerText = `${scopeLabel} · 거점 ${placeGroups.size}곳 · 이동 ${activities.length}구간 표시 중 (마커 클릭 시 이름 지정·구글 지도 확인 가능)`;
+    const viewLabel = isDetailed ? "상세 보기" : `광역 요약 (확대 시 개별 장소 표시)`;
+    const routeText = fpShowRoutes ? `요약 동선 ${renderedRouteCount}개` : "이동선 숨김";
+    metaEl.innerText = `${viewLabel} · 거점 ${placeList.length}곳 · ${routeText}`;
   }
 }
 
 function focusFootprintOnMap(lat, lng, placeId) {
   if (!fpMap) return;
   fpMap.setView([lat, lng], 15, { animate: true });
-  if (fpMarkerLayer) {
-    fpMarkerLayer.eachLayer(layer => {
-      if (layer.getLatLng) {
-        const ll = layer.getLatLng();
-        if (Math.abs(ll.lat - lat) < 0.00015 && Math.abs(ll.lng - lng) < 0.00015) {
-          layer.openPopup();
+  setTimeout(() => {
+    if (fpMarkerLayer) {
+      fpMarkerLayer.eachLayer(layer => {
+        if (layer.getLatLng) {
+          const ll = layer.getLatLng();
+          if (Math.abs(ll.lat - lat) < 0.00015 && Math.abs(ll.lng - lng) < 0.00015 && layer.openPopup) {
+            layer.openPopup();
+          }
         }
-      }
-    });
-  }
+      });
+    }
+  }, 260);
   const mapEl = document.getElementById("fp-map");
   if (mapEl) mapEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -737,7 +935,6 @@ function renderFootprintCharts(activities) {
   const commonGrid = { color: "#1d1d1d" };
   const commonTicks = { color: "#888888", font: { size: 11 } };
 
-  // 1) Period Distance Chart
   const bucketMap = new Map();
   if (fpScope === "all") {
     if (periodTitle) periodTitle.innerText = "MONTHLY DISTANCE (월별 누적 이동 거리 KM)";
@@ -791,7 +988,6 @@ function renderFootprintCharts(activities) {
     }
   });
 
-  // 2) Transport Modes Breakdown Chart
   const modeTotals = new Map();
   activities.forEach(a => {
     const t = a.activity_type || "unknown";
@@ -831,7 +1027,6 @@ function renderFootprintOverviewPanels(visits, activities, archives) {
   const topPlacesEl = document.getElementById("fp-top-places-list");
   const dailyListEl = document.getElementById("fp-daily-summary-list");
 
-  // 1) Top Places Ranking
   if (topPlacesEl) {
     const agg = new Map();
     visits.forEach(v => {
@@ -869,7 +1064,6 @@ function renderFootprintOverviewPanels(visits, activities, archives) {
     }
   }
 
-  // 2) Daily Summary List (click to open DAY view)
   if (dailyListEl) {
     const dayMap = new Map();
     const ensureDay = d => {
@@ -930,7 +1124,6 @@ function renderFootprintDayChronicle(visits, activities, archives) {
     titleEl.innerText = `${fpSelectedDay} CHRONICLE (시간순 상세 동선)`;
   }
 
-  // Merge visits & activities chronologically
   const events = [
     ...visits.map(v => ({ kind: "visit", start: v.start_time, data: v })),
     ...activities.map(a => ({ kind: "activity", start: a.start_time, data: a }))
