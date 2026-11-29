@@ -73,7 +73,7 @@ async function trackAndRenderSiteVisits() {
 // 2. NAVIGATION & REPORT SUB-TABS
 // =========================================================
 function switchTab(tabName) {
-  if (tabName === "report" && (!currentUser || currentUser.email !== ADMIN_EMAIL)) {
+  if ((tabName === "report" || tabName === "footprints") && (!currentUser || currentUser.email !== ADMIN_EMAIL)) {
     tabName = "anatomy";
   }
 
@@ -86,6 +86,7 @@ function switchTab(tabName) {
   if (tabName === "archive") loadArchives();
   if (tabName === "guestbook") loadGuestbook();
   if (tabName === "report") switchReportSubTab(currentReportSubTab);
+  if (tabName === "footprints" && typeof loadFootprintsHub === "function") loadFootprintsHub();
 }
 
 function switchReportSubTab(subName) {
@@ -165,6 +166,9 @@ async function updateAuthUI(user) {
     adminNavEls.forEach(el => el.style.display = "none");
     if (typeof resetReportViewState === "function") {
       resetReportViewState();
+    }
+    if (typeof resetFootprintsViewState === "function") {
+      resetFootprintsViewState();
     }
   }
 }
