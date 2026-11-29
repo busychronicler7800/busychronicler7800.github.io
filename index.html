@@ -534,10 +534,11 @@
         <!-- MONOCHROME LEAFLET MAP -->
         <div class="fp-map-shell">
           <div class="fp-map-head">
-            <span>MONOCHROME MOVEMENT MAP (ESRI DARK CANVAS)</span>
-            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span>MONOCHROME MOVEMENT MAP</span>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span id="fp-map-meta" class="fp-map-meta">READY</span>
-              <button type="button" class="btn-sm active" id="btn-fp-routes-toggle" onclick="toggleFootprintRoutes()">이동선 : 요약 ON</button>
+              <button type="button" class="btn-sm" id="btn-fp-map-style" onclick="toggleFootprintMapStyle()">지도 : OSM 최신</button>
+              <button type="button" class="btn-sm active" id="btn-fp-routes-toggle" onclick="toggleFootprintRoutes()">이동선 : 핵심 ON</button>
             </div>
           </div>
           <div id="fp-map"></div>
