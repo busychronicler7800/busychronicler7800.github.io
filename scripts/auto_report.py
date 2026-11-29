@@ -579,8 +579,10 @@ def run_morning_brief():
     }
 
     weather = fetch_pyeongtaek_weather()
-    econ_news = fetch_google_news_rss("미국 증시 코스피 금리 환율 경제 when:1d", limit=8)
-    tech_news = fetch_google_news_rss("AI 반도체 엔비디아 구글 빅테크 IT when:1d", limit=7)
+    econ_news = fetch_google_news_rss("미국 증시 코스피 금리 환율 경제 when:1d", limit=7)
+    tech_news = fetch_google_news_rss("AI 반도체 엔비디아 구글 빅테크 IT when:1d", limit=6)
+    politics_news = fetch_google_news_rss("한국 정치 국회 대통령 정부 정책 when:1d", limit=7)
+    world_news = fetch_google_news_rss("국제 외교 미국 중국 유럽 중동 세계 뉴스 when:1d", limit=7)
     exhibition_news = fetch_google_news_rss("서울 수도권 미술관 전시회 추천 when:7d", limit=8) if is_monday else []
 
     exhibition_rule = (
@@ -591,7 +593,7 @@ def run_morning_brief():
     )
 
     prompt = f"""
-너는 개인 웹사이트 busychronicler7800.github.io(순수 모노크롬 아카이브 & 05. REPORT 관리자 허브)의 수석 애널리스트 겸 프로젝트 아키텍트다.
+너는 개인 웹사이트 busychronicler7800.github.io(05. REPORT 관리자 허브)의 수석 애널리스트 겸 프로젝트 아키텍트다.
 오늘 날짜는 {today_str} ({weekday_ko}) 오전 07:00 KST다.
 단순 요약이 아니라, 전문가 수준의 깊이와 구체적인 수치 근거를 갖춘 고밀도 모닝 브리핑을 한국어로 작성하라. 제공된 데이터에 없는 수치나 가짜 뉴스는 절대 지어내지 마라.
 
@@ -616,13 +618,19 @@ def run_morning_brief():
 [지난 24시간 실시간 AI·IT 헤드라인 (Google News RSS)]
 {chr(10).join(tech_news) if tech_news else "(수집된 IT 뉴스 없음)"}
 
+[지난 24시간 실시간 국내 정치·정책 헤드라인 (Google News RSS)]
+{chr(10).join(politics_news) if politics_news else "(수집된 정치 뉴스 없음)"}
+
+[지난 24시간 실시간 세계·국제 정세 헤드라인 (Google News RSS)]
+{chr(10).join(world_news) if world_news else "(수집된 세계 뉴스 없음)"}
+
 [경기도 평택시 오늘 날씨]
 {json.dumps(weather, ensure_ascii=False)}
 
 [출력 형식 및 분량 규칙]
 1. 반드시 순수 JSON 객체 하나만 반환하라. 키는 정확히 5개:
    "headline", "dev_strategy", "market_summary", "news_weather", "exhibition_picks"
-2. 마크다운 기호(**, ##)를 절대 쓰지 말고, 웹사이트 모노크롬 텍스트 스타일([소제목], • 불릿, - 하위 항목, → 해석)을 사용하라.
+2. 마크다운 기호(**, ##)를 절대 쓰지 말고, 웹사이트 리포트 파서 규칙([소제목], • 항목, - 하위 항목, → 해석)을 정확히 지켜라. 각 [소제목] 앞에는 빈 줄을 1줄 넣어 시각적 여백을 확보하라.
 3. headline: "{today_str} ({weekday_ko}) 07:00 모닝 브리핑 — 핵심 시장·프로젝트 테마 한 줄 요약"
 4. dev_strategy (최소 12~16줄, 구체적 기술 실행안 중심):
   - [A. 현재 운영 인프라 및 예정 실행 계획·준비사항]: [최근 완료된 작업 일지]와 [최근 GitHub 커밋 내역]을 최우선 최신 사실로 반영해 현재 완료 기반을 정확히 기술하고, 남은 다음 예정 작업과 사전 준비 체크리스트를 정리.
@@ -632,8 +640,9 @@ def run_morning_brief():
   - [1. 한·미 주요 지수 및 거시 환경]: 8개 확정 지표(S&P500, 나스닥, 다우, 미 국채 10년물, VIX, 코스피, 코스닥, 원/달러)를 빠짐없이 수치·등락률·기준일과 함께 정리하고, 수집된 뉴스 헤드라인과 연결한 시장 배경 코멘트 2~3문장 작성.
   - [2. 보유 {len(holding_details)}종목별 정밀 분석]: 해외 위탁({", ".join(us_names) if us_names else "없음"})과 국내 ISA({", ".join(kr_names) if kr_names else "없음"}) 등 위 확정 포트폴리오 JSON의 보유 종목 전체({len(holding_details)}종목) 각각에 대해 보유 주수, 비중(%), 최신 종가(일간 등락률), 평가금액(평가손익·누적 수익률)을 적고, 바로 아래 `→` 기호로 해당 종목의 성격에 맞는 구체적 흐름 분석을 1~2문장씩 작성.
   - [3. 포트폴리오 리스크 및 운용 체크포인트]: 현재 레버리지·기술주·원자재(금 등) 비중과 환율·변동성(VIX)을 근거로 오늘 장 대응 원칙 2~3가지 제시.
-6. news_weather (최소 8~10줄):
-  - [지난 24시간 주요 경제·IT 뉴스]: 위 RSS 헤드라인 중 영향력이 큰 4건을 선정해 사건 요약과 시장·기술 시사점을 각각 2줄 이상 정리.
+6. news_weather (최소 14~18줄, 4개 영역 균형 구성):
+  - [지난 24시간 주요 뉴스 (경제·IT·정치·세계)]: 위 4개 RSS 영역에서 영향력이 큰 뉴스를 균형 있게 총 6건(경제 1~2건, IT 1~2건, 정치 1~2건, 세계 1~2건) 선정하라.
+  - 각 뉴스는 반드시 `• [경제] 제목`, `• [IT] 제목`, `• [정치] 제목`, `• [세계] 제목` 형식으로 시작하고, 바로 아래 `- 핵심 사건 요약` 1줄과 `→ 시장·정세·생활 시사점` 1줄을 작성하라.
   - [경기도 평택시 오늘의 날씨 예보 ({today_str} {weekday_ko})]: 위 날씨 JSON 수치를 반영해 최저·최고 기온, 일교차, 강수확률, 날씨 상태 및 옷차림 한 줄 팁.
 7. exhibition_picks: {exhibition_rule}
 """
