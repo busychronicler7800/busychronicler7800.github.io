@@ -4,11 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BUSYCHRONICLER7800</title>
+  <meta name="description" content="SIHOO KANG — Physical Therapy, 3D WebGL Sculpture & Minimal Monochrome Digital Archive." />
+  <meta name="theme-color" content="#000000" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="BUSYCHRONICLER7800" />
+  <meta property="og:description" content="Procedural ASCII 3D Sculpture, Exhibitions & Minimal Monochrome Archive." />
+  <meta property="og:url" content="https://busychronicler7800.github.io/" />
+  <meta name="twitter:card" content="summary" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23000000'/%3E%3Crect x='6' y='6' width='52' height='52' fill='none' stroke='%23ffffff' stroke-width='3'/%3E%3Ctext x='32' y='41' text-anchor='middle' fill='%23ffffff' font-family='monospace' font-size='26' font-weight='700'%3EBC%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="styles.css?v=2n" />
+  <link rel="stylesheet" href="styles.css?v=2o" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -39,6 +47,10 @@
     <section id="sec-anatomy" class="section active">
       <div class="stage-wrap">
         <div id="anatomy-stage"></div>
+        <div class="stage-meta-top" aria-hidden="true">
+          <span>INDEX 01 // PROCEDURAL ASCII SURFACE</span>
+          <span>SIHOO KANG · PT &amp; DIGITAL ARCHIVE</span>
+        </div>
         <div class="stage-hud">
           <div class="stage-controls">
             <button class="btn-outline active" id="btn-autorotate" onclick="toggleAutoRotate()">ROTATE : ON</button>
@@ -695,6 +707,7 @@
         <img id="lb-img" src="" alt="" />
         <button type="button" class="arc-lb-nav next" id="lb-next" onclick="stepArchiveLightbox(1)">›</button>
       </div>
+      <div id="lb-desc" class="arc-lightbox-desc"></div>
     </div>
   </div>
 
@@ -746,8 +759,8 @@
     <span>MINIMAL MONOCHROME ARCHIVE</span>
   </footer>
 
-  <script src="js/sculpture.js?v=2a"></script>
-  <script src="js/app.js?v=2n"></script>
+  <script src="js/sculpture.js?v=2n"></script>
+  <script src="js/app.js?v=2o"></script>
   <script src="js/report.js?v=2e"></script>
   <script src="js/footprints.js?v=2k"></script>
 </body>
