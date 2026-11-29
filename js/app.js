@@ -652,13 +652,16 @@ async function handleSignOut() {
 }
 
 // =========================================================
-// 4. ARCHIVE (WEBP COMPRESSION + ORACLE CLOUD UPLOAD)
+// 4. ARCHIVE (WEBP COMPRESSION + ORACLE CLOUD + SMOOTH GALLERY)
 // =========================================================
 function getArchiveImages(item) {
-  if (item && Array.isArray(item.image_urls) && item.image_urls.length > 0) {
-    return item.image_urls.filter(Boolean);
+  if (!item) return [];
+  const list = Array.isArray(item.image_urls) ? item.image_urls.filter(Boolean) : [];
+  const cover = (item.image_url || "").trim();
+  if (cover) {
+    return [cover, ...list.filter(u => u !== cover)];
   }
-  return item && item.image_url ? [item.image_url] : [];
+  return list;
 }
 
 function getArchiveRecordDate(item) {
@@ -675,12 +678,18 @@ function getArchiveCategoryLabel(catCode) {
   return (ARCHIVE_CATEGORY_META[key] && ARCHIVE_CATEGORY_META[key].label) || "일상";
 }
 
-function updateArchiveFileHint(inputId, hintId) {
+function updateArchiveFileHint(inputId, hintId, isSingleCover = false) {
   const input = document.getElementById(inputId);
   const hint = document.getElementById(hintId);
   if (!input || !hint) return;
   const count = input.files ? input.files.length : 0;
-  hint.innerText = count > 0 ? `선택된 이미지: ${count}장 (업로드 시 2048px WebP 고화질 최적화)` : "";
+  if (count === 0) {
+    hint.innerText = "";
+    return;
+  }
+  hint.innerText = isSingleCover
+    ? `대표 썸네일 선택됨: ${input.files[0].name}`
+    : `선택된 이미지: ${count}장 (업로드 시 2048px WebP 고화질 최적화)`;
 }
 
 function encodeCanvasBlob(canvas, mime, quality) {
@@ -763,7 +772,7 @@ async function compressArchiveImage(file, maxDim = 2048, quality = 0.85) {
   });
 }
 
-async function uploadArchiveImageFiles(fileList, statusEl) {
+async function uploadArchiveImageFiles(fileList, statusEl, labelPrefix = "") {
   const { data: sessionData } = await sb.auth.getSession();
   const accessToken = sessionData?.session?.access_token;
   if (!accessToken) {
@@ -774,12 +783,13 @@ async function uploadArchiveImageFiles(fileList, statusEl) {
   const files = Array.from(fileList || []);
   let totalRawBytes = 0;
   let totalCompBytes = 0;
+  const tag = labelPrefix ? `${labelPrefix} ` : "";
 
   for (let i = 0; i < files.length; i++) {
     const rawFile = files[i];
     totalRawBytes += rawFile.size || 0;
 
-    if (statusEl) statusEl.innerText = `최적화 중 (${i + 1}/${files.length})...`;
+    if (statusEl) statusEl.innerText = `${tag}최적화 중 (${i + 1}/${files.length})...`;
     const file = await compressArchiveImage(rawFile);
     totalCompBytes += file.size || 0;
 
@@ -796,7 +806,7 @@ async function uploadArchiveImageFiles(fileList, statusEl) {
     for (let attempt = 1; attempt <= 3; attempt++) {
       if (statusEl) {
         const retryTag = attempt > 1 ? ` 재시도 ${attempt}/3` : "";
-        statusEl.innerText = `오라클 업로드 중 (${i + 1}/${files.length}${retryTag})...`;
+        statusEl.innerText = `${tag}오라클 업로드 중 (${i + 1}/${files.length}${retryTag})...`;
       }
       try {
         const res = await fetch(`${SUPABASE_URL}/api/oracle-upload`, {
@@ -830,6 +840,48 @@ async function uploadArchiveImageFiles(fileList, statusEl) {
   }
 
   return { urls, totalRawBytes, totalCompBytes };
+}
+
+function animateImageSwap(imgEl, nextSrc, dir = 1) {
+  if (!imgEl || !nextSrc) return;
+  if (imgEl.dataset.currentSrc === nextSrc && imgEl.getAttribute("src") === nextSrc) return;
+
+  const token = String((Number(imgEl.dataset.swapToken || 0) + 1));
+  imgEl.dataset.swapToken = token;
+  imgEl.dataset.currentSrc = nextSrc;
+
+  const outX = dir >= 0 ? -18 : 18;
+  const inX = dir >= 0 ? 18 : -18;
+
+  imgEl.style.transition = "opacity 0.16s ease, transform 0.16s ease";
+  imgEl.style.opacity = "0";
+  imgEl.style.transform = `translate3d(${outX}px, 0, 0)`;
+
+  const preloader = new Image();
+  let completed = false;
+
+  const finishSwap = () => {
+    if (completed || imgEl.dataset.swapToken !== token) return;
+    completed = true;
+    imgEl.style.transition = "none";
+    imgEl.src = nextSrc;
+    imgEl.style.transform = `translate3d(${inX}px, 0, 0)`;
+    imgEl.style.opacity = "0";
+    void imgEl.offsetWidth;
+    requestAnimationFrame(() => {
+      if (imgEl.dataset.swapToken !== token) return;
+      imgEl.style.transition = "opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)";
+      imgEl.style.transform = "translate3d(0, 0, 0)";
+      imgEl.style.opacity = "1";
+    });
+  };
+
+  preloader.onload = () => setTimeout(finishSwap, 110);
+  preloader.onerror = () => setTimeout(finishSwap, 110);
+  preloader.src = nextSrc;
+  if (preloader.complete) {
+    setTimeout(finishSwap, 120);
+  }
 }
 
 function setArchiveCategory(cat) {
@@ -902,6 +954,7 @@ function renderArchives() {
       <div class="arc-media-wrap">
         <img
           id="arc-img-${item.id}"
+          class="arc-slide-img"
           src="${escapeHtml(imgs[curIdx])}"
           alt="${escapeHtml(item.title)}"
           onclick="openArchiveLightbox(${item.id})"
@@ -930,7 +983,7 @@ function renderArchives() {
               </div>
             ` : ""}
           </div>
-          <div class="archive-title">${escapeHtml(item.title)}</div>
+          <div class="archive-title" style="cursor:pointer;" onclick="openArchiveLightbox(${item.id})">${escapeHtml(item.title)}</div>
           ${locationText ? `<div class="arc-location-line">◎ ${escapeHtml(locationText)}</div>` : ""}
           <div class="archive-desc">${escapeHtml(item.description || "")}</div>
         </div>
@@ -951,7 +1004,7 @@ function stepArchiveCardSlide(ev, id, delta) {
 
   const imgEl = document.getElementById("arc-img-" + id);
   const cntEl = document.getElementById("arc-cnt-" + id);
-  if (imgEl) imgEl.src = imgs[nextIdx];
+  if (imgEl) animateImageSwap(imgEl, imgs[nextIdx], delta);
   if (cntEl) cntEl.innerText = `${nextIdx + 1} / ${imgs.length}`;
 }
 
@@ -974,11 +1027,64 @@ function openArchiveLightbox(id) {
     desc: (item.description || "").trim()
   };
 
-  renderArchiveLightbox();
+  renderLightboxThumbnails();
+  renderArchiveLightbox(0);
   document.getElementById("archive-lightbox").classList.add("open");
 }
 
-function renderArchiveLightbox() {
+function renderLightboxThumbnails() {
+  const thumbsEl = document.getElementById("lb-thumbs");
+  if (!thumbsEl) return;
+  const { images, index } = lightboxState;
+
+  if (images.length <= 1) {
+    thumbsEl.innerHTML = "";
+    thumbsEl.style.display = "none";
+    return;
+  }
+
+  thumbsEl.style.display = "flex";
+  thumbsEl.innerHTML = images.map((url, idx) => `
+    <button
+      type="button"
+      class="arc-lb-thumb-btn ${idx === index ? "active" : ""}"
+      data-lb-idx="${idx}"
+      onclick="jumpArchiveLightbox(${idx})"
+      aria-label="${idx + 1}번째 사진"
+    >
+      <img src="${escapeHtml(url)}" alt="${idx + 1}" loading="lazy" />
+      <span class="arc-lb-thumb-num">${idx + 1}</span>
+    </button>
+  `).join("");
+}
+
+function syncLightboxThumbnailActive() {
+  const thumbsEl = document.getElementById("lb-thumbs");
+  if (!thumbsEl) return;
+  const { index } = lightboxState;
+  thumbsEl.querySelectorAll(".arc-lb-thumb-btn").forEach(btn => {
+    const isActive = Number(btn.dataset.lbIdx) === index;
+    btn.classList.toggle("active", isActive);
+    if (isActive) {
+      btn.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    }
+  });
+}
+
+function preloadAdjacentLightboxImages() {
+  const { images, index } = lightboxState;
+  if (images.length <= 1) return;
+  const nextUrl = images[(index + 1) % images.length];
+  const prevUrl = images[(index - 1 + images.length) % images.length];
+  [nextUrl, prevUrl].forEach(u => {
+    if (u) {
+      const img = new Image();
+      img.src = u;
+    }
+  });
+}
+
+function renderArchiveLightbox(dir = 0) {
   const { images, index, title, meta, desc } = lightboxState;
   const imgEl = document.getElementById("lb-img");
   const titleEl = document.getElementById("lb-title");
@@ -987,7 +1093,18 @@ function renderArchiveLightbox() {
   const prevBtn = document.getElementById("lb-prev");
   const nextBtn = document.getElementById("lb-next");
 
-  if (imgEl) imgEl.src = images[index] || "";
+  const nextUrl = images[index] || "";
+  if (imgEl) {
+    if (dir === 0) {
+      imgEl.style.transition = "none";
+      imgEl.style.opacity = "1";
+      imgEl.style.transform = "translate3d(0, 0, 0)";
+      imgEl.dataset.currentSrc = nextUrl;
+      imgEl.src = nextUrl;
+    } else {
+      animateImageSwap(imgEl, nextUrl, dir);
+    }
+  }
   if (titleEl) titleEl.innerText = title;
   if (metaEl) metaEl.innerText = `${meta}${images.length > 1 ? ` (${index + 1} / ${images.length})` : ""}`;
   if (descEl) {
@@ -996,13 +1113,24 @@ function renderArchiveLightbox() {
   }
   if (prevBtn) prevBtn.style.display = images.length > 1 ? "flex" : "none";
   if (nextBtn) nextBtn.style.display = images.length > 1 ? "flex" : "none";
+
+  syncLightboxThumbnailActive();
+  preloadAdjacentLightboxImages();
 }
 
 function stepArchiveLightbox(delta) {
   if (!lightboxState.images.length) return;
   const len = lightboxState.images.length;
   lightboxState.index = (lightboxState.index + delta + len) % len;
-  renderArchiveLightbox();
+  renderArchiveLightbox(delta);
+}
+
+function jumpArchiveLightbox(targetIdx) {
+  if (!lightboxState.images.length) return;
+  if (targetIdx === lightboxState.index) return;
+  const dir = targetIdx > lightboxState.index ? 1 : -1;
+  lightboxState.index = targetIdx;
+  renderArchiveLightbox(dir);
 }
 
 function closeArchiveLightbox() {
@@ -1041,6 +1169,7 @@ async function publishArchive() {
   const recordDate = document.getElementById("arc-date").value || getTodayKST();
   const category = document.getElementById("arc-category").value || "DAILY";
   const locationName = document.getElementById("arc-location").value.trim();
+  const thumbInput = document.getElementById("arc-thumb-file");
   const fileInput = document.getElementById("arc-file");
   const statusEl = document.getElementById("arc-status");
   const btn = document.getElementById("btn-publish-arc");
@@ -1052,12 +1181,27 @@ async function publishArchive() {
 
   try {
     let uploadedUrls = [];
-    let sizeSummary = "";
+    let totalRawBytes = 0;
+    let totalCompBytes = 0;
+
+    if (thumbInput && thumbInput.files && thumbInput.files.length > 0) {
+      const thumbRes = await uploadArchiveImageFiles([thumbInput.files[0]], statusEl, "[대표 썸네일]");
+      uploadedUrls.push(...thumbRes.urls);
+      totalRawBytes += thumbRes.totalRawBytes;
+      totalCompBytes += thumbRes.totalCompBytes;
+    }
+
     if (fileInput.files && fileInput.files.length > 0) {
       const res = await uploadArchiveImageFiles(fileInput.files, statusEl);
-      uploadedUrls = res.urls;
-      const rawMB = (res.totalRawBytes / 1024 / 1024).toFixed(1);
-      const compMB = (res.totalCompBytes / 1024 / 1024).toFixed(1);
+      uploadedUrls.push(...res.urls);
+      totalRawBytes += res.totalRawBytes;
+      totalCompBytes += res.totalCompBytes;
+    }
+
+    let sizeSummary = "";
+    if (totalRawBytes > 0) {
+      const rawMB = (totalRawBytes / 1024 / 1024).toFixed(1);
+      const compMB = (totalCompBytes / 1024 / 1024).toFixed(1);
       sizeSummary = ` · ${rawMB}MB → ${compMB}MB`;
     }
 
@@ -1078,7 +1222,9 @@ async function publishArchive() {
       document.getElementById("arc-title").value = "";
       document.getElementById("arc-desc").value = "";
       document.getElementById("arc-location").value = "";
+      if (thumbInput) thumbInput.value = "";
       fileInput.value = "";
+      updateArchiveFileHint("arc-thumb-file", "arc-thumb-hint", true);
       updateArchiveFileHint("arc-file", "arc-file-hint");
       await loadArchives();
     }
@@ -1089,22 +1235,64 @@ async function publishArchive() {
   }
 }
 
+function renderEditArchiveThumbPicker(imgs, selectedUrl) {
+  const gridEl = document.getElementById("edit-arc-thumb-grid");
+  if (!gridEl) return;
+
+  if (!imgs || imgs.length === 0) {
+    gridEl.innerHTML = `<span style="font-size:0.74rem; color:var(--muted);">등록된 사진이 없습니다.</span>`;
+    return;
+  }
+
+  gridEl.innerHTML = imgs.map((url, idx) => {
+    const isCover = url === selectedUrl;
+    return `
+      <button
+        type="button"
+        class="arc-edit-thumb-btn ${isCover ? "selected" : ""}"
+        onclick="selectEditArchiveCover('${escapeHtml(url)}')"
+        title="${idx + 1}번 사진을 대표 썸네일로 지정"
+      >
+        <img src="${escapeHtml(url)}" alt="${idx + 1}" loading="lazy" />
+        ${isCover ? `<span class="arc-cover-tag">COVER</span>` : `<span class="arc-lb-thumb-num">${idx + 1}</span>`}
+      </button>
+    `;
+  }).join("");
+}
+
+function selectEditArchiveCover(url) {
+  const hiddenEl = document.getElementById("edit-arc-cover-url");
+  if (hiddenEl) hiddenEl.value = url;
+  const id = Number(document.getElementById("edit-arc-id").value);
+  const item = cachedArchives.find(a => a.id === id);
+  if (item) {
+    renderEditArchiveThumbPicker(getArchiveImages(item), url);
+  }
+}
+
 function openArchiveEditModal(id) {
   const item = cachedArchives.find(a => a.id === id);
   if (!item) return;
   const imgs = getArchiveImages(item);
+  const currentCover = imgs[0] || "";
 
   document.getElementById("edit-arc-id").value = item.id;
+  document.getElementById("edit-arc-cover-url").value = currentCover;
   document.getElementById("edit-arc-date").value = getArchiveRecordDate(item) || getTodayKST();
   document.getElementById("edit-arc-category").value = String(item.category || "DAILY").toUpperCase();
   document.getElementById("edit-arc-location").value = item.location_name || "";
   document.getElementById("edit-arc-title").value = item.title || "";
   document.getElementById("edit-arc-desc").value = item.description || "";
   document.getElementById("edit-arc-file").value = "";
+  const thumbFileEl = document.getElementById("edit-arc-thumb-file");
+  if (thumbFileEl) thumbFileEl.value = "";
   document.getElementById("edit-arc-append").checked = true;
   document.getElementById("edit-arc-current-info").innerText = `현재 등록된 사진: ${imgs.length}장`;
+  document.getElementById("edit-arc-thumb-hint").innerText = "";
   document.getElementById("edit-arc-file-hint").innerText = "";
   document.getElementById("edit-arc-status").innerText = "";
+
+  renderEditArchiveThumbPicker(imgs, currentCover);
   document.getElementById("archive-edit-modal").classList.add("open");
 }
 
@@ -1123,6 +1311,8 @@ async function submitArchiveEdit() {
   const locationName = document.getElementById("edit-arc-location").value.trim();
   const title = document.getElementById("edit-arc-title").value.trim();
   const description = document.getElementById("edit-arc-desc").value.trim();
+  const selectedCoverUrl = (document.getElementById("edit-arc-cover-url").value || "").trim();
+  const thumbInput = document.getElementById("edit-arc-thumb-file");
   const fileInput = document.getElementById("edit-arc-file");
   const shouldAppend = document.getElementById("edit-arc-append").checked;
   const statusEl = document.getElementById("edit-arc-status");
@@ -1153,6 +1343,17 @@ async function submitArchiveEdit() {
       }
     }
 
+    // 대표 썸네일 적용: 새 커버 업로드 우선, 없으면 기존 사진 중 선택된 커버를 맨 앞으로 이동
+    if (thumbInput && thumbInput.files && thumbInput.files.length > 0) {
+      const thumbRes = await uploadArchiveImageFiles([thumbInput.files[0]], statusEl, "[대표 썸네일]");
+      const newCover = thumbRes.urls[0];
+      if (newCover) {
+        finalUrls = [newCover, ...finalUrls.filter(u => u !== newCover)];
+      }
+    } else if (selectedCoverUrl && finalUrls.includes(selectedCoverUrl)) {
+      finalUrls = [selectedCoverUrl, ...finalUrls.filter(u => u !== selectedCoverUrl)];
+    }
+
     const { error } = await sb
       .from("archives")
       .update({
@@ -1169,6 +1370,7 @@ async function submitArchiveEdit() {
     if (error) {
       statusEl.innerText = "UPDATE ERROR : " + error.message;
     } else {
+      archiveCardSlideIdx[id] = 0;
       closeArchiveEditModal();
       await loadArchives();
     }
