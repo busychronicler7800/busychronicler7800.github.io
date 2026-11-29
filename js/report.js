@@ -9,6 +9,148 @@ let openWorkLogIds = new Set();
 let chartInstances = {};
 
 // =========================================================
+// REPORT RICH FORMATTER (ADMIN ONLY — KOREAN UP/DOWN COLORS)
+// =========================================================
+function getKrChangeClass(val) {
+  const num = Number(val || 0);
+  if (num > 0) return "rf-up";
+  if (num < 0) return "rf-down";
+  return "rf-flat";
+}
+
+function highlightReportInline(escapedText) {
+  let html = escapedText;
+
+  // Fallback for accidental markdown bold
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong class="rf-strong">$1</strong>');
+
+  // News category badges
+  html = html
+    .replace(/\[경제\]/g, '<span class="rf-tag rf-tag-econ">경제</span>')
+    .replace(/\[IT\]/g, '<span class="rf-tag rf-tag-it">IT</span>')
+    .replace(/\[정치\]/g, '<span class="rf-tag rf-tag-pol">정치</span>')
+    .replace(/\[세계\]/g, '<span class="rf-tag rf-tag-world">세계</span>');
+
+  // Korean-style change/P&L coloring (+ red, - blue), ignoring dates/temperatures
+  html = html.replace(
+    /(^|[\s(\/·:])([+\-])(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*%|원|만원))/g,
+    (match, prefix, sign, numPart) => {
+      const numericVal = parseFloat(numPart.replace(/,/g, ""));
+      if (!numericVal) return `${prefix}<span class="rf-flat">${sign}${numPart}</span>`;
+      const cls = sign === "+" ? "rf-up" : "rf-down";
+      return `${prefix}<span class="${cls}">${sign}${numPart}</span>`;
+    }
+  );
+
+  return html;
+}
+
+function formatBulletLead(escapedBody) {
+  const colonIdx = escapedBody.indexOf(": ");
+  if (colonIdx > 0 && colonIdx <= 42) {
+    const head = escapedBody.slice(0, colonIdx + 1);
+    const tail = escapedBody.slice(colonIdx + 1);
+    return `<strong class="rf-lead">${highlightReportInline(head)}</strong>${highlightReportInline(tail)}`;
+  }
+  if (escapedBody.length <= 48) {
+    return `<strong class="rf-lead">${highlightReportInline(escapedBody)}</strong>`;
+  }
+  return `<span class="rf-bullet-text">${highlightReportInline(escapedBody)}</span>`;
+}
+
+function formatKeyValuePrefix(escapedBody) {
+  const colonIdx = escapedBody.indexOf(": ");
+  if (colonIdx > 0 && colonIdx <= 36) {
+    const head = escapedBody.slice(0, colonIdx + 1);
+    const tail = escapedBody.slice(colonIdx + 1);
+    return `<span class="rf-key">${highlightReportInline(head)}</span>${highlightReportInline(tail)}`;
+  }
+  return highlightReportInline(escapedBody);
+}
+
+function formatReportText(rawText) {
+  if (!rawText || !String(rawText).trim()) {
+    return '<div class="rf-body"><div class="rf-empty">기록 없음</div></div>';
+  }
+
+  const lines = String(rawText).replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) {
+      if (out.length > 0 && !out[out.length - 1].includes("rf-spacer")) {
+        out.push('<div class="rf-spacer"></div>');
+      }
+      continue;
+    }
+
+    const escaped = escapeHtml(trimmed);
+
+    // 1) Notice / Criteria banner (※ ...)
+    if (trimmed.startsWith("※")) {
+      out.push(`<div class="rf-notice">${highlightReportInline(escaped)}</div>`);
+      continue;
+    }
+
+    // 2) Section subheading ([...])
+    if (/^\[[^\]]+\]$/.test(trimmed)) {
+      const inner = escapeHtml(trimmed.slice(1, -1));
+      out.push(`<div class="rf-heading">${inner}</div>`);
+      continue;
+    }
+
+    // 3) Insight / Interpretation line (→ ... or -> ...)
+    if (trimmed.startsWith("→") || trimmed.startsWith("->")) {
+      const body = trimmed.replace(/^(?:→|->)\s*/, "");
+      const bodyHtml = formatKeyValuePrefix(escapeHtml(body));
+      out.push(`<div class="rf-insight"><span class="rf-arrow">→</span><span>${bodyHtml}</span></div>`);
+      continue;
+    }
+
+    // 4) Main bullet (• ...)
+    if (trimmed.startsWith("•")) {
+      const body = trimmed.slice(1).trim();
+      const bodyEscaped = escapeHtml(body);
+      const newsMatch = bodyEscaped.match(/^(\[(?:경제|IT|정치|세계)\])\s*(.+)$/);
+      if (newsMatch) {
+        const tagHtml = highlightReportInline(newsMatch[1]);
+        const titleHtml = highlightReportInline(newsMatch[2]);
+        out.push(
+          `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${titleHtml}</strong></span></div>`
+        );
+      } else {
+        const formatted = formatBulletLead(bodyEscaped);
+        out.push(`<div class="rf-bullet"><span class="rf-dot">•</span><span>${formatted}</span></div>`);
+      }
+      continue;
+    }
+
+    // 5) Numbered item (1. ..., 2. ...)
+    const numMatch = trimmed.match(/^(\d+\.)\s+(.+)$/);
+    if (numMatch) {
+      const numLabel = escapeHtml(numMatch[1]);
+      const bodyHtml = formatBulletLead(escapeHtml(numMatch[2]));
+      out.push(`<div class="rf-numbered"><span class="rf-num">${numLabel}</span><span>${bodyHtml}</span></div>`);
+      continue;
+    }
+
+    // 6) Sub-bullet (- ...)
+    if (/^-\s+/.test(trimmed)) {
+      const body = trimmed.replace(/^-\s+/, "");
+      const bodyHtml = formatKeyValuePrefix(escapeHtml(body));
+      out.push(`<div class="rf-sub"><span class="rf-dash">-</span><span>${bodyHtml}</span></div>`);
+      continue;
+    }
+
+    // 7) Regular line
+    out.push(`<div class="rf-line">${highlightReportInline(escaped)}</div>`);
+  }
+
+  return `<div class="rf-body">${out.join("")}</div>`;
+}
+
+// =========================================================
 // REALTIME AI REPORT CONFIG (SUPABASE report_config)
 // =========================================================
 async function toggleReportConfigPanel() {
@@ -365,6 +507,9 @@ function selectMorningBrief(dateStr) {
 
   const snap = brief.portfolio_snapshot || FALLBACK_MORNING_BRIEFS[0].portfolio_snapshot;
   const pnlKrw = (snap.total_eval_krw || 0) - (snap.total_buy_krw || 0);
+  const totalRet = Number(snap.total_return_pct || 0);
+  const usRet = Number(snap.us_return_pct || 0);
+  const krRet = Number(snap.kr_return_pct || 0);
 
   document.getElementById("portfolio-kpi-grid").innerHTML = `
     <div class="kpi-card">
@@ -374,39 +519,39 @@ function selectMorningBrief(dateStr) {
     </div>
     <div class="kpi-card">
       <div class="kpi-label">TOTAL P&amp;L (총 평가손익)</div>
-      <div class="kpi-val">${pnlKrw >= 0 ? "+" : ""}${pnlKrw.toLocaleString("ko-KR")}원</div>
-      <div class="kpi-sub">수익률 ${Number(snap.total_return_pct || 0).toFixed(2)}%</div>
+      <div class="kpi-val ${getKrChangeClass(pnlKrw)}">${pnlKrw > 0 ? "+" : ""}${pnlKrw.toLocaleString("ko-KR")}원</div>
+      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(totalRet)}">${totalRet > 0 ? "+" : ""}${totalRet.toFixed(2)}%</span></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">US ACCOUNT (해외 위탁종합)</div>
       <div class="kpi-val">${Number(snap.us_eval_krw || 0).toLocaleString("ko-KR")}원</div>
-      <div class="kpi-sub">수익률 ${Number(snap.us_return_pct || 0).toFixed(2)}%</div>
+      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(usRet)}">${usRet > 0 ? "+" : ""}${usRet.toFixed(2)}%</span></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">KR ISA ACCOUNT (중개형 ISA)</div>
       <div class="kpi-val">${Number(snap.kr_eval_krw || 0).toLocaleString("ko-KR")}원</div>
-      <div class="kpi-sub">수익률 ${Number(snap.kr_return_pct || 0).toFixed(2)}%</div>
+      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(krRet)}">${krRet > 0 ? "+" : ""}${krRet.toFixed(2)}%</span></div>
     </div>
   `;
 
   renderPortfolioCharts(snap);
 
   document.getElementById("brief-sections-grid").innerHTML = `
-    <div class="brief-card">
+    <div class="brief-card brief-card--strategy">
       <h3>01. PROJECT STRATEGY &amp; ARCHITECTURE</h3>
-      <div class="brief-text">${escapeHtml(brief.dev_strategy || "")}</div>
+      <div class="brief-text">${formatReportText(brief.dev_strategy)}</div>
     </div>
-    <div class="brief-card">
+    <div class="brief-card brief-card--market">
       <h3>02. MARKET &amp; PORTFOLIO DEEP DIVE</h3>
-      <div class="brief-text">${escapeHtml(brief.market_summary || "")}</div>
+      <div class="brief-text">${formatReportText(brief.market_summary)}</div>
     </div>
-    <div class="brief-card">
+    <div class="brief-card brief-card--news">
       <h3>03. MACRO NEWS &amp; PYEONGTAEK WEATHER</h3>
-      <div class="brief-text">${escapeHtml(brief.news_weather || "")}</div>
+      <div class="brief-text">${formatReportText(brief.news_weather)}</div>
     </div>
-    <div class="brief-card">
+    <div class="brief-card brief-card--exhibition">
       <h3>04. WEEKLY EXHIBITION PICKS</h3>
-      <div class="brief-text">${escapeHtml(brief.exhibition_picks || "")}</div>
+      <div class="brief-text">${formatReportText(brief.exhibition_picks)}</div>
     </div>
   `;
 }
@@ -419,7 +564,11 @@ function renderPortfolioCharts(snap) {
   const holdings = snap.holdings || [];
 
   const commonGrid = { color: "#1f1f1f" };
-  const commonTicks = { color: "#888888", font: { size: 11 } };
+  const commonTicks = { color: "#94a3b8", font: { size: 11 } };
+  const doughnutPalette = [
+    "#60a5fa", "#34d399", "#fbbf24", "#a78bfa",
+    "#f87171", "#38bdf8", "#fb923c", "#e879f9"
+  ];
 
   chartInstances.trajectory = new Chart(document.getElementById("chart-trajectory"), {
     type: "line",
@@ -429,21 +578,21 @@ function renderPortfolioCharts(snap) {
         {
           label: "총 매입원금 (만원)",
           data: history.map(h => h.buy),
-          borderColor: "#666666",
+          borderColor: "#71717a",
           borderDash: [5, 5],
           borderWidth: 2,
-          pointRadius: 4,
-          pointBackgroundColor: "#666666",
+          pointRadius: 3,
+          pointBackgroundColor: "#71717a",
           tension: 0.2
         },
         {
           label: "총 평가금액 (만원)",
           data: history.map(h => h.eval),
-          borderColor: "#ffffff",
-          backgroundColor: "rgba(255,255,255,0.08)",
-          borderWidth: 2,
-          pointRadius: 5,
-          pointBackgroundColor: "#ffffff",
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56, 189, 248, 0.12)",
+          borderWidth: 2.5,
+          pointRadius: 4,
+          pointBackgroundColor: "#38bdf8",
           fill: true,
           tension: 0.2
         }
@@ -452,7 +601,7 @@ function renderPortfolioCharts(snap) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: "#cccccc" } } },
+      plugins: { legend: { labels: { color: "#cbd5e1" } } },
       scales: { x: { grid: commonGrid, ticks: commonTicks }, y: { grid: commonGrid, ticks: commonTicks } }
     }
   });
@@ -463,7 +612,7 @@ function renderPortfolioCharts(snap) {
       labels: holdings.map(h => h.ticker),
       datasets: [{
         data: holdings.map(h => h.eval_man),
-        backgroundColor: ["#ffffff", "#cccccc", "#999999", "#666666", "#404040", "#222222"],
+        backgroundColor: holdings.map((_, i) => doughnutPalette[i % doughnutPalette.length]),
         borderColor: "#000000",
         borderWidth: 2
       }]
@@ -471,7 +620,7 @@ function renderPortfolioCharts(snap) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { position: "right", labels: { color: "#cccccc", font: { size: 11 } } } }
+      plugins: { legend: { position: "right", labels: { color: "#cbd5e1", font: { size: 11 } } } }
     }
   });
 
@@ -482,8 +631,8 @@ function renderPortfolioCharts(snap) {
       datasets: [{
         label: "수익률 (%)",
         data: holdings.map(h => h.return_pct),
-        backgroundColor: holdings.map(h => h.return_pct >= 0 ? "#ffffff" : "#777777"),
-        borderColor: "#ffffff",
+        backgroundColor: holdings.map(h => h.return_pct >= 0 ? "rgba(248, 113, 113, 0.85)" : "rgba(96, 165, 250, 0.85)"),
+        borderColor: holdings.map(h => h.return_pct >= 0 ? "#f87171" : "#60a5fa"),
         borderWidth: 1
       }]
     },
@@ -556,15 +705,15 @@ function renderDailyReviews() {
         <div class="board-row-body">
           <div class="log-detail-block">
             <h3>1. ACHIEVEMENTS / 완료한 주요 작업</h3>
-            <div class="log-detail-content">${escapeHtml(r.achievements || "기록 없음")}</div>
+            <div class="log-detail-content">${formatReportText(r.achievements)}</div>
           </div>
           <div class="log-detail-block">
             <h3>2. INSIGHTS / 핵심 리뷰 및 인사이트</h3>
-            <div class="log-detail-content">${escapeHtml(r.insights || "기록 없음")}</div>
+            <div class="log-detail-content">${formatReportText(r.insights)}</div>
           </div>
           <div class="log-detail-block">
             <h3>3. NEXT PRIORITIES / 다음 우선순위 과제</h3>
-            <div class="log-detail-content">${escapeHtml(r.next_priorities || "기록 없음")}</div>
+            <div class="log-detail-content">${formatReportText(r.next_priorities)}</div>
           </div>
         </div>
       </div>
@@ -718,15 +867,15 @@ function renderWorkLogs() {
           ` : ""}
           <div class="log-detail-block">
             <h3>1. COMPLETED WORK / 일자별 작업 기록</h3>
-            <div class="log-detail-content">${escapeHtml(item.completed_summary || "기록 없음")}</div>
+            <div class="log-detail-content">${formatReportText(item.completed_summary)}</div>
           </div>
           <div class="log-detail-block">
             <h3>2. ACTIVE AUTOMATIONS &amp; PORTFOLIO / 실행 중인 자동화 및 투자 현황</h3>
-            <div class="log-detail-content">${escapeHtml(item.active_pipelines || "기록 없음")}</div>
+            <div class="log-detail-content">${formatReportText(item.active_pipelines)}</div>
           </div>
           <div class="log-detail-block">
             <h3>3. DIAGNOSIS, SOLUTIONS &amp; STUDY ARCHIVE / 문제점 분석 및 학습·성취 기록</h3>
-            <div class="log-detail-content">${escapeHtml(item.problem_analysis || "기록 없음")}</div>
+            <div class="log-detail-content">${formatReportText(item.problem_analysis)}</div>
           </div>
         </div>
       </div>
