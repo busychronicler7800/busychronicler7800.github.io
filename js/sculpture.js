@@ -15,13 +15,30 @@ let raycaster = new THREE.Raycaster();
 let dragMode = "none";
 let prevMouse = { x: 0, y: 0 };
 let prevPinchDist = null;
+let hasUserZoomed = false;
 let targetCamZ = 6.9;
 let targetPan = new THREE.Vector2(0, 0.02);
+
+function isMobileViewport() {
+  return window.innerWidth <= 768 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "");
+}
+
+function getDefaultCamZ() {
+  const stage = document.getElementById("anatomy-stage");
+  const w = stage && stage.clientWidth ? stage.clientWidth : window.innerWidth;
+  const h = stage && stage.clientHeight ? stage.clientHeight : window.innerHeight;
+  const aspect = h > 0 ? w / h : 1;
+  // 세로 비율 화면에서는 수평 화각이 좁아지므로 카메라를 자동으로 뒤로 보정
+  if (aspect < 1.0) {
+    return Math.min(12.2, Math.max(8.6, 7.6 / aspect));
+  }
+  return 6.9;
+}
 
 function buildAsciiAtlas() {
   const cols = 9;
   const rows = 1;
-  const cellSize = 128;
+  const cellSize = isMobileViewport() ? 96 : 128;
   const canvas = document.createElement("canvas");
   canvas.width = cols * cellSize;
   canvas.height = rows * cellSize;
@@ -215,8 +232,12 @@ function addCurvedPatch(rings, closedLoop, stepRow, stepChar, outPoints, occlusi
 }
 
 function buildTorusKnotData(outPoints, occGroup) {
-  const segsU = 240;
-  const segsV = 36;
+  const mobile = isMobileViewport();
+  const segsU = mobile ? 180 : 240;
+  const segsV = mobile ? 28 : 36;
+  const stepRow = mobile ? 0.023 : 0.017;
+  const stepChar = mobile ? 0.020 : 0.015;
+
   const p = 2, q = 3;
   const scale = 0.66;
   const tubeRadius = 0.36;
@@ -265,7 +286,7 @@ function buildTorusKnotData(outPoints, occGroup) {
     rings.push(ring);
   }
 
-  addCurvedPatch(rings, true, 0.017, 0.015, outPoints, occGroup, 0.020);
+  addCurvedPatch(rings, true, stepRow, stepChar, outPoints, occGroup, 0.020);
 }
 
 function buildModelPointGeometry(points) {
@@ -293,11 +314,12 @@ function buildModelPointGeometry(points) {
 }
 
 function createAsciiPointMaterial() {
+  const worldSize = isMobileViewport() ? 0.023 : 0.017;
   return new THREE.ShaderMaterial({
     uniforms: {
       uAtlas: { value: ATLAS.texture },
       uAtlasCols: { value: ATLAS.cols },
-      uWorldSize: { value: 0.017 },
+      uWorldSize: { value: worldSize },
       uProjectionScale: { value: 600.0 },
       uFlow: { value: 0.0 },
       uFlowPhase: { value: 0.0 }
@@ -375,16 +397,26 @@ function createAsciiPointMaterial() {
 
 function initAnatomyEngine() {
   const stage = document.getElementById("anatomy-stage");
+  const mobile = isMobileViewport();
+  targetCamZ = getDefaultCamZ();
+
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x000000);
 
-  camera = new THREE.PerspectiveCamera(38, stage.clientWidth / stage.clientHeight, 0.1, 100);
+  camera = new THREE.PerspectiveCamera(38, stage.clientWidth / Math.max(1, stage.clientHeight), 0.1, 100);
   camera.position.set(0, 0.02, targetCamZ);
 
-  renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer = new THREE.WebGLRenderer({
+    antialias: !mobile,
+    powerPreference: "default"
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
   renderer.setSize(stage.clientWidth, stage.clientHeight);
   stage.appendChild(renderer.domElement);
+
+  renderer.domElement.addEventListener("webglcontextlost", e => {
+    e.preventDefault();
+  }, false);
 
   modelPivot = new THREE.Group();
   modelPivot.rotation.order = "YXZ";
@@ -468,7 +500,8 @@ function initAnatomyEngine() {
         e.touches[0].clientY - e.touches[1].clientY
       );
       const ratio = prevPinchDist / Math.max(10, dist);
-      targetCamZ = Math.min(10.5, Math.max(1.15, targetCamZ * ratio));
+      targetCamZ = Math.min(14.5, Math.max(1.5, targetCamZ * ratio));
+      hasUserZoomed = true;
       prevPinchDist = dist;
     }
   }, { passive: true });
@@ -486,7 +519,7 @@ function initAnatomyEngine() {
 
     const oldZ = targetCamZ;
     const zoomFactor = 1 + e.deltaY * 0.0012;
-    const newZ = Math.min(10.5, Math.max(1.15, oldZ * zoomFactor));
+    const newZ = Math.min(14.5, Math.max(1.15, oldZ * zoomFactor));
     const ratio = newZ / oldZ;
 
     let focusDepth = oldZ;
@@ -511,6 +544,7 @@ function initAnatomyEngine() {
     targetPan.x = Math.max(-1.6, Math.min(1.6, targetPan.x));
     targetPan.y = Math.max(-2.3, Math.min(2.3, targetPan.y));
     targetCamZ = newZ;
+    hasUserZoomed = true;
   }, { passive: false });
 
   window.addEventListener("resize", resizeAnatomyViewport);
@@ -520,12 +554,16 @@ function initAnatomyEngine() {
 
 function resizeAnatomyViewport() {
   const stage = document.getElementById("anatomy-stage");
-  if (!stage || !renderer || stage.clientWidth === 0) return;
+  if (!stage || !renderer || stage.clientWidth === 0 || stage.clientHeight === 0) return;
   const w = stage.clientWidth;
   const h = stage.clientHeight;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
+
+  if (!hasUserZoomed) {
+    targetCamZ = getDefaultCamZ();
+  }
 
   if (glyphPointsMesh && glyphPointsMesh.material.uniforms) {
     const fovRad = (camera.fov * Math.PI) / 180;
@@ -549,7 +587,8 @@ function toggleFlow() {
 }
 
 function resetAnatomyView() {
-  targetCamZ = 6.9;
+  hasUserZoomed = false;
+  targetCamZ = getDefaultCamZ();
   targetPan.set(0, 0.02);
   if (modelPivot) modelPivot.rotation.set(0, 0, 0);
 }
