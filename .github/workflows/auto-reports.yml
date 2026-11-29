@@ -44,4 +44,4 @@ jobs:
             MODE="morning"
           fi
           echo "Running mode: $MODE"
-          python scripts/auto_report.py --mode "$MODE"
+          python -u scripts/auto_report.py --mode "$MODE"
