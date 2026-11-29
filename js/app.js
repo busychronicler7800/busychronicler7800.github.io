@@ -12,6 +12,20 @@ let currentReportSubTab = "morningbrief";
 let cachedArchives = [];
 let cooldownInterval = null;
 
+// Archive UI states
+let currentArchiveCategory = "ALL";
+let currentArchiveSort = "desc";
+let archiveCardSlideIdx = {};
+let lightboxState = { images: [], index: 0, title: "", meta: "" };
+
+const ARCHIVE_CATEGORY_META = {
+  TRAVEL:     { label: "여행",          tag: "TRAVEL" },
+  EXHIBITION: { label: "전시회",        tag: "EXHIBITION" },
+  STUDY:      { label: "공부·물리치료", tag: "STUDY" },
+  WORK:       { label: "3D·작업",       tag: "WORK" },
+  DAILY:      { label: "일상",          tag: "DAILY" }
+};
+
 const BADGE_CATALOG = [
   { code: "guest",     label: "GUEST",       desc: "기본 제공 배지" },
   { code: "chronicle", label: "OBSERVER",    desc: "기본 제공 배지" },
@@ -144,6 +158,11 @@ async function updateAuthUI(user) {
     adminNavEls.forEach(el => {
       el.style.display = isAdmin ? (el.classList.contains("nav-divider") ? "inline-block" : "inline-flex") : "none";
     });
+
+    const arcDateEl = document.getElementById("arc-date");
+    if (isAdmin && arcDateEl && !arcDateEl.value) {
+      arcDateEl.value = getTodayKST();
+    }
 
     const savedName = localStorage.getItem("gb_display_name_" + user.id);
     if (savedName && !document.getElementById("gb-name").value) {
@@ -607,13 +626,72 @@ async function handleSignOut() {
 }
 
 // =========================================================
-// 4. ARCHIVE (CREATE, READ, ADMIN EDIT & DELETE)
+// 4. ARCHIVE (MULTI-IMAGE, RECORD DATE, CATEGORY, LIGHTBOX)
 // =========================================================
+function getArchiveImages(item) {
+  if (item && Array.isArray(item.image_urls) && item.image_urls.length > 0) {
+    return item.image_urls.filter(Boolean);
+  }
+  return item && item.image_url ? [item.image_url] : [];
+}
+
+function getArchiveRecordDate(item) {
+  if (item && item.record_date) return String(item.record_date).slice(0, 10);
+  if (item && item.created_at) {
+    const ms = new Date(item.created_at).getTime();
+    if (!Number.isNaN(ms)) return new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+  return "";
+}
+
+function getArchiveCategoryLabel(catCode) {
+  const key = String(catCode || "DAILY").toUpperCase();
+  return (ARCHIVE_CATEGORY_META[key] && ARCHIVE_CATEGORY_META[key].label) || "일상";
+}
+
+function updateArchiveFileHint(inputId, hintId) {
+  const input = document.getElementById(inputId);
+  const hint = document.getElementById(hintId);
+  if (!input || !hint) return;
+  const count = input.files ? input.files.length : 0;
+  hint.innerText = count > 0 ? `선택된 이미지: ${count}장` : "";
+}
+
+async function uploadArchiveImageFiles(fileList, statusEl) {
+  const urls = [];
+  const files = Array.from(fileList || []);
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    if (statusEl) statusEl.innerText = `UPLOADING IMAGE (${i + 1}/${files.length})...`;
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const fileName = `${Date.now()}_${i}_${safeName}`;
+    const { error: upErr } = await sb.storage.from("archive-images").upload(fileName, file);
+    if (upErr) throw new Error("IMAGE UPLOAD ERROR : " + upErr.message);
+    const { data: pubData } = sb.storage.from("archive-images").getPublicUrl(fileName);
+    if (pubData && pubData.publicUrl) urls.push(pubData.publicUrl);
+  }
+  return urls;
+}
+
+function setArchiveCategory(cat) {
+  currentArchiveCategory = cat;
+  document.querySelectorAll("#arc-category-filters .btn-outline").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.cat === cat);
+  });
+  renderArchives();
+}
+
+function setArchiveSort(order) {
+  currentArchiveSort = order;
+  renderArchives();
+}
+
 async function loadArchives() {
   const listEl = document.getElementById("archive-list");
   const { data, error } = await sb
     .from("archives")
     .select("*")
+    .order("record_date", { ascending: false })
     .order("created_at", { ascending: false });
 
   if (error) {
@@ -621,77 +699,224 @@ async function loadArchives() {
     return;
   }
   cachedArchives = data || [];
-  if (cachedArchives.length === 0) {
-    listEl.innerHTML = `<p style="font-size:0.84rem; color:var(--muted);">등록된 아카이브 게시물이 없습니다.</p>`;
+  renderArchives();
+}
+
+function renderArchives() {
+  const listEl = document.getElementById("archive-list");
+  const countEl = document.getElementById("arc-count-label");
+  if (!listEl) return;
+
+  let filtered = cachedArchives.filter(item => {
+    if (currentArchiveCategory === "ALL") return true;
+    return String(item.category || "DAILY").toUpperCase() === currentArchiveCategory;
+  });
+
+  filtered.sort((a, b) => {
+    const da = getArchiveRecordDate(a);
+    const db = getArchiveRecordDate(b);
+    const cmp = da.localeCompare(db) || String(a.created_at || "").localeCompare(String(b.created_at || ""));
+    return currentArchiveSort === "asc" ? cmp : -cmp;
+  });
+
+  if (countEl) {
+    countEl.innerText = `${filtered.length.toLocaleString("ko-KR")} ENTRIES`;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<p style="font-size:0.84rem; color:var(--muted);">해당 조건에 등록된 아카이브 게시물이 없습니다.</p>`;
     return;
   }
 
   const isAdmin = currentUser && currentUser.email === ADMIN_EMAIL;
 
-  listEl.innerHTML = cachedArchives.map(item => `
-    <article class="archive-card">
-      ${item.image_url ? `<img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.title)}" />` : ""}
-      <div class="archive-body">
-        <div class="archive-meta-row">
-          <span class="archive-meta">${new Date(item.created_at).toLocaleDateString("ko-KR")}</span>
-          ${isAdmin ? `
-            <div class="archive-admin-actions">
-              <button class="btn-sm" onclick="openArchiveEditModal(${item.id})">EDIT</button>
-              <button class="btn-sm" onclick="deleteArchive(${item.id})">DELETE</button>
-            </div>
-          ` : ""}
-        </div>
-        <div class="archive-title">${escapeHtml(item.title)}</div>
-        <div class="archive-desc">${escapeHtml(item.description || "")}</div>
+  listEl.innerHTML = filtered.map(item => {
+    const imgs = getArchiveImages(item);
+    const curIdx = Math.min(archiveCardSlideIdx[item.id] || 0, Math.max(0, imgs.length - 1));
+    archiveCardSlideIdx[item.id] = curIdx;
+
+    const recordDate = getArchiveRecordDate(item);
+    const catLabel = getArchiveCategoryLabel(item.category);
+    const locationText = (item.location_name || "").trim();
+
+    const mediaHtml = imgs.length > 0 ? `
+      <div class="arc-media-wrap">
+        <img
+          id="arc-img-${item.id}"
+          src="${escapeHtml(imgs[curIdx])}"
+          alt="${escapeHtml(item.title)}"
+          onclick="openArchiveLightbox(${item.id})"
+        />
+        ${imgs.length > 1 ? `
+          <button type="button" class="arc-slide-btn prev" onclick="stepArchiveCardSlide(event, ${item.id}, -1)" aria-label="이전 사진">‹</button>
+          <button type="button" class="arc-slide-btn next" onclick="stepArchiveCardSlide(event, ${item.id}, 1)" aria-label="다음 사진">›</button>
+          <span class="arc-slide-counter" id="arc-cnt-${item.id}">${curIdx + 1} / ${imgs.length}</span>
+        ` : ""}
       </div>
-    </article>
-  `).join("");
+    ` : "";
+
+    return `
+      <article class="archive-card">
+        ${mediaHtml}
+        <div class="archive-body">
+          <div class="archive-meta-row">
+            <div class="arc-meta-left">
+              <span class="archive-meta">${escapeHtml(recordDate)}</span>
+              <span class="arc-cat-badge">${escapeHtml(catLabel)}</span>
+            </div>
+            ${isAdmin ? `
+              <div class="archive-admin-actions">
+                <button class="btn-sm" onclick="openArchiveEditModal(${item.id})">EDIT</button>
+                <button class="btn-sm" onclick="deleteArchive(${item.id})">DELETE</button>
+              </div>
+            ` : ""}
+          </div>
+          <div class="archive-title">${escapeHtml(item.title)}</div>
+          ${locationText ? `<div class="arc-location-line">◎ ${escapeHtml(locationText)}</div>` : ""}
+          <div class="archive-desc">${escapeHtml(item.description || "")}</div>
+        </div>
+      </article>
+    `;
+  }).join("");
 }
+
+function stepArchiveCardSlide(ev, id, delta) {
+  ev.stopPropagation();
+  const item = cachedArchives.find(a => a.id === id);
+  if (!item) return;
+  const imgs = getArchiveImages(item);
+  if (imgs.length <= 1) return;
+
+  const nextIdx = ((archiveCardSlideIdx[id] || 0) + delta + imgs.length) % imgs.length;
+  archiveCardSlideIdx[id] = nextIdx;
+
+  const imgEl = document.getElementById("arc-img-" + id);
+  const cntEl = document.getElementById("arc-cnt-" + id);
+  if (imgEl) imgEl.src = imgs[nextIdx];
+  if (cntEl) cntEl.innerText = `${nextIdx + 1} / ${imgs.length}`;
+}
+
+function openArchiveLightbox(id) {
+  const item = cachedArchives.find(a => a.id === id);
+  if (!item) return;
+  const imgs = getArchiveImages(item);
+  if (imgs.length === 0) return;
+
+  const startIdx = Math.min(archiveCardSlideIdx[id] || 0, imgs.length - 1);
+  const recordDate = getArchiveRecordDate(item);
+  const catLabel = getArchiveCategoryLabel(item.category);
+  const loc = (item.location_name || "").trim();
+
+  lightboxState = {
+    images: imgs,
+    index: startIdx,
+    title: item.title || "",
+    meta: `${recordDate} · ${catLabel}${loc ? ` · ${loc}` : ""}`
+  };
+
+  renderArchiveLightbox();
+  document.getElementById("archive-lightbox").classList.add("open");
+}
+
+function renderArchiveLightbox() {
+  const { images, index, title, meta } = lightboxState;
+  const imgEl = document.getElementById("lb-img");
+  const titleEl = document.getElementById("lb-title");
+  const metaEl = document.getElementById("lb-meta");
+  const prevBtn = document.getElementById("lb-prev");
+  const nextBtn = document.getElementById("lb-next");
+
+  if (imgEl) imgEl.src = images[index] || "";
+  if (titleEl) titleEl.innerText = title;
+  if (metaEl) metaEl.innerText = `${meta}${images.length > 1 ? ` (${index + 1} / ${images.length})` : ""}`;
+  if (prevBtn) prevBtn.style.display = images.length > 1 ? "flex" : "none";
+  if (nextBtn) nextBtn.style.display = images.length > 1 ? "flex" : "none";
+}
+
+function stepArchiveLightbox(delta) {
+  if (!lightboxState.images.length) return;
+  const len = lightboxState.images.length;
+  lightboxState.index = (lightboxState.index + delta + len) % len;
+  renderArchiveLightbox();
+}
+
+function closeArchiveLightbox() {
+  document.getElementById("archive-lightbox").classList.remove("open");
+}
+
+document.addEventListener("keydown", e => {
+  const lb = document.getElementById("archive-lightbox");
+  if (!lb || !lb.classList.contains("open")) return;
+  if (e.key === "Escape") closeArchiveLightbox();
+  if (e.key === "ArrowLeft") stepArchiveLightbox(-1);
+  if (e.key === "ArrowRight") stepArchiveLightbox(1);
+});
 
 async function publishArchive() {
   if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
   const title = document.getElementById("arc-title").value.trim();
   const description = document.getElementById("arc-desc").value.trim();
+  const recordDate = document.getElementById("arc-date").value || getTodayKST();
+  const category = document.getElementById("arc-category").value || "DAILY";
+  const locationName = document.getElementById("arc-location").value.trim();
   const fileInput = document.getElementById("arc-file");
   const statusEl = document.getElementById("arc-status");
+  const btn = document.getElementById("btn-publish-arc");
 
   if (!title) { statusEl.innerText = "제목을 입력하세요."; return; }
 
+  if (btn) btn.disabled = true;
   statusEl.innerText = "PUBLISHING...";
-  let imageUrl = "";
 
-  if (fileInput.files && fileInput.files[0]) {
-    const file = fileInput.files[0];
-    const fileName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const { error: upErr } = await sb.storage.from("archive-images").upload(fileName, file);
-    if (upErr) {
-      statusEl.innerText = "IMAGE UPLOAD ERROR : " + upErr.message;
-      return;
+  try {
+    let uploadedUrls = [];
+    if (fileInput.files && fileInput.files.length > 0) {
+      uploadedUrls = await uploadArchiveImageFiles(fileInput.files, statusEl);
     }
-    const { data: pubData } = sb.storage.from("archive-images").getPublicUrl(fileName);
-    imageUrl = pubData.publicUrl;
-  }
 
-  const { error } = await sb.from("archives").insert({ title, description, image_url: imageUrl });
-  if (error) {
-    statusEl.innerText = "PUBLISH ERROR : " + error.message;
-  } else {
-    statusEl.innerText = "PUBLISHED.";
-    document.getElementById("arc-title").value = "";
-    document.getElementById("arc-desc").value = "";
-    fileInput.value = "";
-    loadArchives();
+    const { error } = await sb.from("archives").insert({
+      title,
+      description,
+      record_date: recordDate,
+      category,
+      location_name: locationName || null,
+      image_url: uploadedUrls[0] || "",
+      image_urls: uploadedUrls
+    });
+
+    if (error) {
+      statusEl.innerText = "PUBLISH ERROR : " + error.message;
+    } else {
+      statusEl.innerText = `PUBLISHED (${uploadedUrls.length}장).`;
+      document.getElementById("arc-title").value = "";
+      document.getElementById("arc-desc").value = "";
+      document.getElementById("arc-location").value = "";
+      fileInput.value = "";
+      updateArchiveFileHint("arc-file", "arc-file-hint");
+      await loadArchives();
+    }
+  } catch (err) {
+    statusEl.innerText = err.message || String(err);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
 function openArchiveEditModal(id) {
   const item = cachedArchives.find(a => a.id === id);
   if (!item) return;
+  const imgs = getArchiveImages(item);
+
   document.getElementById("edit-arc-id").value = item.id;
-  document.getElementById("edit-arc-old-url").value = item.image_url || "";
+  document.getElementById("edit-arc-date").value = getArchiveRecordDate(item) || getTodayKST();
+  document.getElementById("edit-arc-category").value = String(item.category || "DAILY").toUpperCase();
+  document.getElementById("edit-arc-location").value = item.location_name || "";
   document.getElementById("edit-arc-title").value = item.title || "";
   document.getElementById("edit-arc-desc").value = item.description || "";
   document.getElementById("edit-arc-file").value = "";
+  document.getElementById("edit-arc-append").checked = true;
+  document.getElementById("edit-arc-current-info").innerText = `현재 등록된 사진: ${imgs.length}장`;
+  document.getElementById("edit-arc-file-hint").innerText = "";
   document.getElementById("edit-arc-status").innerText = "";
   document.getElementById("archive-edit-modal").classList.add("open");
 }
@@ -703,49 +928,72 @@ function closeArchiveEditModal() {
 async function submitArchiveEdit() {
   if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
   const id = Number(document.getElementById("edit-arc-id").value);
-  const oldUrl = document.getElementById("edit-arc-old-url").value;
+  const item = cachedArchives.find(a => a.id === id);
+  if (!item) return;
+
+  const recordDate = document.getElementById("edit-arc-date").value || getTodayKST();
+  const category = document.getElementById("edit-arc-category").value || "DAILY";
+  const locationName = document.getElementById("edit-arc-location").value.trim();
   const title = document.getElementById("edit-arc-title").value.trim();
   const description = document.getElementById("edit-arc-desc").value.trim();
   const fileInput = document.getElementById("edit-arc-file");
+  const shouldAppend = document.getElementById("edit-arc-append").checked;
   const statusEl = document.getElementById("edit-arc-status");
+  const btn = document.getElementById("btn-submit-arc-edit");
 
   if (!title) { statusEl.innerText = "제목을 입력하세요."; return; }
+  if (btn) btn.disabled = true;
   statusEl.innerText = "SAVING...";
 
-  let imageUrl = oldUrl;
-  if (fileInput.files && fileInput.files[0]) {
-    const file = fileInput.files[0];
-    const fileName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const { error: upErr } = await sb.storage.from("archive-images").upload(fileName, file);
-    if (upErr) {
-      statusEl.innerText = "IMAGE UPLOAD ERROR : " + upErr.message;
-      return;
+  try {
+    const oldUrls = getArchiveImages(item);
+    let finalUrls = [...oldUrls];
+
+    if (fileInput.files && fileInput.files.length > 0) {
+      const newUrls = await uploadArchiveImageFiles(fileInput.files, statusEl);
+      if (shouldAppend) {
+        finalUrls = [...oldUrls, ...newUrls];
+      } else {
+        finalUrls = newUrls;
+        const oldPaths = oldUrls
+          .filter(u => u && u.includes("/archive-images/"))
+          .map(u => u.split("/archive-images/").pop())
+          .filter(Boolean);
+        if (oldPaths.length > 0) {
+          await sb.storage.from("archive-images").remove(oldPaths);
+        }
+      }
     }
-    const { data: pubData } = sb.storage.from("archive-images").getPublicUrl(fileName);
-    imageUrl = pubData.publicUrl;
 
-    if (oldUrl && oldUrl.includes("/archive-images/")) {
-      const oldPath = oldUrl.split("/archive-images/").pop();
-      if (oldPath) await sb.storage.from("archive-images").remove([oldPath]);
+    const { error } = await sb
+      .from("archives")
+      .update({
+        title,
+        description,
+        record_date: recordDate,
+        category,
+        location_name: locationName || null,
+        image_url: finalUrls[0] || "",
+        image_urls: finalUrls
+      })
+      .eq("id", id);
+
+    if (error) {
+      statusEl.innerText = "UPDATE ERROR : " + error.message;
+    } else {
+      closeArchiveEditModal();
+      await loadArchives();
     }
-  }
-
-  const { error } = await sb
-    .from("archives")
-    .update({ title, description, image_url: imageUrl })
-    .eq("id", id);
-
-  if (error) {
-    statusEl.innerText = "UPDATE ERROR : " + error.message;
-  } else {
-    closeArchiveEditModal();
-    loadArchives();
+  } catch (err) {
+    statusEl.innerText = err.message || String(err);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
 async function deleteArchive(id) {
   if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
-  if (!confirm("이 아카이브 게시물을 영구 삭제하시겠습니까?")) return;
+  if (!confirm("이 아카이브 게시물과 첨부된 모든 사진을 영구 삭제하시겠습니까?")) return;
 
   const item = cachedArchives.find(a => a.id === id);
   const { error } = await sb.from("archives").delete().eq("id", id);
@@ -754,11 +1002,15 @@ async function deleteArchive(id) {
     return;
   }
 
-  if (item && item.image_url && item.image_url.includes("/archive-images/")) {
-    const filePath = item.image_url.split("/archive-images/").pop();
-    if (filePath) await sb.storage.from("archive-images").remove([filePath]);
+  const urls = getArchiveImages(item);
+  const paths = urls
+    .filter(u => u && u.includes("/archive-images/"))
+    .map(u => u.split("/archive-images/").pop())
+    .filter(Boolean);
+  if (paths.length > 0) {
+    await sb.storage.from("archive-images").remove(paths);
   }
-  loadArchives();
+  await loadArchives();
 }
 
 // =========================================================
@@ -926,6 +1178,8 @@ async function deleteGuestbook(id) {
 window.addEventListener("DOMContentLoaded", async () => {
   initAnatomyEngine();
   trackAndRenderSiteVisits();
+  const arcDateEl = document.getElementById("arc-date");
+  if (arcDateEl && !arcDateEl.value) arcDateEl.value = getTodayKST();
   const { data } = await sb.auth.getSession();
   await updateAuthUI(data?.session?.user || null);
   loadArchives();
