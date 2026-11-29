@@ -7,10 +7,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2e" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css?v=2f" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
   <header>
@@ -24,6 +26,9 @@
       <button class="nav-btn admin-only" id="nav-report" style="display:none;" onclick="switchTab('report')">
         <span>05. REPORT</span>
         <span class="unread-dot" id="nav-report-dot" style="display:none;" title="확인하지 않은 리포트가 있습니다"></span>
+      </button>
+      <button class="nav-btn admin-only" id="nav-footprints" style="display:none;" onclick="switchTab('footprints')">
+        <span>06. FOOTPRINTS</span>
       </button>
     </nav>
     <div class="header-status" id="header-auth-status">GUEST MODE</div>
@@ -75,7 +80,7 @@
       </div>
     </section>
 
-    <!-- 03. BIO (RESTORED ORIGINAL DESIGN) -->
+    <!-- 03. BIO -->
     <section id="sec-bio" class="section">
       <div class="bio-grid">
         <div class="box">
@@ -468,6 +473,114 @@
         </div>
       </div>
     </section>
+
+    <!-- 06. FOOTPRINTS (ADMIN ONLY — GOOGLE TIMELINE MAP & CHRONICLE) -->
+    <section id="sec-footprints" class="section">
+      <div class="box">
+        <div class="fp-header-bar">
+          <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">06. FOOTPRINTS — PERSONAL TIMELINE &amp; CHRONICLE (ADMIN ONLY)</h2>
+          <button class="btn-outline" id="btn-fp-upload-toggle" onclick="toggleFootprintsUploadPanel()">+ UPLOAD TIMELINE.JSON</button>
+        </div>
+
+        <!-- TIMELINE.JSON BROWSER IMPORTER -->
+        <div id="fp-upload-panel" class="fp-upload-panel" style="display:none;">
+          <div class="fp-upload-desc">
+            스마트폰에서 내보낸 <strong>Timeline.json</strong>을 선택하면 브라우저에서 직접 파싱해 관리자 전용 Supabase DB로 중복 없이 증분 적재합니다. (GitHub 공개 저장소에는 저장되지 않습니다)
+          </div>
+          <div class="fp-upload-row">
+            <input type="file" id="fp-file-input" accept=".json,application/json" />
+            <button class="btn" id="btn-fp-import" type="button" onclick="importTimelineJsonFile()">IMPORT TO DB</button>
+          </div>
+          <div class="fp-progress-track">
+            <div class="fp-progress-fill" id="fp-upload-progress-bar"></div>
+          </div>
+          <div id="fp-upload-status" style="margin-top:8px; font-size:0.78rem; color:#cccccc;"></div>
+        </div>
+
+        <!-- SCOPE & FILTER TOOLBAR -->
+        <div class="fp-toolbar">
+          <div class="fp-scope-group">
+            <button class="btn-outline active" id="fp-scope-all" onclick="setFootprintScope('all')">전체 (ALL)</button>
+            <button class="btn-outline" id="fp-scope-year" onclick="setFootprintScope('year')">연별 (YEAR)</button>
+            <button class="btn-outline" id="fp-scope-month" onclick="setFootprintScope('month')">월별 (MONTH)</button>
+            <button class="btn-outline" id="fp-scope-day" onclick="setFootprintScope('day')">일별 (DAY)</button>
+          </div>
+
+          <div class="fp-filter-group">
+            <select id="fp-year-select" style="display:none; width:auto;" onchange="onFootprintPeriodChange()"></select>
+            <select id="fp-month-select" style="display:none; width:auto;" onchange="onFootprintPeriodChange()"></select>
+            <div id="fp-day-controls" class="fp-day-nav" style="display:none;">
+              <button type="button" class="btn-outline" onclick="stepFootprintDay(-1)" title="이전 기록일">◀</button>
+              <input type="date" id="fp-day-input" style="width:auto;" onchange="onFootprintPeriodChange()" />
+              <button type="button" class="btn-outline" onclick="stepFootprintDay(1)" title="다음 기록일">▶</button>
+            </div>
+            <select id="fp-mode-filter" style="width:auto;" onchange="onFootprintPeriodChange()">
+              <option value="ALL">모든 이동 수단</option>
+              <option value="walking">도보</option>
+              <option value="in subway">지하철</option>
+              <option value="in bus">버스</option>
+              <option value="in passenger vehicle">차량</option>
+              <option value="cycling">자전거</option>
+              <option value="in train">기차</option>
+              <option value="flying">비행</option>
+              <option value="unknown">고속/기타</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- KPI CARDS -->
+        <div class="kpi-grid" id="fp-kpi-grid"></div>
+
+        <!-- MONOCHROME LEAFLET MAP -->
+        <div class="fp-map-shell">
+          <div class="fp-map-head">
+            <span>MONOCHROME MOVEMENT MAP (LEAFLET · CARTO DARK)</span>
+            <span id="fp-map-meta" class="fp-map-meta">READY</span>
+          </div>
+          <div id="fp-map"></div>
+        </div>
+
+        <!-- ANALYTICS CHARTS -->
+        <div class="charts-grid" id="fp-charts-grid">
+          <div class="chart-box">
+            <h3 id="fp-chart-period-title">MONTHLY DISTANCE (월별 누적 이동 거리 KM)</h3>
+            <div class="chart-canvas-wrap">
+              <canvas id="fp-chart-period"></canvas>
+            </div>
+          </div>
+          <div class="chart-box">
+            <h3>DISTANCE BY TRANSPORT MODE (이동 수단별 거리 KM)</h3>
+            <div class="chart-canvas-wrap">
+              <canvas id="fp-chart-modes"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- OVERVIEW PANELS (ALL / YEAR / MONTH) -->
+        <div class="fp-split-grid" id="fp-overview-panels">
+          <div class="fp-panel">
+            <h3>TOP VISITED PLACES (최다 방문 거점 TOP 15)</h3>
+            <div id="fp-top-places-list" class="fp-scroll-list"></div>
+          </div>
+          <div class="fp-panel">
+            <h3>DAILY LOGS IN RANGE (일자별 이동 요약 · 클릭 시 상세 동선)</h3>
+            <div id="fp-daily-summary-list" class="fp-scroll-list"></div>
+          </div>
+        </div>
+
+        <!-- DAY CHRONICLE + ARCHIVE LINK (DAY MODE) -->
+        <div class="fp-split-grid" id="fp-day-panels" style="display:none;">
+          <div class="fp-panel">
+            <h3 id="fp-day-title">DAILY CHRONICLE</h3>
+            <div id="fp-day-timeline-list" class="fp-scroll-list"></div>
+          </div>
+          <div class="fp-panel">
+            <h3>LINKED 02. ARCHIVE ENTRIES (이 날의 아카이브 기록)</h3>
+            <div id="fp-day-archive-list" class="fp-scroll-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- ARCHIVE EDIT MODAL -->
@@ -496,6 +609,48 @@
     </div>
   </div>
 
+  <!-- FOOTPRINTS PLACE NAMING MODAL -->
+  <div id="fp-place-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <h2>NAME PLACE (장소 이름 지정)</h2>
+      <input type="hidden" id="fp-edit-place-id" />
+      <input type="hidden" id="fp-edit-place-lat" />
+      <input type="hidden" id="fp-edit-place-lng" />
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
+        <span id="fp-edit-place-coords" style="font-size:0.74rem; color:var(--muted);"></span>
+        <a id="fp-edit-place-gmap" class="btn-sm" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">구글 지도에서 확인 ↗</a>
+      </div>
+      <div class="form-row">
+        <div class="form-group" style="margin:0;">
+          <label>PLACE NAME (한글 장소명)</label>
+          <input type="text" id="fp-edit-place-name" placeholder="예: 자택, 가천대, 단골 카페" maxlength="40" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>CATEGORY</label>
+          <select id="fp-edit-place-cat">
+            <option value="HOME">자택 (HOME)</option>
+            <option value="SCHOOL">학교 (SCHOOL)</option>
+            <option value="WORK">근무/알바 (WORK)</option>
+            <option value="CAFE">카페 (CAFE)</option>
+            <option value="FOOD">식당 (FOOD)</option>
+            <option value="TRANSIT">역/터미널 (TRANSIT)</option>
+            <option value="TRAVEL">여행 (TRAVEL)</option>
+            <option value="ETC">기타 (ETC)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>NOTE (메모 — 선택)</label>
+        <input type="text" id="fp-edit-place-note" placeholder="장소에 대한 짧은 메모" maxlength="100" />
+      </div>
+      <div style="display:flex; gap:10px; justify-content:flex-end;">
+        <button class="btn-outline" type="button" onclick="closeFootprintPlaceModal()">CANCEL</button>
+        <button class="btn" type="button" onclick="saveFootprintPlaceModal()">SAVE PLACE</button>
+      </div>
+      <div id="fp-edit-place-status" style="margin-top:10px; font-size:0.78rem; color:var(--muted);"></div>
+    </div>
+  </div>
+
   <footer>
     <span>© 2026 BUSYCHRONICLER7800</span>
     <span id="footer-visit-counter" style="letter-spacing:0.08em;">TODAY - · TOTAL -</span>
@@ -503,7 +658,8 @@
   </footer>
 
   <script src="js/sculpture.js?v=2a"></script>
-  <script src="js/app.js?v=2b"></script>
+  <script src="js/app.js?v=2f"></script>
   <script src="js/report.js?v=2e"></script>
+  <script src="js/footprints.js?v=2f"></script>
 </body>
 </html>
