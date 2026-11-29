@@ -626,7 +626,7 @@ async function handleSignOut() {
 }
 
 // =========================================================
-// 4. ARCHIVE (MULTI-IMAGE, RECORD DATE, CATEGORY, LIGHTBOX)
+// 4. ARCHIVE (WEBP COMPRESSION + ORACLE CLOUD UPLOAD)
 // =========================================================
 function getArchiveImages(item) {
   if (item && Array.isArray(item.image_urls) && item.image_urls.length > 0) {
@@ -654,23 +654,158 @@ function updateArchiveFileHint(inputId, hintId) {
   const hint = document.getElementById(hintId);
   if (!input || !hint) return;
   const count = input.files ? input.files.length : 0;
-  hint.innerText = count > 0 ? `선택된 이미지: ${count}장` : "";
+  hint.innerText = count > 0 ? `선택된 이미지: ${count}장 (업로드 시 2048px WebP 고화질 최적화)` : "";
+}
+
+function encodeCanvasBlob(canvas, mime, quality) {
+  return new Promise(resolve => {
+    canvas.toBlob(blob => resolve(blob), mime, quality);
+  });
+}
+
+async function compressArchiveImage(file, maxDim = 2048, quality = 0.85) {
+  if (!file || !file.type.startsWith("image/") || file.type === "image/gif") {
+    return file;
+  }
+
+  return new Promise(resolve => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = async () => {
+      const canvas = document.createElement("canvas");
+      try {
+        let w = img.naturalWidth;
+        let h = img.naturalHeight;
+        if (w > maxDim || h > maxDim) {
+          if (w >= h) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+        }
+
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+
+        // Prefer WebP; if browser falls back to PNG (older iOS Safari), encode as JPEG
+        let blob = await encodeCanvasBlob(canvas, "image/webp", quality);
+        let outType = "image/webp";
+        let outExt = "webp";
+
+        if (!blob || blob.type !== "image/webp") {
+          blob = await encodeCanvasBlob(canvas, "image/jpeg", quality);
+          outType = "image/jpeg";
+          outExt = "jpg";
+        }
+
+        // Second pass if still over 3.8MB (Vercel 4.5MB safety margin)
+        if (blob && blob.size > 3.8 * 1024 * 1024) {
+          const scale = 1600 / Math.max(w, h);
+          if (scale < 1) {
+            canvas.width = Math.round(w * scale);
+            canvas.height = Math.round(h * scale);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          }
+          blob = await encodeCanvasBlob(canvas, outType, 0.78);
+        }
+
+        if (!blob || (blob.size >= file.size && file.size <= 3.8 * 1024 * 1024)) {
+          resolve(file);
+          return;
+        }
+
+        const baseName = file.name.replace(/\.[^.]+$/, "");
+        resolve(new File([blob], `${baseName}.${outExt}`, { type: outType }));
+      } catch (e) {
+        resolve(file);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+
+    img.src = objectUrl;
+  });
 }
 
 async function uploadArchiveImageFiles(fileList, statusEl) {
+  const { data: sessionData } = await sb.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+  if (!accessToken) {
+    throw new Error("로그인 세션이 만료되었습니다. 다시 로그인해 주세요.");
+  }
+
   const urls = [];
   const files = Array.from(fileList || []);
+  let totalRawBytes = 0;
+  let totalCompBytes = 0;
+
   for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    if (statusEl) statusEl.innerText = `UPLOADING IMAGE (${i + 1}/${files.length})...`;
+    const rawFile = files[i];
+    totalRawBytes += rawFile.size || 0;
+
+    if (statusEl) statusEl.innerText = `최적화 중 (${i + 1}/${files.length})...`;
+    const file = await compressArchiveImage(rawFile);
+    totalCompBytes += file.size || 0;
+
+    if (file.size > 4.2 * 1024 * 1024) {
+      throw new Error(`IMAGE UPLOAD ERROR : ${i + 1}번째 파일이 4.2MB를 초과합니다 (${(file.size / 1024 / 1024).toFixed(1)}MB).`);
+    }
+
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const fileName = `${Date.now()}_${i}_${safeName}`;
-    const { error: upErr } = await sb.storage.from("archive-images").upload(fileName, file);
-    if (upErr) throw new Error("IMAGE UPLOAD ERROR : " + upErr.message);
-    const { data: pubData } = sb.storage.from("archive-images").getPublicUrl(fileName);
-    if (pubData && pubData.publicUrl) urls.push(pubData.publicUrl);
+    const fileName = `arc_${Date.now()}_${i}_${safeName}`;
+
+    let uploadedUrl = null;
+    let lastErrMsg = "";
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (statusEl) {
+        const retryTag = attempt > 1 ? ` 재시도 ${attempt}/3` : "";
+        statusEl.innerText = `오라클 업로드 중 (${i + 1}/${files.length}${retryTag})...`;
+      }
+      try {
+        const res = await fetch(`${SUPABASE_URL}/api/oracle-upload`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": file.type || "image/webp",
+            "X-File-Name": fileName
+          },
+          body: file
+        });
+
+        const payload = await res.json().catch(() => ({}));
+        if (res.ok && payload.url) {
+          uploadedUrl = payload.url;
+          lastErrMsg = "";
+          break;
+        }
+        lastErrMsg = payload.error || `HTTP ${res.status}`;
+      } catch (netErr) {
+        lastErrMsg = netErr.message || "Network error";
+      }
+      await new Promise(r => setTimeout(r, 800 * attempt));
+    }
+
+    if (!uploadedUrl) {
+      throw new Error(`ORACLE UPLOAD ERROR (${i + 1}/${files.length}) : ${lastErrMsg}`);
+    }
+
+    urls.push(uploadedUrl);
   }
-  return urls;
+
+  return { urls, totalRawBytes, totalCompBytes };
 }
 
 function setArchiveCategory(cat) {
@@ -870,8 +1005,13 @@ async function publishArchive() {
 
   try {
     let uploadedUrls = [];
+    let sizeSummary = "";
     if (fileInput.files && fileInput.files.length > 0) {
-      uploadedUrls = await uploadArchiveImageFiles(fileInput.files, statusEl);
+      const res = await uploadArchiveImageFiles(fileInput.files, statusEl);
+      uploadedUrls = res.urls;
+      const rawMB = (res.totalRawBytes / 1024 / 1024).toFixed(1);
+      const compMB = (res.totalCompBytes / 1024 / 1024).toFixed(1);
+      sizeSummary = ` · ${rawMB}MB → ${compMB}MB`;
     }
 
     const { error } = await sb.from("archives").insert({
@@ -887,7 +1027,7 @@ async function publishArchive() {
     if (error) {
       statusEl.innerText = "PUBLISH ERROR : " + error.message;
     } else {
-      statusEl.innerText = `PUBLISHED (${uploadedUrls.length}장).`;
+      statusEl.innerText = `PUBLISHED (${uploadedUrls.length}장${sizeSummary}).`;
       document.getElementById("arc-title").value = "";
       document.getElementById("arc-desc").value = "";
       document.getElementById("arc-location").value = "";
@@ -950,17 +1090,18 @@ async function submitArchiveEdit() {
     let finalUrls = [...oldUrls];
 
     if (fileInput.files && fileInput.files.length > 0) {
-      const newUrls = await uploadArchiveImageFiles(fileInput.files, statusEl);
+      const res = await uploadArchiveImageFiles(fileInput.files, statusEl);
+      const newUrls = res.urls;
       if (shouldAppend) {
         finalUrls = [...oldUrls, ...newUrls];
       } else {
         finalUrls = newUrls;
-        const oldPaths = oldUrls
+        const oldSbPaths = oldUrls
           .filter(u => u && u.includes("/archive-images/"))
           .map(u => u.split("/archive-images/").pop())
           .filter(Boolean);
-        if (oldPaths.length > 0) {
-          await sb.storage.from("archive-images").remove(oldPaths);
+        if (oldSbPaths.length > 0) {
+          await sb.storage.from("archive-images").remove(oldSbPaths);
         }
       }
     }
@@ -993,7 +1134,7 @@ async function submitArchiveEdit() {
 
 async function deleteArchive(id) {
   if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
-  if (!confirm("이 아카이브 게시물과 첨부된 모든 사진을 영구 삭제하시겠습니까?")) return;
+  if (!confirm("이 아카이브 게시물을 영구 삭제하시겠습니까?")) return;
 
   const item = cachedArchives.find(a => a.id === id);
   const { error } = await sb.from("archives").delete().eq("id", id);
@@ -1003,12 +1144,12 @@ async function deleteArchive(id) {
   }
 
   const urls = getArchiveImages(item);
-  const paths = urls
+  const sbPaths = urls
     .filter(u => u && u.includes("/archive-images/"))
     .map(u => u.split("/archive-images/").pop())
     .filter(Boolean);
-  if (paths.length > 0) {
-    await sb.storage.from("archive-images").remove(paths);
+  if (sbPaths.length > 0) {
+    await sb.storage.from("archive-images").remove(sbPaths);
   }
   await loadArchives();
 }
