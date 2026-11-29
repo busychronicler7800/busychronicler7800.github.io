@@ -1093,8 +1093,27 @@ select:focus {
   z-index: 1;
 }
 
-#fp-map .leaflet-tile-pane {
-  filter: grayscale(100%) invert(100%) brightness(88%) contrast(105%);
+.fp-cluster-wrap {
+  background: transparent;
+  border: none;
+}
+
+.fp-cluster-circle {
+  border-radius: 50%;
+  background: rgba(12, 12, 12, 0.88);
+  border: 1.5px solid #ffffff;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.85);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.fp-cluster-circle:hover {
+  transform: scale(1.1);
+  background: #ffffff;
+  color: #000000;
 }
 
 .leaflet-container {
