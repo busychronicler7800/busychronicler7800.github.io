@@ -9,7 +9,7 @@ let openWorkLogIds = new Set();
 let chartInstances = {};
 
 // =========================================================
-// REPORT RICH FORMATTER (ADMIN ONLY — KOREAN UP/DOWN COLORS)
+// REPORT RICH FORMATTER (MONOCHROME BASE + MUTED ACCENTS)
 // =========================================================
 function getKrChangeClass(val) {
   const num = Number(val || 0);
@@ -24,16 +24,16 @@ function highlightReportInline(escapedText) {
   // Fallback for accidental markdown bold
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong class="rf-strong">$1</strong>');
 
-  // News category badges
+  // Subtle news category tags
   html = html
     .replace(/\[경제\]/g, '<span class="rf-tag rf-tag-econ">경제</span>')
     .replace(/\[IT\]/g, '<span class="rf-tag rf-tag-it">IT</span>')
     .replace(/\[정치\]/g, '<span class="rf-tag rf-tag-pol">정치</span>')
     .replace(/\[세계\]/g, '<span class="rf-tag rf-tag-world">세계</span>');
 
-  // Korean-style change/P&L coloring (+ red, - blue), ignoring dates/temperatures
+  // Muted Korean-style change/P&L coloring (+ rose-red, - slate-blue), ignoring dates/temperatures
   html = html.replace(
-    /(^|[\s(\/·:])([+\-])(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*%|원|만원))/g,
+    /(^|[\s(\/·:,])([+\-])(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*%|원|만원))/g,
     (match, prefix, sign, numPart) => {
       const numericVal = parseFloat(numPart.replace(/,/g, ""));
       if (!numericVal) return `${prefix}<span class="rf-flat">${sign}${numPart}</span>`;
@@ -47,12 +47,12 @@ function highlightReportInline(escapedText) {
 
 function formatBulletLead(escapedBody) {
   const colonIdx = escapedBody.indexOf(": ");
-  if (colonIdx > 0 && colonIdx <= 42) {
+  if (colonIdx > 0 && colonIdx <= 48) {
     const head = escapedBody.slice(0, colonIdx + 1);
     const tail = escapedBody.slice(colonIdx + 1);
     return `<strong class="rf-lead">${highlightReportInline(head)}</strong>${highlightReportInline(tail)}`;
   }
-  if (escapedBody.length <= 48) {
+  if (escapedBody.length <= 50) {
     return `<strong class="rf-lead">${highlightReportInline(escapedBody)}</strong>`;
   }
   return `<span class="rf-bullet-text">${highlightReportInline(escapedBody)}</span>`;
@@ -537,19 +537,19 @@ function selectMorningBrief(dateStr) {
   renderPortfolioCharts(snap);
 
   document.getElementById("brief-sections-grid").innerHTML = `
-    <div class="brief-card brief-card--strategy">
+    <div class="brief-card">
       <h3>01. PROJECT STRATEGY &amp; ARCHITECTURE</h3>
       <div class="brief-text">${formatReportText(brief.dev_strategy)}</div>
     </div>
-    <div class="brief-card brief-card--market">
+    <div class="brief-card">
       <h3>02. MARKET &amp; PORTFOLIO DEEP DIVE</h3>
       <div class="brief-text">${formatReportText(brief.market_summary)}</div>
     </div>
-    <div class="brief-card brief-card--news">
+    <div class="brief-card">
       <h3>03. MACRO NEWS &amp; PYEONGTAEK WEATHER</h3>
       <div class="brief-text">${formatReportText(brief.news_weather)}</div>
     </div>
-    <div class="brief-card brief-card--exhibition">
+    <div class="brief-card">
       <h3>04. WEEKLY EXHIBITION PICKS</h3>
       <div class="brief-text">${formatReportText(brief.exhibition_picks)}</div>
     </div>
@@ -563,11 +563,11 @@ function renderPortfolioCharts(snap) {
   const history = snap.history || [{ date: "11-26", buy: 1276, eval: 983 }];
   const holdings = snap.holdings || [];
 
-  const commonGrid = { color: "#1f1f1f" };
-  const commonTicks = { color: "#94a3b8", font: { size: 11 } };
-  const doughnutPalette = [
-    "#60a5fa", "#34d399", "#fbbf24", "#a78bfa",
-    "#f87171", "#38bdf8", "#fb923c", "#e879f9"
+  const commonGrid = { color: "#1d1d1d" };
+  const commonTicks = { color: "#888888", font: { size: 11 } };
+  const monochromePalette = [
+    "#f4f4f5", "#d4d4d8", "#a1a1aa", "#71717a",
+    "#52525b", "#3f3f46", "#2c2c30", "#1f1f23"
   ];
 
   chartInstances.trajectory = new Chart(document.getElementById("chart-trajectory"), {
@@ -578,21 +578,21 @@ function renderPortfolioCharts(snap) {
         {
           label: "총 매입원금 (만원)",
           data: history.map(h => h.buy),
-          borderColor: "#71717a",
+          borderColor: "#666666",
           borderDash: [5, 5],
-          borderWidth: 2,
+          borderWidth: 1.8,
           pointRadius: 3,
-          pointBackgroundColor: "#71717a",
+          pointBackgroundColor: "#666666",
           tension: 0.2
         },
         {
           label: "총 평가금액 (만원)",
           data: history.map(h => h.eval),
-          borderColor: "#38bdf8",
-          backgroundColor: "rgba(56, 189, 248, 0.12)",
-          borderWidth: 2.5,
+          borderColor: "#ffffff",
+          backgroundColor: "rgba(255, 255, 255, 0.06)",
+          borderWidth: 2,
           pointRadius: 4,
-          pointBackgroundColor: "#38bdf8",
+          pointBackgroundColor: "#ffffff",
           fill: true,
           tension: 0.2
         }
@@ -601,7 +601,7 @@ function renderPortfolioCharts(snap) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: "#cbd5e1" } } },
+      plugins: { legend: { labels: { color: "#b4b4b8" } } },
       scales: { x: { grid: commonGrid, ticks: commonTicks }, y: { grid: commonGrid, ticks: commonTicks } }
     }
   });
@@ -612,7 +612,7 @@ function renderPortfolioCharts(snap) {
       labels: holdings.map(h => h.ticker),
       datasets: [{
         data: holdings.map(h => h.eval_man),
-        backgroundColor: holdings.map((_, i) => doughnutPalette[i % doughnutPalette.length]),
+        backgroundColor: holdings.map((_, i) => monochromePalette[i % monochromePalette.length]),
         borderColor: "#000000",
         borderWidth: 2
       }]
@@ -620,7 +620,7 @@ function renderPortfolioCharts(snap) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { position: "right", labels: { color: "#cbd5e1", font: { size: 11 } } } }
+      plugins: { legend: { position: "right", labels: { color: "#b4b4b8", font: { size: 11 } } } }
     }
   });
 
@@ -631,8 +631,8 @@ function renderPortfolioCharts(snap) {
       datasets: [{
         label: "수익률 (%)",
         data: holdings.map(h => h.return_pct),
-        backgroundColor: holdings.map(h => h.return_pct >= 0 ? "rgba(248, 113, 113, 0.85)" : "rgba(96, 165, 250, 0.85)"),
-        borderColor: holdings.map(h => h.return_pct >= 0 ? "#f87171" : "#60a5fa"),
+        backgroundColor: holdings.map(h => h.return_pct >= 0 ? "rgba(229, 133, 133, 0.62)" : "rgba(130, 169, 219, 0.62)"),
+        borderColor: holdings.map(h => h.return_pct >= 0 ? "#e58585" : "#82a9db"),
         borderWidth: 1
       }]
     },
