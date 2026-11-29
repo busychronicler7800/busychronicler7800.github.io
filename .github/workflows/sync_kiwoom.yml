@@ -1,8 +1,6 @@
 name: Sync Kiwoom Portfolio
 
 on:
-  schedule:
-    - cron: '20 21 * * *' # 매일 06:20 KST
   workflow_dispatch:
 
 jobs:
