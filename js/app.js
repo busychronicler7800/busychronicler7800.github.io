@@ -18,6 +18,14 @@ let currentArchiveSort = "desc";
 let archiveCardSlideIdx = {};
 let lightboxState = { images: [], index: 0, title: "", meta: "", desc: "" };
 
+// Bio live telemetry state
+const bioTelemetry = {
+  archives: null,
+  guestbook: null,
+  visitsTotal: null
+};
+let bioClockTimer = null;
+
 const ARCHIVE_CATEGORY_META = {
   TRAVEL:     { label: "여행",          tag: "TRAVEL" },
   EXHIBITION: { label: "전시회",        tag: "EXHIBITION" },
@@ -52,6 +60,62 @@ function escapeHtml(str) {
 }
 
 // =========================================================
+// BIO LIVE TELEMETRY & CONNECT HELPERS
+// =========================================================
+function updateBioTelemetry() {
+  const arcEl = document.getElementById("bio-stat-archives");
+  const gbEl = document.getElementById("bio-stat-guestbook");
+  const visEl = document.getElementById("bio-stat-visits");
+
+  if (arcEl && bioTelemetry.archives !== null) {
+    arcEl.innerText = `${bioTelemetry.archives.toLocaleString("ko-KR")} ENTRIES`;
+  }
+  if (gbEl && bioTelemetry.guestbook !== null) {
+    gbEl.innerText = `${bioTelemetry.guestbook.toLocaleString("ko-KR")} LOGS`;
+  }
+  if (visEl && bioTelemetry.visitsTotal !== null) {
+    visEl.innerText = bioTelemetry.visitsTotal.toLocaleString("ko-KR");
+  }
+}
+
+function startBioLiveClock() {
+  const renderClock = () => {
+    const el = document.getElementById("bio-live-clock");
+    if (!el) return;
+    const kstIso = new Date(Date.now() + 9 * 3600 * 1000).toISOString();
+    el.innerText = `${kstIso.slice(0, 10)} ${kstIso.slice(11, 19)}`;
+  };
+  renderClock();
+  if (bioClockTimer) clearInterval(bioClockTimer);
+  bioClockTimer = setInterval(renderClock, 1000);
+}
+
+async function copyBioEmail() {
+  const msgEl = document.getElementById("bio-copy-msg");
+  const btnEl = document.getElementById("btn-bio-copy-email");
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(ADMIN_EMAIL);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = ADMIN_EMAIL;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    if (btnEl) btnEl.innerText = "COPIED ✓";
+    if (msgEl) msgEl.innerText = "이메일 주소가 클립보드에 복사되었습니다.";
+    setTimeout(() => {
+      if (btnEl) btnEl.innerText = `COPY EMAIL (${ADMIN_EMAIL})`;
+      if (msgEl) msgEl.innerText = "";
+    }, 2200);
+  } catch (e) {
+    if (msgEl) msgEl.innerText = `복사 실패 — 직접 복사: ${ADMIN_EMAIL}`;
+  }
+}
+
+// =========================================================
 // SITE VISITOR COUNTER (BOT-FILTERED TODAY / TOTAL)
 // =========================================================
 function isLikelyBotVisitor() {
@@ -74,9 +138,11 @@ async function trackAndRenderSiteVisits() {
 
   const renderCount = row => {
     if (!row) return;
-    const todayCnt = Number(row.today_count || 0).toLocaleString("ko-KR");
-    const totalCnt = Number(row.total_count || 0).toLocaleString("ko-KR");
-    counterEl.innerText = `TODAY ${todayCnt} · TOTAL ${totalCnt}`;
+    const todayNum = Number(row.today_count || 0);
+    const totalNum = Number(row.total_count || 0);
+    counterEl.innerText = `TODAY ${todayNum.toLocaleString("ko-KR")} · TOTAL ${totalNum.toLocaleString("ko-KR")}`;
+    bioTelemetry.visitsTotal = totalNum;
+    updateBioTelemetry();
   };
 
   try {
@@ -124,6 +190,7 @@ function switchTab(tabName) {
 
   if (tabName === "anatomy") resizeAnatomyViewport();
   if (tabName === "archive") loadArchives();
+  if (tabName === "bio") updateBioTelemetry();
   if (tabName === "guestbook") loadGuestbook();
   if (tabName === "report") switchReportSubTab(currentReportSubTab);
   if (tabName === "footprints" && typeof loadFootprintsHub === "function") loadFootprintsHub();
@@ -910,6 +977,8 @@ async function loadArchives() {
     return;
   }
   cachedArchives = data || [];
+  bioTelemetry.archives = cachedArchives.length;
+  updateBioTelemetry();
   renderArchives();
 }
 
@@ -1343,7 +1412,6 @@ async function submitArchiveEdit() {
       }
     }
 
-    // 대표 썸네일 적용: 새 커버 업로드 우선, 없으면 기존 사진 중 선택된 커버를 맨 앞으로 이동
     if (thumbInput && thumbInput.files && thumbInput.files.length > 0) {
       const thumbRes = await uploadArchiveImageFiles([thumbInput.files[0]], statusEl, "[대표 썸네일]");
       const newCover = thumbRes.urls[0];
@@ -1444,6 +1512,10 @@ async function loadGuestbook() {
     listEl.innerHTML = `<p style="font-size:0.84rem; color:var(--muted);">ERROR : ${escapeHtml(error.message)}</p>`;
     return;
   }
+
+  bioTelemetry.guestbook = (data || []).length;
+  updateBioTelemetry();
+
   if (!data || data.length === 0) {
     listEl.innerHTML = `<p style="font-size:0.84rem; color:var(--muted);">첫 번째 방명록을 남겨보세요.</p>`;
     return;
@@ -1567,6 +1639,7 @@ async function deleteGuestbook(id) {
 // =========================================================
 window.addEventListener("DOMContentLoaded", async () => {
   initAnatomyEngine();
+  startBioLiveClock();
   trackAndRenderSiteVisits();
   const arcDateEl = document.getElementById("arc-date");
   if (arcDateEl && !arcDateEl.value) arcDateEl.value = getTodayKST();
