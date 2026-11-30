@@ -5,7 +5,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 import requests
 import yfinance as yf
@@ -84,13 +84,41 @@ MORNING_SCHEMA_REGULAR = {
     "required": list(BASE_MORNING_PROPERTIES.keys()),
 }
 
-MORNING_SCHEMA_MONDAY = {
+EXHIBITION_SCHEMA = {
     "type": "OBJECT",
     "properties": {
-        **BASE_MORNING_PROPERTIES,
-        "exhibition_picks": {"type": "STRING"},
+        "exhibitions": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "title": {"type": "STRING"},
+                    "venue": {"type": "STRING"},
+                    "region": {"type": "STRING"},
+                    "period": {"type": "STRING"},
+                    "category": {"type": "STRING"},
+                    "artist_or_theme": {"type": "STRING"},
+                    "characteristics": {"type": "STRING"},
+                    "highlight": {"type": "STRING"},
+                    "info_url": {"type": "STRING"},
+                    "youtube_query": {"type": "STRING"},
+                },
+                "required": [
+                    "title",
+                    "venue",
+                    "region",
+                    "period",
+                    "category",
+                    "artist_or_theme",
+                    "characteristics",
+                    "highlight",
+                    "info_url",
+                    "youtube_query",
+                ],
+            },
+        }
     },
-    "required": [*BASE_MORNING_PROPERTIES.keys(), "exhibition_picks"],
+    "required": ["exhibitions"],
 }
 
 REVIEW_SCHEMA = {
@@ -125,8 +153,8 @@ WORKLOG_SCHEMA = {
 DEFAULT_ROADMAP_CONTEXT = """[프로젝트 현재 기반 및 예정 로드맵]
 - 완료 기반: busychronicler7800.github.io(커스텀 도메인 미보유) 5개 모듈 분리, PC·모바일 간 Supabase DB 읽음 동기화(날짜 단일 키 YYYY-MM-DD)·점멸 알림 점, cron-job.org 정시 트리거 + GitHub Actions + Gemini 4 Hydrogen 무료 자동 적재 파이프라인(생성 모델 표시·3중 날씨 폴백·심야 작업 이월 반영), 키움증권 REST API 잔고 자동 동기화(오라클 클라우드 오사카 고정 IP Self-Hosted Runner로 국내 ISA·미국 위탁 계좌 매일 06:20 KST portfolio_holdings 자동 갱신).
 - 다음 예정 작업:
-  1) 3단계 구글 타임라인 지도 탭 신설: 스마트폰 타임라인 JSON 일괄 업로드 파서 및 관리자 전용 Leaflet.js 모노크롬 이동거리 지도 구현.
-  2) 4단계 02. ARCHIVE 탭 개편: 사진 다중 선택 일괄 업로드, 필터·관리 기능 보완 및 갤러리 디자인 고도화.
+  1) 06. FOOTPRINTS Google Places API (New) 연동 및 사진 EXIF 매칭.
+  2) 공개 탭 UI/UX 고도화(로그인 모달 분리, 아카이브 검색·링크 공유).
 - 궁극적 목표 (모든 리포트에서 지속 발전 방향 제시):
   동일한 리포트 1본을 [리포트 자동 제작 → 웹사이트 자동 게시(가독성 고도화) → 아이폰/아이패드 앱 푸시 알림(클릭 시 바로 리포트 열람)]으로 단일 통합하는 파이프라인 구축."""
 
@@ -417,6 +445,228 @@ def fetch_google_news_rss(query: str, limit: int = 4) -> list:
         return []
 
 
+# =========================================================
+# EXHIBITION CURATION & MEDIA ENRICHMENT (OG IMAGE + YOUTUBE)
+# =========================================================
+def fetch_og_image_from_url(url: str) -> str:
+    if not url or not url.startswith("http"):
+        return ""
+    if "news.google.com" in url:
+        return ""
+    try:
+        r = requests.get(
+            url,
+            timeout=8,
+            allow_redirects=True,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                ),
+                "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8",
+            },
+        )
+        if not r.ok or "text/html" not in (r.headers.get("Content-Type") or "").lower():
+            return ""
+        html_head = r.text[:40000]
+        patterns = [
+            r'<meta[^>]+property=["\']og:image(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image(?::secure_url)?["\']',
+            r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)["\']',
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']twitter:image["\']',
+        ]
+        for pat in patterns:
+            m = re.search(pat, html_head, re.IGNORECASE)
+            if m:
+                raw_img = m.group(1).strip()
+                resolved = urljoin(r.url, raw_img)
+                low = resolved.lower()
+                if resolved.startswith("https://") and not any(
+                    bad in low for bad in ("favicon", "logo_default", "noimage", "blank.", "spacer.")
+                ):
+                    return resolved
+    except Exception as e:
+        print(f"[WARN] og:image fetch failed for {url}: {e}")
+    return ""
+
+
+def fetch_youtube_video_for_query(query: str) -> dict:
+    if not query or not query.strip():
+        return {}
+    try:
+        r = requests.get(
+            f"https://www.youtube.com/results?search_query={quote(query.strip())}",
+            timeout=10,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                ),
+                "Accept-Language": "ko-KR,ko;q=0.9",
+            },
+        )
+        if not r.ok:
+            return {}
+        m = re.search(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"', r.text)
+        if not m:
+            m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', r.text)
+        if m:
+            vid = m.group(1)
+            return {
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "thumb": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+            }
+    except Exception as e:
+        print(f"[WARN] YouTube search failed for '{query}': {e}")
+    return {}
+
+
+def fetch_live_exhibitions_with_search(today_str: str) -> str:
+    try:
+        client = genai.Client(
+            api_key=GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=90_000),
+        )
+    except Exception:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+
+    search_prompt = (
+        f"오늘 날짜({today_str}) 기준으로 현재 서울 및 수도권에서 실제 진행 중이거나 최근 개막한 "
+        f"주목할 만한 미술관·갤러리 기획전 5개를 조사해줘. "
+        f"(현대미술, 미디어아트, 설치미술, 사진전, 건축·디자인, 미니멀리즘 전시 우대 — "
+        f"국립현대미술관, 리움미술관, 서울시립미술관, 일민미술관, 피크닉, DDP, 예술의전당, 호암미술관, 그라운드시소 등 포함). "
+        f"단순 미술관 소개가 아니라 반드시 실제 전시명, 참여 작가/주제, 정확한 전시 기간, 장소, 전시의 시각적·큐레이션 특성, 공식 안내 링크를 정리해줘."
+    )
+
+    candidates = []
+    for m in [GEMINI_MODEL, "gemini-3.8-flash", "gemini-3.6-flash"]:
+        if m and m not in candidates:
+            candidates.append(m)
+
+    for model_name in candidates:
+        try:
+            print(f"[INFO] Searching live exhibitions with Google Search grounding ({model_name})...")
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=search_prompt,
+                config=types.GenerateContentConfig(
+                    tools=[types.Tool(google_search=types.GoogleSearch())],
+                    max_output_tokens=4096,
+                ),
+            )
+            text = (resp.text or "").strip()
+            urls = []
+            try:
+                cands = getattr(resp, "candidates", None) or []
+                if cands:
+                    gm = getattr(cands[0], "grounding_metadata", None)
+                    chunks = getattr(gm, "grounding_chunks", None) or []
+                    for ch in chunks:
+                        web = getattr(ch, "web", None)
+                        uri = getattr(web, "uri", None) if web else None
+                        title = getattr(web, "title", None) if web else ""
+                        if uri and uri.startswith("http"):
+                            urls.append(f"- {title}: {uri}")
+            except Exception:
+                pass
+
+            if text:
+                print(f"[OK] Live exhibition search succeeded ({model_name}, {len(urls)} sources)")
+                source_block = "\n\n[검색 출처 URL]\n" + "\n".join(urls[:12]) if urls else ""
+                return text + source_block
+        except Exception as e:
+            print(f"[WARN] Live exhibition search failed on {model_name}: {e}")
+
+    # Fallback: multi-query Google News RSS
+    print("[INFO] Falling back to multi-query exhibition RSS...")
+    rss_lines = []
+    rss_lines.extend(fetch_google_news_rss("서울 미술관 기획전 개막 전시회 when:14d", limit=5))
+    rss_lines.extend(fetch_google_news_rss("서울 미디어아트 현대미술 사진전 전시 추천 when:21d", limit=5))
+    rss_lines.extend(fetch_google_news_rss("국립현대미술관 리움미술관 서울시립미술관 예술의전당 전시 when:21d", limit=5))
+    return "\n".join(rss_lines) if rss_lines else "(수집된 전시 소식 없음)"
+
+
+def generate_exhibition_picks(today_str: str, weekday_ko: str) -> str:
+    raw_research = fetch_live_exhibitions_with_search(today_str)
+
+    prompt = f"""너는 현대미술·미디어아트·미니멀리즘에 조예가 깊은 서울 전시 큐레이터다.
+기준 날짜: {today_str} ({weekday_ko})
+
+아래 실시간 전시 조사 자료를 바탕으로, 현재 서울·수도권에서 관람할 가치가 높은 **실제 전시 4편**을 엄선해 JSON으로 정리하라.
+
+[실시간 전시 조사 자료]
+{raw_research}
+
+[작성 규칙]
+1. 단순 미술관 상설/공간 소개("리움미술관 상설전", "서울시립미술관 기획전" 같은 추상적 표현)는 절대 금지한다. 반드시 **구체적인 전시명** 중심으로 선정하라.
+2. 각 전시는 아래 필드를 충실하고 구체적으로 채워라:
+   - title: 정확한 전시 제목
+   - venue: 전시장 이름 (예: 국립현대미술관 서울관)
+   - region: 세부 지역 (예: 서울 종로구 삼청동)
+   - period: 전시 기간 (자료에 명시된 기간, 불확실하면 "진행 중 (방문 전 일정 확인)")
+   - category: 장르 (예: 미디어아트·설치 / 현대미술 / 사진·아카이브 / 건축·디자인)
+   - artist_or_theme: 주요 참여 작가 및 전시의 핵심 주제 1~2문장
+   - characteristics: 작품 매체, 공간 연출 방식, 시각적·사운드적 특성 등 전시만의 고유한 매력 2문장
+   - highlight: 관람 동선·포인트 및 디지털 아카이브/미니멀 아트 관점에서 눈여겨볼 점 1~2문장
+   - info_url: 자료에 있는 공식 미술관/전시 안내 또는 기사 URL (없으면 빈 문자열 "")
+   - youtube_query: 유튜브에서 이 전시의 현장 스케치·티저·리뷰 영상을 찾기 위한 가장 정확한 한국어 검색어 (예: "전시명 미술관 전시")
+3. 마크다운 기호(**, ##)는 절대 사용하지 마라.
+"""
+
+    parsed, _ = call_gemini_json(prompt, response_schema=EXHIBITION_SCHEMA)
+    exhibitions = parsed.get("exhibitions") or []
+
+    if not exhibitions:
+        return (
+            f"[주간 서울·수도권 추천 전시 ({today_str} {weekday_ko} 기준)]\n"
+            "• 이번 주 전시 데이터를 정상적으로 구성하지 못했습니다."
+        )
+
+    lines = [f"[주간 서울·수도권 추천 전시 ({today_str} {weekday_ko} 기준 · 매주 월요일 07:00 정기 갱신)]"]
+
+    for idx, ex in enumerate(exhibitions[:4], start=1):
+        title = (ex.get("title") or "").strip()
+        venue = (ex.get("venue") or "").strip()
+        region = (ex.get("region") or "").strip()
+        period = (ex.get("period") or "").strip()
+        category = (ex.get("category") or "").strip()
+        artist_or_theme = normalize_comment_line(ex.get("artist_or_theme") or "")
+        characteristics = normalize_comment_line(ex.get("characteristics") or "")
+        highlight = normalize_comment_line(ex.get("highlight") or "")
+        info_url = (ex.get("info_url") or "").strip()
+        yt_query = (ex.get("youtube_query") or f"{title} {venue} 전시").strip()
+
+        loc_suffix = f" ({region})" if region else ""
+        lines.append("")
+        lines.append(f"• {idx}. {title} — {venue}{loc_suffix}")
+        meta_parts = []
+        if period:
+            meta_parts.append(f"기간: {period}")
+        if category:
+            meta_parts.append(f"장르: {category}")
+        if meta_parts:
+            lines.append(f"- {' | '.join(meta_parts)}")
+        if artist_or_theme:
+            lines.append(f"- 작가·주제: {artist_or_theme}")
+        if characteristics:
+            lines.append(f"- 전시 특성: {characteristics}")
+        if highlight:
+            lines.append(f"→ 관람 포인트: {highlight}")
+
+        # Auto-attach exhibition photo (og:image) and YouTube tour/teaser video
+        og_img = fetch_og_image_from_url(info_url)
+        yt_info = fetch_youtube_video_for_query(yt_query)
+
+        if og_img:
+            lines.append(f"[IMG: {og_img}]")
+        if yt_info.get("url"):
+            lines.append(f"[YT: {yt_info['url']}]")
+        if info_url and info_url.startswith("http") and "vertexaisearch.cloud.google.com" not in info_url:
+            lines.append(f"[LINK: {venue or title} 상세 정보 보기 | {info_url}]")
+
+    return "\n".join(lines).strip()
+
+
 def fetch_github_commits_window(target_dt: datetime, cutoff_hour: int) -> dict:
     now_kst = datetime.now(KST)
     window_start = target_dt.replace(hour=cutoff_hour, minute=0, second=0, microsecond=0)
@@ -621,7 +871,6 @@ def assemble_market_summary(
             f"- 평가 {h['eval_krw']:,}원 (손익 {h['pnl_krw']:+,}원 · 수익률 {h['return_pct']:+.2f}%)"
         )
 
-        # Robust lookup by display_name or raw_ticker
         matched_comment = (
             comment_map.get(h["ticker"].lower())
             or comment_map.get(h["raw_ticker"].lower())
@@ -673,11 +922,11 @@ def assemble_news_weather(news_brief: str, weather: dict, weather_tip: str, toda
     return "\n".join(lines).strip()
 
 
-def run_morning_brief():
+def run_morning_brief(force_exhibition: bool = False):
     now_kst = datetime.now(KST)
     today_str = now_kst.strftime("%Y-%m-%d")
     weekday_ko = WEEKDAYS_KO[now_kst.weekday()]
-    is_monday = now_kst.weekday() == 0
+    should_update_exhibition = (now_kst.weekday() == 0) or force_exhibition
     dynamic_context = build_dynamic_context(include_recent_activity=True)
 
     macro_tickers = {
@@ -792,9 +1041,7 @@ def run_morning_brief():
     tech_news = fetch_google_news_rss("AI 반도체 엔비디아 구글 빅테크 IT when:1d", limit=4)
     politics_news = fetch_google_news_rss("한국 정치 국회 대통령 정부 정책 when:1d", limit=4)
     world_news = fetch_google_news_rss("국제 외교 미국 중국 유럽 중동 세계 뉴스 when:1d", limit=4)
-    exhibition_news = fetch_google_news_rss("서울 수도권 미술관 전시회 추천 when:7d", limit=6) if is_monday else []
 
-    # Compact 1-line inputs to minimize prompt tokens
     macro_compact = " | ".join([
         format_macro_item("S&P500", macro["S&P 500"]),
         format_macro_item("NASDAQ", macro["NASDAQ"]),
@@ -817,16 +1064,9 @@ def run_morning_brief():
         else "조회 실패"
     )
 
-    monday_block = ""
-    if is_monday:
-        monday_block = (
-            "\n[서울·수도권 전시 헤드라인]\n"
-            + ("\n".join(exhibition_news) if exhibition_news else "(수집 없음)")
-            + "\n8. exhibition_picks: [주간 서울·수도권 추천 전시] 소제목 아래 3곳의 전시명·장소·관람 포인트를 간결히 정리."
-        )
-
     prompt = f"""너는 개인 웹 허브(busychronicler7800.github.io)의 수석 애널리스트 겸 아키텍트다.
 기준 시각: {today_str} ({weekday_ko}) 07:00 KST. 한국어로 고밀도·핵심 위주 브리핑을 작성하라. 제공 데이터 외 수치·사실 창작 금지. 마크다운 기호(**, ##) 절대 금지.
+모든 불릿(•), 하위항목(-), 시사점(→)은 반드시 실제 줄바꿈(\\n)으로 구분해 작성하라. 한 줄에 여러 항목을 이어 붙이지 마라.
 
 {dynamic_context}
 
@@ -857,19 +1097,18 @@ def run_morning_brief():
 2. dev_strategy (10~12줄):
    [A. 현재 운영 인프라 및 다음 실행 계획]
    [B. 단일 리포트 → 웹 게시 → iOS 푸시 로드맵]
-   두 소제목 아래 • 항목 / - 세부 / → 핵심 제안 형식으로 작성. 최근 작업 일지·커밋 기준 완료된 기능은 완료 기반으로 반영.
+   두 소제목 아래 • 항목 / - 세부 / → 핵심 제안 형식으로 각각 줄바꿈해 작성. 최근 작업 일지·커밋 기준 완료된 기능은 완료 기반으로 반영.
 3. macro_comment: 위 8개 거시 지표와 뉴스를 연결한 시장 배경 해석 2~3문장(단일 문단).
 4. holding_comments: 위 보유 종목 {len(holding_details)}개 전체에 대해 ticker(위 이름 그대로)와 comment(종목 특성·흐름 기반 1~2문장 분석)를 빠짐없이 반환.
-5. risk_checkpoints: 현재 비중·환율·VIX 기반 오늘 장 운용 원칙 3건을 `• 원칙명: 내용` 형식으로 작성.
-6. news_brief: 경제·IT·정치·세계 4영역에서 균형 있게 총 6건(각 영역 최소 1건)을 선정해 아래 형식으로 작성 (소제목 중복 금지):
+5. risk_checkpoints: 현재 비중·환율·VIX 기반 오늘 장 운용 원칙 3건을 각각 새 줄에 `• 원칙명: 내용` 형식으로 작성.
+6. news_brief: 경제·IT·정치·세계 4영역에서 균형 있게 총 6건(각 영역 최소 1건)을 선정해 반드시 아래와 같이 줄바꿈하여 작성 (소제목 중복 금지):
    • [영역] 간결한 뉴스 제목
    - 핵심 사건 요약 1줄
    → 시장·정세·생활 시사점 1줄
-7. weather_tip: 위 평택 날씨 수치에 맞는 옷차림·외출 팁 1문장.{monday_block}
+7. weather_tip: 위 평택 날씨 수치에 맞는 옷차림·외출 팁 1문장.
 """
 
-    schema = MORNING_SCHEMA_MONDAY if is_monday else MORNING_SCHEMA_REGULAR
-    result, used_model = call_gemini_json(prompt, response_schema=schema)
+    result, used_model = call_gemini_json(prompt, response_schema=MORNING_SCHEMA_REGULAR)
 
     market_summary = assemble_market_summary(
         sync_notice=sync_status["notice"],
@@ -898,7 +1137,12 @@ def run_morning_brief():
         weekday_ko=weekday_ko,
     )
 
-    exhibition_picks = result.get("exhibition_picks", last_exhibition) if is_monday else last_exhibition
+    exhibition_picks = last_exhibition
+    if should_update_exhibition:
+        try:
+            exhibition_picks = generate_exhibition_picks(today_str, weekday_ko)
+        except Exception as e:
+            print(f"[WARN] Exhibition curation failed, keeping previous picks: {e}")
 
     sb_upsert(
         "morning_briefings",
@@ -1037,7 +1281,7 @@ def run_work_log():
 2. 마크다운 기호(**, ##)를 쓰지 말고 • 불릿과 번호(1., 2.)로 정리하라.
 3. title은 1줄 핵심 제목(날짜 제외), tools는 문자열 배열(예: ["GitHub Actions", "Supabase", "Gemini API"])로 반환하라.
 4. completed_summary는 "• {target_str} ({weekday_ko}) 완료 작업 요약"으로 시작하고, 심야 연장 커밋까지 빠짐없이 포함하라. 커밋이 0건이면 휴무일 점검 내용으로 솔직하게 작성하라. 직전 날 새벽 이월 커밋이 있으면 지정 문구와 함께 반드시 별도 첨부하라.
-5. active_pipelines는 현재 가동 중인 모든 파이프라인(busychronicler7800.github.io, Supabase, cron-job.org + GitHub Actions 자동 리포트, 오라클 Self-Hosted Runner 키움증권 잔고 자동 동기화, 항공권 트래커 등 최신 커밋 반영)과 최근 포트폴리오 평가 현황을 정리하라.
+5. active_pipelines는 현재 가동 중인 모든 파이프라인(busychronicler7800.github.io, Supabase, cron-job.org + GitHub Actions 자동 리포트, 오라클 Self-Hosted Runner 키움증권 잔고 자동 동기화 등 최신 커밋 반영)과 최근 포트폴리오 평가 현황을 정리하라.
 6. problem_analysis는 문제점 진단·해결책, 물리치료학 전공/개발 학습 포인트, 그리고 위 로드맵의 궁극적 목표 및 다음 단계 준비 포인트를 기록하라.
 """
 
@@ -1066,10 +1310,11 @@ def run_work_log():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", required=True, choices=["morning", "review", "worklog"])
+    parser.add_argument("--force-exhibition", action="store_true", help="월요일이 아니어도 전시 추천을 강제 갱신")
     args = parser.parse_args()
 
     if args.mode == "morning":
-        run_morning_brief()
+        run_morning_brief(force_exhibition=args.force_exhibition)
     elif args.mode == "review":
         run_daily_review()
     elif args.mode == "worklog":
