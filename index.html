@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="styles.css?v=2p" />
+  <link rel="stylesheet" href="styles.css?v=2q" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -177,9 +177,39 @@
             </li>
             <li>
               <span class="bio-key">DOMAIN</span>
-              <span>busychronicler7800.com</span>
+              <span>busychronicler7800.github.io</span>
             </li>
           </ul>
+        </div>
+      </div>
+
+      <div class="box">
+        <h2>LIVE TELEMETRY &amp; CONNECT</h2>
+        <div class="bio-telemetry-grid">
+          <div class="bio-stat-cell">
+            <div class="bio-stat-label">LOCAL TIME (SEOUL / KST)</div>
+            <div class="bio-stat-val" id="bio-live-clock">--:--:--</div>
+          </div>
+          <div class="bio-stat-cell">
+            <div class="bio-stat-label">ARCHIVE ENTRIES</div>
+            <div class="bio-stat-val" id="bio-stat-archives">-</div>
+          </div>
+          <div class="bio-stat-cell">
+            <div class="bio-stat-label">GUESTBOOK LOGS</div>
+            <div class="bio-stat-val" id="bio-stat-guestbook">-</div>
+          </div>
+          <div class="bio-stat-cell">
+            <div class="bio-stat-label">TOTAL SITE VISITS</div>
+            <div class="bio-stat-val" id="bio-stat-visits">-</div>
+          </div>
+        </div>
+
+        <div class="bio-connect-row">
+          <button type="button" class="btn" id="btn-bio-copy-email" onclick="copyBioEmail()">COPY EMAIL (kangsihoo0530@gmail.com)</button>
+          <a class="btn-outline" href="mailto:kangsihoo0530@gmail.com">MAILTO ↗</a>
+          <a class="btn-outline" href="https://github.com/busychronicler7800" target="_blank" rel="noopener noreferrer">GITHUB ↗</a>
+          <button type="button" class="btn-outline" onclick="switchTab('guestbook')">LEAVE A NOTE →</button>
+          <span id="bio-copy-msg" style="font-size:0.74rem; color:var(--muted);"></span>
         </div>
       </div>
     </section>
@@ -786,7 +816,7 @@
   </footer>
 
   <script src="js/sculpture.js?v=2n"></script>
-  <script src="js/app.js?v=2p"></script>
+  <script src="js/app.js?v=2q"></script>
   <script src="js/report.js?v=2f"></script>
   <script src="js/footprints.js?v=2k"></script>
 </body>
