@@ -2324,3 +2324,67 @@ html, body {
     margin-left: 0;
   }
 }
+
+/* =========================================================
+   STANDALONE AUTH MODAL & HEADER AUTH TRIGGER
+   ========================================================= */
+.header-auth-btn {
+  background: transparent;
+  border: 1px solid #333333;
+  color: #cccccc;
+  font-family: inherit;
+  padding: 5px 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.header-auth-btn:hover {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.header-auth-btn.signed-in {
+  border-color: #262626;
+  color: #e5e5e5;
+}
+
+.auth-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.auth-modal-head h2 {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.gb-login-prompt {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 0.78rem;
+  color: #bbbbbb;
+}
+
+@media (max-width: 768px) {
+  .header-auth-btn {
+    padding: 3px 7px;
+    font-size: 0.6rem;
+    max-width: 155px;
+  }
+}
