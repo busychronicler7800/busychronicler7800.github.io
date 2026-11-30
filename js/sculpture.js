@@ -5,6 +5,7 @@ const ASCII_CHARS = [".", ":", "-", "=", "+", "*", "#", "%", "@"];
 
 let autoRotate = true;
 let flowEnabled = false;
+let invertMode = false;
 let flowPhase = 0;
 
 let scene, camera, renderer, modelPivot;
@@ -18,6 +19,7 @@ let prevPinchDist = null;
 let hasUserZoomed = false;
 let targetCamZ = 6.9;
 let targetPan = new THREE.Vector2(0, 0.02);
+let lastTelemetryUpdate = 0;
 
 function isMobileViewport() {
   return window.innerWidth <= 768 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "");
@@ -28,7 +30,6 @@ function getDefaultCamZ() {
   const w = stage && stage.clientWidth ? stage.clientWidth : window.innerWidth;
   const h = stage && stage.clientHeight ? stage.clientHeight : window.innerHeight;
   const aspect = h > 0 ? w / h : 1;
-  // 세로 비율 화면에서는 수평 화각이 좁아지므로 카메라를 자동으로 뒤로 보정
   if (aspect < 1.0) {
     return Math.min(12.2, Math.max(8.6, 7.6 / aspect));
   }
@@ -322,7 +323,8 @@ function createAsciiPointMaterial() {
       uWorldSize: { value: worldSize },
       uProjectionScale: { value: 600.0 },
       uFlow: { value: 0.0 },
-      uFlowPhase: { value: 0.0 }
+      uFlowPhase: { value: 0.0 },
+      uInvert: { value: 0.0 }
     },
     vertexShader: `
       attribute float aUPhase;
@@ -367,6 +369,7 @@ function createAsciiPointMaterial() {
     fragmentShader: `
       uniform sampler2D uAtlas;
       uniform float uAtlasCols;
+      uniform float uInvert;
       varying float vCharIdx;
       varying float vLum;
       varying float vFacing;
@@ -386,7 +389,9 @@ function createAsciiPointMaterial() {
         if (alpha < 0.12) discard;
 
         float brightness = mix(0.36, 1.0, vLum);
-        gl_FragColor = vec4(vec3(brightness), alpha);
+        float invInk = mix(0.62, 0.04, vLum);
+        vec3 col = mix(vec3(brightness), vec3(invInk), uInvert);
+        gl_FragColor = vec4(col, alpha);
       }
     `,
     transparent: true,
@@ -535,7 +540,7 @@ function initAnatomyEngine() {
 
     if (e.deltaY < 0) {
       targetPan.x = worldX - ndcX * camera.aspect * tanHalfFov * (focusDepth * ratio);
-      targetPan.y = worldY - ndcY * tanHalfFov * (focusDepth * ratio);
+      targetPan.y = worldY - ndcY * camera.aspect * tanHalfFov * (focusDepth * ratio);
     } else {
       targetPan.x += (0 - targetPan.x) * 0.18;
       targetPan.y += (0.02 - targetPan.y) * 0.18;
@@ -586,6 +591,24 @@ function toggleFlow() {
   }
 }
 
+function toggleInvertMode() {
+  invertMode = !invertMode;
+  const btn = document.getElementById("btn-invert");
+  if (btn) {
+    btn.classList.toggle("active", invertMode);
+    btn.innerText = `INVERT : ${invertMode ? "ON" : "OFF"}`;
+  }
+  const wrap = document.querySelector("#sec-anatomy .stage-wrap");
+  if (wrap) wrap.classList.toggle("inverted", invertMode);
+
+  if (scene) {
+    scene.background = new THREE.Color(invertMode ? 0xffffff : 0x000000);
+  }
+  if (glyphPointsMesh && glyphPointsMesh.material.uniforms) {
+    glyphPointsMesh.material.uniforms.uInvert.value = invertMode ? 1.0 : 0.0;
+  }
+}
+
 function resetAnatomyView() {
   hasUserZoomed = false;
   targetCamZ = getDefaultCamZ();
@@ -593,7 +616,23 @@ function resetAnatomyView() {
   if (modelPivot) modelPivot.rotation.set(0, 0, 0);
 }
 
-function animateAnatomyScene() {
+function updateSculptureTelemetry(now) {
+  if (now - lastTelemetryUpdate < 90) return;
+  lastTelemetryUpdate = now;
+  const el = document.getElementById("sculpture-telemetry");
+  if (!el || !modelPivot || !camera) return;
+
+  const degX = ((modelPivot.rotation.x * 180) / Math.PI).toFixed(1).padStart(5, " ");
+  const rawY = ((modelPivot.rotation.y * 180) / Math.PI) % 360;
+  const degY = (rawY < 0 ? rawY + 360 : rawY).toFixed(1).padStart(5, "0");
+  const zVal = camera.position.z.toFixed(2);
+  const px = (camera.position.x >= 0 ? "+" : "") + camera.position.x.toFixed(2);
+  const py = (camera.position.y >= 0 ? "+" : "") + camera.position.y.toFixed(2);
+
+  el.innerText = `ROT X:${degX}° Y:${degY}° · Z:${zVal} · PAN:${px},${py}`;
+}
+
+function animateAnatomyScene(now) {
   requestAnimationFrame(animateAnatomyScene);
   if (!document.getElementById("sec-anatomy").classList.contains("active")) return;
 
@@ -610,5 +649,6 @@ function animateAnatomyScene() {
     glyphPointsMesh.material.uniforms.uFlowPhase.value = flowPhase;
   }
 
+  updateSculptureTelemetry(now || performance.now());
   renderer.render(scene, camera);
 }
