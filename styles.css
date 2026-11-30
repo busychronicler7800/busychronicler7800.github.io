@@ -2129,3 +2129,65 @@ html, body {
     height: 42px;
   }
 }
+
+/* =========================================================
+   03. BIO — LIVE TELEMETRY & CONNECT BAR
+   ========================================================= */
+.bio-telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.bio-stat-cell {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 12px 14px;
+}
+
+.bio-stat-label {
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.bio-stat-val {
+  font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+}
+
+.bio-connect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.bio-connect-row a.btn-outline {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 768px) {
+  .bio-telemetry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .bio-stat-cell {
+    padding: 10px;
+  }
+
+  .bio-stat-val {
+    font-size: 0.82rem;
+  }
+}
