@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="styles.css?v=2q" />
+  <link rel="stylesheet" href="styles.css?v=2r" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -61,10 +61,12 @@
           <span>INDEX 01 // PROCEDURAL ASCII SURFACE</span>
           <span>SIHOO KANG · PT &amp; DIGITAL ARCHIVE</span>
         </div>
+        <div class="stage-telemetry" id="sculpture-telemetry" aria-hidden="true">ROT X:  0.0° Y:000.0° · Z:6.90 · PAN:+0.00,+0.02</div>
         <div class="stage-hud">
           <div class="stage-controls">
             <button class="btn-outline active" id="btn-autorotate" onclick="toggleAutoRotate()">ROTATE : ON</button>
             <button class="btn-outline" id="btn-flow" onclick="toggleFlow()">FLOW : OFF</button>
+            <button class="btn-outline" id="btn-invert" onclick="toggleInvertMode()">INVERT : OFF</button>
             <button class="btn-outline" onclick="resetAnatomyView()">RESET VIEW</button>
           </div>
           <div class="stage-hint">DRAG / TOUCH : ROTATE · SHIFT+DRAG : PAN · SCROLL / PINCH : ZOOM</div>
@@ -823,9 +825,9 @@
     <span>MINIMAL MONOCHROME ARCHIVE</span>
   </footer>
 
-  <script src="js/sculpture.js?v=2n"></script>
+  <script src="js/sculpture.js?v=2r"></script>
   <script src="js/app.js?v=2q"></script>
-  <script src="js/report.js?v=2f"></script>
+  <script src="js/report.js?v=2r"></script>
   <script src="js/footprints.js?v=2k"></script>
 </body>
 </html>
