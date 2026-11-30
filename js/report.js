@@ -45,12 +45,10 @@ function getRelativePctTextColor(val, maxAbs) {
   const ratio = Math.min(1, Math.max(0, Math.abs(num) / denom));
 
   if (num > 0) {
-    // 연한 장미빛(#d8b6b5) -> 진하고 선명한 레드(#f43b34)
     const sat = Math.round(28 + ratio * 64);
     const light = Math.round(78 - ratio * 20);
     return `hsl(2, ${sat}%, ${light}%)`;
   } else {
-    // 연한 슬레이트 블루(#b4c1d4) -> 진하고 깊은 블루(#2f84f7)
     const sat = Math.round(28 + ratio * 66);
     const light = Math.round(78 - ratio * 20);
     return `hsl(214, ${sat}%, ${light}%)`;
@@ -84,13 +82,70 @@ function getRelativePctBarColors(val, maxAbs) {
 }
 
 // =========================================================
-// REPORT RICH FORMATTER (MONOCHROME BASE + RELATIVE ACCENTS)
+// REPORT RICH FORMATTER (AUTO-NEWLINE + MEDIA + HEAT ACCENTS)
 // =========================================================
 function getKrChangeClass(val) {
   const num = Number(val || 0);
   if (num > 0) return "rf-up";
   if (num < 0) return "rf-down";
   return "rf-flat";
+}
+
+function normalizeReportText(rawText) {
+  let s = String(rawText || "").replace(/\r\n/g, "\n");
+  // [소제목] 바로 뒤에 본문/불릿이 붙은 경우 줄바꿈 분리
+  s = s.replace(/(\[[^\]]+\])\s+(?=•|\d+\.|-\s|→|※|\[(?:IMG|YT|LINK):)/g, "$1\n");
+  // 한 줄에 뭉친 ' • ' 불릿을 개별 줄로 분리
+  s = s.replace(/\s+•\s+/g, "\n• ");
+  // 한 줄에 뭉친 ' → ' / ' -> ' 인사이트를 개별 줄로 분리
+  s = s.replace(/\s+(?:→|->)\s+/g, "\n→ ");
+  // 문장 마침표 뒤에 붙은 ' - 하위항목'을 개별 줄로 분리
+  s = s.replace(/([.!?])\s+-\s+(?=[가-힣A-Za-z0-9\[])/g, "$1\n- ");
+  // 미디어 태그 앞뒤 줄바꿈 보장
+  s = s.replace(/\s+(\[(?:IMG|YT|LINK):[^\]]+\])/g, "\n$1");
+  return s;
+}
+
+function extractYouTubeId(url) {
+  const m = String(url || "").match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/
+  );
+  return m ? m[1] : null;
+}
+
+function renderReportMediaLine(trimmed) {
+  // 1) [IMG: https://...]
+  const imgTag = trimmed.match(/^\[IMG:\s*(https?:\/\/[^\s\]]+)\s*\]$/i);
+  if (imgTag) {
+    const safeUrl = escapeHtml(imgTag[1]);
+    return `<div class="rf-media-wrap"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer"><img class="rf-media-img" src="${safeUrl}" alt="Exhibition media" loading="lazy" onerror="this.closest('.rf-media-wrap').style.display='none'" /></a></div>`;
+  }
+
+  // 2) [YT: https://...] or standalone YouTube URL
+  const ytTag = trimmed.match(/^\[YT:\s*(https?:\/\/[^\s\]]+)\s*\]$/i);
+  const ytCandidate = ytTag ? ytTag[1] : (/^https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/\S+$/i.test(trimmed) ? trimmed : null);
+  if (ytCandidate) {
+    const vid = extractYouTubeId(ytCandidate);
+    if (vid) {
+      return `<div class="rf-yt-wrap"><iframe src="https://www.youtube.com/embed/${escapeHtml(vid)}" title="Exhibition Video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe></div>`;
+    }
+  }
+
+  // 3) [LINK: label | https://...] or [LINK: https://...]
+  const linkTag = trimmed.match(/^\[LINK:\s*(?:([^|\]]+)\|\s*)?(https?:\/\/[^\s\]]+)\s*\]$/i);
+  if (linkTag) {
+    const label = escapeHtml((linkTag[1] || "전시 상세 / 예매 정보 보기").trim());
+    const safeUrl = escapeHtml(linkTag[2]);
+    return `<div><a class="rf-ext-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label} ↗</a></div>`;
+  }
+
+  // 4) Standalone direct image URL
+  if (/^https?:\/\/\S+\.(?:jpg|jpeg|png|webp)(?:\?\S*)?$/i.test(trimmed)) {
+    const safeUrl = escapeHtml(trimmed);
+    return `<div class="rf-media-wrap"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer"><img class="rf-media-img" src="${safeUrl}" alt="Exhibition image" loading="lazy" onerror="this.closest('.rf-media-wrap').style.display='none'" /></a></div>`;
+  }
+
+  return null;
 }
 
 function highlightReportInline(escapedText, scaleMax = null) {
@@ -153,8 +208,9 @@ function formatReportText(rawText, scaleMax = null) {
     return '<div class="rf-body"><div class="rf-empty">기록 없음</div></div>';
   }
 
-  const effectiveScale = (scaleMax && scaleMax > 0) ? scaleMax : computeLocalMaxAbsPct(rawText);
-  const lines = String(rawText).replace(/\r\n/g, "\n").split("\n");
+  const normalized = normalizeReportText(rawText);
+  const effectiveScale = (scaleMax && scaleMax > 0) ? scaleMax : computeLocalMaxAbsPct(normalized);
+  const lines = normalized.split("\n");
   const out = [];
 
   for (let i = 0; i < lines.length; i++) {
@@ -163,6 +219,13 @@ function formatReportText(rawText, scaleMax = null) {
       if (out.length > 0 && !out[out.length - 1].includes("rf-spacer")) {
         out.push('<div class="rf-spacer"></div>');
       }
+      continue;
+    }
+
+    // 0) Media embeds ([IMG:], [YT:], [LINK:], direct image/YouTube URL)
+    const mediaHtml = renderReportMediaLine(trimmed);
+    if (mediaHtml) {
+      out.push(mediaHtml);
       continue;
     }
 
@@ -196,10 +259,20 @@ function formatReportText(rawText, scaleMax = null) {
       const newsMatch = bodyEscaped.match(/^(\[(?:경제|IT|정치|세계)\])\s*(.+)$/);
       if (newsMatch) {
         const tagHtml = highlightReportInline(newsMatch[1], effectiveScale);
-        const titleHtml = highlightReportInline(newsMatch[2], effectiveScale);
-        out.push(
-          `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${titleHtml}</strong></span></div>`
-        );
+        const rest = newsMatch[2];
+        const dashIdx = rest.indexOf(" - ");
+        if (dashIdx > 0 && dashIdx <= 65) {
+          const headTitle = highlightReportInline(rest.slice(0, dashIdx), effectiveScale);
+          const detailBody = highlightReportInline(rest.slice(dashIdx + 3), effectiveScale);
+          out.push(
+            `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${headTitle}</strong><div style="margin-top:3px; color:#b8b8b8; font-size:0.81rem;">${detailBody}</div></span></div>`
+          );
+        } else {
+          const titleHtml = highlightReportInline(rest, effectiveScale);
+          out.push(
+            `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${titleHtml}</strong></span></div>`
+          );
+        }
       } else {
         const formatted = formatBulletLead(bodyEscaped, effectiveScale);
         out.push(`<div class="rf-bullet"><span class="rf-dot">•</span><span>${formatted}</span></div>`);
