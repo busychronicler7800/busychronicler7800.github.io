@@ -216,8 +216,31 @@ function switchReportSubTab(subName) {
 }
 
 // =========================================================
-// 3. AUTHENTICATION & PRIVATE SPECIAL BADGE SYSTEM
+// 3. STANDALONE AUTH MODAL & PRIVATE SPECIAL BADGE SYSTEM
 // =========================================================
+function openAuthModal(defaultMode = "signin") {
+  const modal = document.getElementById("auth-modal");
+  if (!modal) return;
+  const msgEl = document.getElementById("auth-msg");
+  if (msgEl) msgEl.innerText = "";
+  if (!currentUser) {
+    setAuthMode(defaultMode);
+  }
+  modal.classList.add("open");
+  if (!currentUser) {
+    setTimeout(() => {
+      const inputId = defaultMode === "signup" ? "signup-email" : "signin-email";
+      const el = document.getElementById(inputId);
+      if (el) el.focus();
+    }, 60);
+  }
+}
+
+function closeAuthModal() {
+  const modal = document.getElementById("auth-modal");
+  if (modal) modal.classList.remove("open");
+}
+
 function setAuthMode(mode) {
   const isSignIn = mode === "signin";
   document.getElementById("tab-auth-signin").classList.toggle("active", isSignIn);
@@ -233,6 +256,7 @@ async function updateAuthUI(user) {
   const loggedOutBox = document.getElementById("auth-logged-out");
   const loggedInBox = document.getElementById("auth-logged-in");
   const userInfo = document.getElementById("auth-user-info");
+  const gbLoginPrompt = document.getElementById("gb-login-prompt");
   const adminArchiveBox = document.getElementById("admin-archive-box");
   const badgePanel = document.getElementById("badge-panel");
   const adminGrantBox = document.getElementById("admin-badge-grant-box");
@@ -241,10 +265,12 @@ async function updateAuthUI(user) {
 
   if (user) {
     const isAdmin = user.email === ADMIN_EMAIL;
-    headerStatus.innerHTML = `SIGNED IN : ${escapeHtml(user.email)} ${isAdmin ? '<span class="badge-admin">ADMIN</span>' : ''}`;
+    headerStatus.classList.add("signed-in");
+    headerStatus.innerHTML = `${escapeHtml(user.email)} ${isAdmin ? '<span class="badge-admin">ADMIN</span>' : ''}`;
     loggedOutBox.style.display = "none";
     loggedInBox.style.display = "flex";
     userInfo.innerHTML = `SIGNED IN AS <strong>${escapeHtml(user.email)}</strong> ${isAdmin ? '<span class="badge-admin">ADMIN</span>' : ''}`;
+    if (gbLoginPrompt) gbLoginPrompt.style.display = "none";
     adminArchiveBox.style.display = isAdmin ? "block" : "none";
     badgePanel.style.display = "block";
     adminGrantBox.style.display = isAdmin ? "block" : "none";
@@ -268,9 +294,11 @@ async function updateAuthUI(user) {
     }
   } else {
     currentUserProfile = null;
-    headerStatus.innerText = "GUEST MODE";
+    headerStatus.classList.remove("signed-in");
+    headerStatus.innerText = "SIGN IN";
     loggedOutBox.style.display = "block";
     loggedInBox.style.display = "none";
+    if (gbLoginPrompt) gbLoginPrompt.style.display = "flex";
     adminArchiveBox.style.display = "none";
     badgePanel.style.display = "none";
     adminGrantBox.style.display = "none";
@@ -704,6 +732,8 @@ async function handleSignIn() {
     msgEl.innerText = "ERROR : " + error.message;
   } else {
     msgEl.innerText = "";
+    document.getElementById("signin-password").value = "";
+    closeAuthModal();
     await updateAuthUI(data.user);
     loadArchives();
     loadGuestbook();
@@ -712,6 +742,7 @@ async function handleSignIn() {
 
 async function handleSignOut() {
   await sb.auth.signOut();
+  closeAuthModal();
   await updateAuthUI(null);
   loadArchives();
   loadGuestbook();
@@ -1207,6 +1238,13 @@ function closeArchiveLightbox() {
 }
 
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    const authModal = document.getElementById("auth-modal");
+    if (authModal && authModal.classList.contains("open")) {
+      closeAuthModal();
+      return;
+    }
+  }
   const lb = document.getElementById("archive-lightbox");
   if (!lb || !lb.classList.contains("open")) return;
   if (e.key === "Escape") closeArchiveLightbox();
@@ -1573,7 +1611,11 @@ async function postGuestbook() {
   const authorName = nameEl.value.trim();
   const message = inputEl.value.trim();
 
-  if (!currentUser) { statusEl.innerText = "먼저 상단에서 로그인해 주세요."; return; }
+  if (!currentUser) {
+    statusEl.innerText = "먼저 로그인해 주세요.";
+    openAuthModal("signin");
+    return;
+  }
   if (!authorName) { statusEl.innerText = "방명록에 표시할 이름을 입력하세요."; nameEl.focus(); return; }
   if (!message) { statusEl.innerText = "메시지를 입력하세요."; inputEl.focus(); return; }
 
