@@ -9,7 +9,82 @@ let openWorkLogIds = new Set();
 let chartInstances = {};
 
 // =========================================================
-// REPORT RICH FORMATTER (MONOCHROME BASE + MUTED ACCENTS)
+// RELATIVE INTENSITY COLOR ENGINE (MONOCHROME + DYNAMIC HEAT)
+// =========================================================
+function computePortfolioMaxAbsPct(snap) {
+  if (!snap) return 10;
+  const values = [
+    Math.abs(Number(snap.total_return_pct || 0)),
+    Math.abs(Number(snap.us_return_pct || 0)),
+    Math.abs(Number(snap.kr_return_pct || 0))
+  ];
+  const holdings = Array.isArray(snap.holdings) ? snap.holdings : [];
+  holdings.forEach(h => {
+    const v = Math.abs(Number(h.return_pct || 0));
+    if (Number.isFinite(v)) values.push(v);
+  });
+  const maxVal = Math.max(...values, 0);
+  return maxVal > 0 ? maxVal : 1;
+}
+
+function computeLocalMaxAbsPct(rawText) {
+  if (!rawText) return 1;
+  const matches = String(rawText).matchAll(/[+\-](\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*%/g);
+  let maxVal = 0;
+  for (const m of matches) {
+    const v = parseFloat(m[1].replace(/,/g, ""));
+    if (Number.isFinite(v) && v > maxVal) maxVal = v;
+  }
+  return maxVal > 0 ? maxVal : 1;
+}
+
+function getRelativePctTextColor(val, maxAbs) {
+  const num = Number(val || 0);
+  if (!Number.isFinite(num) || num === 0) return "#999999";
+  const denom = maxAbs > 0 ? maxAbs : Math.abs(num);
+  const ratio = Math.min(1, Math.max(0, Math.abs(num) / denom));
+
+  if (num > 0) {
+    // 연한 장미빛(#d8b6b5) -> 진하고 선명한 레드(#f43b34)
+    const sat = Math.round(28 + ratio * 64);
+    const light = Math.round(78 - ratio * 20);
+    return `hsl(2, ${sat}%, ${light}%)`;
+  } else {
+    // 연한 슬레이트 블루(#b4c1d4) -> 진하고 깊은 블루(#2f84f7)
+    const sat = Math.round(28 + ratio * 66);
+    const light = Math.round(78 - ratio * 20);
+    return `hsl(214, ${sat}%, ${light}%)`;
+  }
+}
+
+function getRelativePctBarColors(val, maxAbs) {
+  const num = Number(val || 0);
+  if (!Number.isFinite(num) || num === 0) {
+    return { bg: "rgba(150, 150, 150, 0.35)", border: "#888888" };
+  }
+  const denom = maxAbs > 0 ? maxAbs : Math.abs(num);
+  const ratio = Math.min(1, Math.max(0, Math.abs(num) / denom));
+  const alpha = (0.26 + ratio * 0.62).toFixed(2);
+
+  if (num > 0) {
+    const sat = Math.round(30 + ratio * 62);
+    const light = Math.round(72 - ratio * 16);
+    return {
+      bg: `hsla(2, ${sat}%, ${light}%, ${alpha})`,
+      border: `hsl(2, ${Math.min(96, sat + 6)}%, ${Math.max(52, light - 2)}%)`
+    };
+  } else {
+    const sat = Math.round(30 + ratio * 64);
+    const light = Math.round(72 - ratio * 16);
+    return {
+      bg: `hsla(214, ${sat}%, ${light}%, ${alpha})`,
+      border: `hsl(214, ${Math.min(96, sat + 6)}%, ${Math.max(52, light - 2)}%)`
+    };
+  }
+}
+
+// =========================================================
+// REPORT RICH FORMATTER (MONOCHROME BASE + RELATIVE ACCENTS)
 // =========================================================
 function getKrChangeClass(val) {
   const num = Number(val || 0);
@@ -18,7 +93,7 @@ function getKrChangeClass(val) {
   return "rf-flat";
 }
 
-function highlightReportInline(escapedText) {
+function highlightReportInline(escapedText, scaleMax = null) {
   let html = escapedText;
 
   // Fallback for accidental markdown bold
@@ -31,13 +106,18 @@ function highlightReportInline(escapedText) {
     .replace(/\[정치\]/g, '<span class="rf-tag rf-tag-pol">정치</span>')
     .replace(/\[세계\]/g, '<span class="rf-tag rf-tag-world">세계</span>');
 
-  // Muted Korean-style change/P&L coloring (+ rose-red, - slate-blue), ignoring dates/temperatures
+  // Korean-style change/P&L coloring (+ red, - blue) with relative intensity for %
   html = html.replace(
     /(^|[\s(\/·:,])([+\-])(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*%|원|만원))/g,
     (match, prefix, sign, numPart) => {
       const numericVal = parseFloat(numPart.replace(/,/g, ""));
       if (!numericVal) return `${prefix}<span class="rf-flat">${sign}${numPart}</span>`;
       const cls = sign === "+" ? "rf-up" : "rf-down";
+      if (numPart.trim().endsWith("%") && scaleMax && scaleMax > 0) {
+        const signedVal = sign === "-" ? -numericVal : numericVal;
+        const relColor = getRelativePctTextColor(signedVal, scaleMax);
+        return `${prefix}<span class="${cls}" style="color:${relColor};">${sign}${numPart}</span>`;
+      }
       return `${prefix}<span class="${cls}">${sign}${numPart}</span>`;
     }
   );
@@ -45,34 +125,35 @@ function highlightReportInline(escapedText) {
   return html;
 }
 
-function formatBulletLead(escapedBody) {
+function formatBulletLead(escapedBody, scaleMax = null) {
   const colonIdx = escapedBody.indexOf(": ");
   if (colonIdx > 0 && colonIdx <= 48) {
     const head = escapedBody.slice(0, colonIdx + 1);
     const tail = escapedBody.slice(colonIdx + 1);
-    return `<strong class="rf-lead">${highlightReportInline(head)}</strong>${highlightReportInline(tail)}`;
+    return `<strong class="rf-lead">${highlightReportInline(head, scaleMax)}</strong>${highlightReportInline(tail, scaleMax)}`;
   }
   if (escapedBody.length <= 50) {
-    return `<strong class="rf-lead">${highlightReportInline(escapedBody)}</strong>`;
+    return `<strong class="rf-lead">${highlightReportInline(escapedBody, scaleMax)}</strong>`;
   }
-  return `<span class="rf-bullet-text">${highlightReportInline(escapedBody)}</span>`;
+  return `<span class="rf-bullet-text">${highlightReportInline(escapedBody, scaleMax)}</span>`;
 }
 
-function formatKeyValuePrefix(escapedBody) {
+function formatKeyValuePrefix(escapedBody, scaleMax = null) {
   const colonIdx = escapedBody.indexOf(": ");
   if (colonIdx > 0 && colonIdx <= 36) {
     const head = escapedBody.slice(0, colonIdx + 1);
     const tail = escapedBody.slice(colonIdx + 1);
-    return `<span class="rf-key">${highlightReportInline(head)}</span>${highlightReportInline(tail)}`;
+    return `<span class="rf-key">${highlightReportInline(head, scaleMax)}</span>${highlightReportInline(tail, scaleMax)}`;
   }
-  return highlightReportInline(escapedBody);
+  return highlightReportInline(escapedBody, scaleMax);
 }
 
-function formatReportText(rawText) {
+function formatReportText(rawText, scaleMax = null) {
   if (!rawText || !String(rawText).trim()) {
     return '<div class="rf-body"><div class="rf-empty">기록 없음</div></div>';
   }
 
+  const effectiveScale = (scaleMax && scaleMax > 0) ? scaleMax : computeLocalMaxAbsPct(rawText);
   const lines = String(rawText).replace(/\r\n/g, "\n").split("\n");
   const out = [];
 
@@ -89,7 +170,7 @@ function formatReportText(rawText) {
 
     // 1) Notice / Criteria banner (※ ...)
     if (trimmed.startsWith("※")) {
-      out.push(`<div class="rf-notice">${highlightReportInline(escaped)}</div>`);
+      out.push(`<div class="rf-notice">${highlightReportInline(escaped, effectiveScale)}</div>`);
       continue;
     }
 
@@ -103,7 +184,7 @@ function formatReportText(rawText) {
     // 3) Insight / Interpretation line (→ ... or -> ...)
     if (trimmed.startsWith("→") || trimmed.startsWith("->")) {
       const body = trimmed.replace(/^(?:→|->)\s*/, "");
-      const bodyHtml = formatKeyValuePrefix(escapeHtml(body));
+      const bodyHtml = formatKeyValuePrefix(escapeHtml(body), effectiveScale);
       out.push(`<div class="rf-insight"><span class="rf-arrow">→</span><span>${bodyHtml}</span></div>`);
       continue;
     }
@@ -114,13 +195,13 @@ function formatReportText(rawText) {
       const bodyEscaped = escapeHtml(body);
       const newsMatch = bodyEscaped.match(/^(\[(?:경제|IT|정치|세계)\])\s*(.+)$/);
       if (newsMatch) {
-        const tagHtml = highlightReportInline(newsMatch[1]);
-        const titleHtml = highlightReportInline(newsMatch[2]);
+        const tagHtml = highlightReportInline(newsMatch[1], effectiveScale);
+        const titleHtml = highlightReportInline(newsMatch[2], effectiveScale);
         out.push(
           `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${titleHtml}</strong></span></div>`
         );
       } else {
-        const formatted = formatBulletLead(bodyEscaped);
+        const formatted = formatBulletLead(bodyEscaped, effectiveScale);
         out.push(`<div class="rf-bullet"><span class="rf-dot">•</span><span>${formatted}</span></div>`);
       }
       continue;
@@ -130,7 +211,7 @@ function formatReportText(rawText) {
     const numMatch = trimmed.match(/^(\d+\.)\s+(.+)$/);
     if (numMatch) {
       const numLabel = escapeHtml(numMatch[1]);
-      const bodyHtml = formatBulletLead(escapeHtml(numMatch[2]));
+      const bodyHtml = formatBulletLead(escapeHtml(numMatch[2]), effectiveScale);
       out.push(`<div class="rf-numbered"><span class="rf-num">${numLabel}</span><span>${bodyHtml}</span></div>`);
       continue;
     }
@@ -138,13 +219,13 @@ function formatReportText(rawText) {
     // 6) Sub-bullet (- ...)
     if (/^-\s+/.test(trimmed)) {
       const body = trimmed.replace(/^-\s+/, "");
-      const bodyHtml = formatKeyValuePrefix(escapeHtml(body));
+      const bodyHtml = formatKeyValuePrefix(escapeHtml(body), effectiveScale);
       out.push(`<div class="rf-sub"><span class="rf-dash">-</span><span>${bodyHtml}</span></div>`);
       continue;
     }
 
     // 7) Regular line
-    out.push(`<div class="rf-line">${highlightReportInline(escaped)}</div>`);
+    out.push(`<div class="rf-line">${highlightReportInline(escaped, effectiveScale)}</div>`);
   }
 
   return `<div class="rf-body">${out.join("")}</div>`;
@@ -506,10 +587,16 @@ function selectMorningBrief(dateStr) {
     `${isToday ? '<span class="today-tag" style="margin-right:8px;">오늘</span>' : ''}${escapeHtml(brief.headline || "")}${modelTag}`;
 
   const snap = brief.portfolio_snapshot || FALLBACK_MORNING_BRIEFS[0].portfolio_snapshot;
+  const maxAbsPct = computePortfolioMaxAbsPct(snap);
+
   const pnlKrw = (snap.total_eval_krw || 0) - (snap.total_buy_krw || 0);
   const totalRet = Number(snap.total_return_pct || 0);
   const usRet = Number(snap.us_return_pct || 0);
   const krRet = Number(snap.kr_return_pct || 0);
+
+  const totalRetColor = getRelativePctTextColor(totalRet, maxAbsPct);
+  const usRetColor = getRelativePctTextColor(usRet, maxAbsPct);
+  const krRetColor = getRelativePctTextColor(krRet, maxAbsPct);
 
   document.getElementById("portfolio-kpi-grid").innerHTML = `
     <div class="kpi-card">
@@ -519,49 +606,50 @@ function selectMorningBrief(dateStr) {
     </div>
     <div class="kpi-card">
       <div class="kpi-label">TOTAL P&amp;L (총 평가손익)</div>
-      <div class="kpi-val ${getKrChangeClass(pnlKrw)}">${pnlKrw > 0 ? "+" : ""}${pnlKrw.toLocaleString("ko-KR")}원</div>
-      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(totalRet)}">${totalRet > 0 ? "+" : ""}${totalRet.toFixed(2)}%</span></div>
+      <div class="kpi-val ${getKrChangeClass(pnlKrw)}" style="color:${totalRetColor};">${pnlKrw > 0 ? "+" : ""}${pnlKrw.toLocaleString("ko-KR")}원</div>
+      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(totalRet)}" style="color:${totalRetColor};">${totalRet > 0 ? "+" : ""}${totalRet.toFixed(2)}%</span></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">US ACCOUNT (해외 위탁종합)</div>
       <div class="kpi-val">${Number(snap.us_eval_krw || 0).toLocaleString("ko-KR")}원</div>
-      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(usRet)}">${usRet > 0 ? "+" : ""}${usRet.toFixed(2)}%</span></div>
+      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(usRet)}" style="color:${usRetColor};">${usRet > 0 ? "+" : ""}${usRet.toFixed(2)}%</span></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">KR ISA ACCOUNT (중개형 ISA)</div>
       <div class="kpi-val">${Number(snap.kr_eval_krw || 0).toLocaleString("ko-KR")}원</div>
-      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(krRet)}">${krRet > 0 ? "+" : ""}${krRet.toFixed(2)}%</span></div>
+      <div class="kpi-sub">수익률 <span class="${getKrChangeClass(krRet)}" style="color:${krRetColor};">${krRet > 0 ? "+" : ""}${krRet.toFixed(2)}%</span></div>
     </div>
   `;
 
-  renderPortfolioCharts(snap);
+  renderPortfolioCharts(snap, maxAbsPct);
 
   document.getElementById("brief-sections-grid").innerHTML = `
     <div class="brief-card">
       <h3>01. PROJECT STRATEGY &amp; ARCHITECTURE</h3>
-      <div class="brief-text">${formatReportText(brief.dev_strategy)}</div>
+      <div class="brief-text">${formatReportText(brief.dev_strategy, maxAbsPct)}</div>
     </div>
     <div class="brief-card">
       <h3>02. MARKET &amp; PORTFOLIO DEEP DIVE</h3>
-      <div class="brief-text">${formatReportText(brief.market_summary)}</div>
+      <div class="brief-text">${formatReportText(brief.market_summary, maxAbsPct)}</div>
     </div>
     <div class="brief-card">
       <h3>03. MACRO NEWS &amp; PYEONGTAEK WEATHER</h3>
-      <div class="brief-text">${formatReportText(brief.news_weather)}</div>
+      <div class="brief-text">${formatReportText(brief.news_weather, maxAbsPct)}</div>
     </div>
     <div class="brief-card">
       <h3>04. WEEKLY EXHIBITION PICKS</h3>
-      <div class="brief-text">${formatReportText(brief.exhibition_picks)}</div>
+      <div class="brief-text">${formatReportText(brief.exhibition_picks, maxAbsPct)}</div>
     </div>
   `;
 }
 
-function renderPortfolioCharts(snap) {
+function renderPortfolioCharts(snap, maxAbsPct = null) {
   Object.values(chartInstances).forEach(ch => ch && ch.destroy());
   chartInstances = {};
 
   const history = snap.history || [{ date: "11-26", buy: 1276, eval: 983 }];
   const holdings = snap.holdings || [];
+  const scaleMax = (maxAbsPct && maxAbsPct > 0) ? maxAbsPct : computePortfolioMaxAbsPct(snap);
 
   const commonGrid = { color: "#1d1d1d" };
   const commonTicks = { color: "#888888", font: { size: 11 } };
@@ -624,6 +712,8 @@ function renderPortfolioCharts(snap) {
     }
   });
 
+  const barColors = holdings.map(h => getRelativePctBarColors(h.return_pct, scaleMax));
+
   chartInstances.returns = new Chart(document.getElementById("chart-returns"), {
     type: "bar",
     data: {
@@ -631,8 +721,8 @@ function renderPortfolioCharts(snap) {
       datasets: [{
         label: "수익률 (%)",
         data: holdings.map(h => h.return_pct),
-        backgroundColor: holdings.map(h => h.return_pct >= 0 ? "rgba(229, 133, 133, 0.62)" : "rgba(130, 169, 219, 0.62)"),
-        borderColor: holdings.map(h => h.return_pct >= 0 ? "#e58585" : "#82a9db"),
+        backgroundColor: barColors.map(c => c.bg),
+        borderColor: barColors.map(c => c.border),
         borderWidth: 1
       }]
     },
