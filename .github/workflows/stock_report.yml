@@ -1,0 +1,53 @@
+name: Stock Live Report (Kiwoom + AI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "세션 슬롯 (AUTO / KR_CLOSE / OPEN / MID / LATE / CLOSE / WEEKEND)"
+        required: false
+        default: "AUTO"
+
+concurrency:
+  group: stock-live-report
+  cancel-in-progress: false
+
+jobs:
+  stock-report:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sync Kiwoom holdings (with maintenance fallback)
+        id: kiwoom
+        continue-on-error: true
+        env:
+          KIWOOM_ISA_APP_KEY: ${{ secrets.KIWOOM_ISA_APP_KEY }}
+          KIWOOM_ISA_SECRET_KEY: ${{ secrets.KIWOOM_ISA_SECRET_KEY }}
+          KIWOOM_US_APP_KEY: ${{ secrets.KIWOOM_US_APP_KEY }}
+          KIWOOM_US_SECRET_KEY: ${{ secrets.KIWOOM_US_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 scripts/sync_kiwoom.py
+
+      - name: Ensure persistent Python venv on Oracle runner
+        run: |
+          VENV_DIR="$HOME/.venvs/bc_report"
+          if [ ! -f "$VENV_DIR/bin/python" ]; then
+            python3 -m venv "$VENV_DIR"
+            "$VENV_DIR/bin/pip" install --upgrade pip
+            "$VENV_DIR/bin/pip" install requests yfinance google-genai
+          fi
+
+      - name: Generate & publish Stock Report
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KIWOOM_SYNCED: ${{ steps.kiwoom.outcome == 'success' }}
+        run: |
+          SLOT="${{ github.event.inputs.slot || 'AUTO' }}"
+          "$HOME/.venvs/bc_report/bin/python" scripts/auto_report.py --mode stock --slot "$SLOT"
