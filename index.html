@@ -290,7 +290,7 @@
       </div>
     </section>
 
-    <!-- 05. REPORT HUB (ADMIN ONLY) -->
+ <!-- 05. REPORT HUB (ADMIN ONLY) -->
     <section id="sec-report" class="section">
       <div class="box">
         <h2>05. COMMAND REPORT HUB (ADMIN ONLY)</h2>
@@ -306,6 +306,9 @@
           <button class="btn-outline" id="subnav-worklog" onclick="switchReportSubTab('worklog')">
             <span>03. 작업 일지 (WORK LOG)</span>
             <span class="unread-dot" id="subdot-worklog" style="display:none;" title="확인하지 않은 작업 일지가 있습니다"></span>
+          </button>
+          <button class="btn-outline" id="subnav-stocks" onclick="switchReportSubTab('stocks')">
+            <span>04. 주식 리포트 (STOCKS)</span>
           </button>
           <button class="btn-outline" id="btn-toggle-report-config" style="margin-left:auto;" onclick="toggleReportConfigPanel()">
             <span>AI 지침 설정 (CONFIG)</span>
@@ -333,7 +336,7 @@
           </div>
         </div>
 
-        <!-- SUB-PANEL 1: MORNING BRIEF -->
+        <!-- SUB-PANEL 1: MORNING BRIEF (NON-STOCK) -->
         <div id="sub-morningbrief" class="report-subpanel active">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
             <p id="brief-headline" style="font-size:1rem; font-weight:700;"></p>
@@ -351,54 +354,23 @@
               </div>
               <div class="form-group" style="margin:0;">
                 <label>HEADLINE</label>
-                <input type="text" id="mb-headline" placeholder="예: 2026-11-27 (금) 07:00 모닝 브리핑" />
+                <input type="text" id="mb-headline" placeholder="예: 2026-12-01 (화) 07:00 모닝 브리핑" />
               </div>
             </div>
             <div class="form-group">
               <label>01. PROJECT STRATEGY &amp; ARCHITECTURE</label>
-              <textarea id="mb-dev" rows="4" placeholder="웹사이트 개선점 및 자동화 전략"></textarea>
+              <textarea id="mb-dev" rows="4" placeholder="웹사이트·숏폼 프로젝트 진행 현황 및 전략"></textarea>
             </div>
             <div class="form-group">
-              <label>02. MARKET &amp; PORTFOLIO DEEP DIVE</label>
-              <textarea id="mb-market" rows="4" placeholder="한·미 증시 흐름 및 보유 종목 분석"></textarea>
+              <label>02. MACRO NEWS &amp; PYEONGTAEK WEATHER</label>
+              <textarea id="mb-news" rows="3" placeholder="주요 경제·IT·정치·세계 뉴스 및 평택 날씨"></textarea>
             </div>
             <div class="form-group">
-              <label>03. MACRO NEWS &amp; PYEONGTAEK WEATHER</label>
-              <textarea id="mb-news" rows="3" placeholder="주요 경제·IT 뉴스 및 평택 날씨"></textarea>
-            </div>
-            <div class="form-group">
-              <label>04. WEEKLY EXHIBITION PICKS</label>
+              <label>03. WEEKLY EXHIBITION PICKS</label>
               <textarea id="mb-exhibition" rows="2" placeholder="주간 추천 전시 (선택)"></textarea>
-            </div>
-            <div class="form-group">
-              <label>PORTFOLIO SNAPSHOT JSON (선택 — 비워두면 직전 브리핑 스냅샷 자동 유지)</label>
-              <textarea id="mb-snapshot" rows="3" placeholder='{"total_buy_krw": 12757240, ...}'></textarea>
             </div>
             <button class="btn" onclick="saveMorningBrief()">SAVE MORNING BRIEF</button>
             <span id="mb-msg" style="margin-left:12px; font-size:0.78rem; color:var(--muted);"></span>
-          </div>
-
-          <div class="kpi-grid" id="portfolio-kpi-grid"></div>
-
-          <div class="charts-grid">
-            <div class="chart-box full">
-              <h3>PORTFOLIO VALUE TRAJECTORY (총 매입원금 VS 평가금액 추이)</h3>
-              <div class="chart-canvas-wrap">
-                <canvas id="chart-trajectory"></canvas>
-              </div>
-            </div>
-            <div class="chart-box">
-              <h3>ASSET ALLOCATION (종목별 현재 평가 비중)</h3>
-              <div class="chart-canvas-wrap">
-                <canvas id="chart-allocation"></canvas>
-              </div>
-            </div>
-            <div class="chart-box">
-              <h3>RETURN &amp; DRAWDOWN BY TICKER (평단가 대비 수익률 %)</h3>
-              <div class="chart-canvas-wrap">
-                <canvas id="chart-returns"></canvas>
-              </div>
-            </div>
           </div>
 
           <div class="brief-stack" id="brief-sections-grid"></div>
@@ -480,7 +452,7 @@
             </div>
             <div class="form-group">
               <label>ONE-LINE HEADLINE (1줄 제목)</label>
-              <input type="text" id="wl-title" placeholder="예: 방명록 특수 배지 기능 및 REPORT 통합 허브 구축" />
+              <input type="text" id="wl-title" placeholder="예: 주식 리포트 4탭 분리 및 실시간 키움 직렬 연동" />
             </div>
             <div class="form-group">
               <label>COMPLETED SUMMARY (일자별 완료 작업 요약)</label>
@@ -538,6 +510,44 @@
           <div id="worklog-list">
             <p style="font-size:0.84rem; color:var(--muted);">LOADING WORK LOGS...</p>
           </div>
+        </div>
+
+        <!-- SUB-PANEL 4: STOCK LIVE REPORT (04. STOCKS) -->
+        <div id="sub-stocks" class="report-subpanel">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+            <div>
+              <p id="stock-headline" style="font-size:1rem; font-weight:700;"></p>
+              <span id="stock-updated-meta" style="font-size:0.72rem; color:var(--muted); letter-spacing:0.05em;"></span>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <select id="stock-report-select" style="width:auto; min-width:210px;" onchange="selectStockReport(this.value)"></select>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="portfolio-kpi-grid"></div>
+
+          <div class="charts-grid">
+            <div class="chart-box full">
+              <h3>PORTFOLIO VALUE TRAJECTORY (총 매입원금 VS 평가금액 추이)</h3>
+              <div class="chart-canvas-wrap">
+                <canvas id="chart-trajectory"></canvas>
+              </div>
+            </div>
+            <div class="chart-box">
+              <h3>ASSET ALLOCATION (종목별 현재 평가 비중)</h3>
+              <div class="chart-canvas-wrap">
+                <canvas id="chart-allocation"></canvas>
+              </div>
+            </div>
+            <div class="chart-box">
+              <h3>RETURN &amp; DRAWDOWN BY TICKER (평단가 대비 수익률 %)</h3>
+              <div class="chart-canvas-wrap">
+                <canvas id="chart-returns"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="brief-stack" id="stock-sections-grid"></div>
         </div>
       </div>
     </section>
