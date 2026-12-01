@@ -58,30 +58,63 @@ METNO_SYMBOL_KO = {
     "sleet": "진눈깨비",
 }
 
-BASE_MORNING_PROPERTIES = {
-    "headline": {"type": "STRING"},
-    "dev_strategy": {"type": "STRING"},
-    "macro_comment": {"type": "STRING"},
-    "holding_comments": {
-        "type": "ARRAY",
-        "items": {
-            "type": "OBJECT",
-            "properties": {
-                "ticker": {"type": "STRING"},
-                "comment": {"type": "STRING"},
-            },
-            "required": ["ticker", "comment"],
-        },
+SLOT_META = {
+    "KR_CLOSE": {
+        "label": "17:00 한국장 마감·프리마켓 프리뷰",
+        "focus": "국내 중개형 ISA(나스닥100·S&P500 등) 정규장 마감 확정 손익 결산, 원/달러 환율 마감 흐름 체크 및 밤 23:30 미국장 개장 전 프리마켓 초기 동향·대응 시나리오 제시",
     },
-    "risk_checkpoints": {"type": "STRING"},
-    "news_brief": {"type": "STRING"},
-    "weather_tip": {"type": "STRING"},
+    "OPEN": {
+        "label": "23:30 미국장 개장",
+        "focus": "프리마켓 등락과 당일 거시지표·실적 발표 반영 여부 확인, 장 초반 갭 과열·추격 매수 경계 및 핵심 지지·저항선 제시",
+    },
+    "MID": {
+        "label": "00:30 장 초반 수급 점검",
+        "focus": "개장 초반 변동성 소화 후 실제 수급 방향성 확인, 초반 반등/하락의 안착 여부와 분할 매수 대기 구간 점검",
+    },
+    "LATE": {
+        "label": "03:00 장 중후반 점검",
+        "focus": "미국 국채 10년물(US10Y)·VIX와 기술주(QLD·GOOGL) 동조화 점검, 장 후반 추세 지속 vs 되돌림 시나리오 및 비중 조절 판단",
+    },
+    "CLOSE": {
+        "label": "07:00 장 마감·애프터장 확정",
+        "focus": "정규장 마감 및 애프터장 변동 최종 확정, 실시간 키움 잔고 기준 손익 정리 및 당일 오전 한국장(ISA ETF) 대응 가이드 제시",
+    },
+    "WEEKEND": {
+        "label": "주말 프리·애프터장 확정 스냅샷",
+        "focus": "금요일 애프터장 최종 체결가 기준 주간 손익 결산, 다음 주 주요 거시 이벤트 대비 포트폴리오 리밸런싱·현금 운용 전략 제시",
+    },
 }
 
-MORNING_SCHEMA_REGULAR = {
+MORNING_SCHEMA = {
     "type": "OBJECT",
-    "properties": BASE_MORNING_PROPERTIES,
-    "required": list(BASE_MORNING_PROPERTIES.keys()),
+    "properties": {
+        "headline": {"type": "STRING"},
+        "dev_strategy": {"type": "STRING"},
+        "news_brief": {"type": "STRING"},
+        "weather_tip": {"type": "STRING"},
+    },
+    "required": ["headline", "dev_strategy", "news_brief", "weather_tip"],
+}
+
+STOCK_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "headline": {"type": "STRING"},
+        "macro_comment": {"type": "STRING"},
+        "holding_comments": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "ticker": {"type": "STRING"},
+                    "comment": {"type": "STRING"},
+                },
+                "required": ["ticker", "comment"],
+            },
+        },
+        "strategy_action": {"type": "STRING"},
+    },
+    "required": ["headline", "macro_comment", "holding_comments", "strategy_action"],
 }
 
 EXHIBITION_SCHEMA = {
@@ -104,16 +137,9 @@ EXHIBITION_SCHEMA = {
                     "youtube_query": {"type": "STRING"},
                 },
                 "required": [
-                    "title",
-                    "venue",
-                    "region",
-                    "period",
-                    "category",
-                    "artist_or_theme",
-                    "characteristics",
-                    "highlight",
-                    "info_url",
-                    "youtube_query",
+                    "title", "venue", "region", "period", "category",
+                    "artist_or_theme", "characteristics", "highlight",
+                    "info_url", "youtube_query",
                 ],
             },
         }
@@ -142,21 +168,14 @@ WORKLOG_SCHEMA = {
         "problem_analysis": {"type": "STRING"},
     },
     "required": [
-        "title",
-        "tools",
-        "completed_summary",
-        "active_pipelines",
-        "problem_analysis",
+        "title", "tools", "completed_summary",
+        "active_pipelines", "problem_analysis",
     ],
 }
 
 DEFAULT_ROADMAP_CONTEXT = """[프로젝트 현재 기반 및 예정 로드맵]
-- 완료 기반: busychronicler7800.github.io(커스텀 도메인 미보유) 5개 모듈 분리, PC·모바일 간 Supabase DB 읽음 동기화(날짜 단일 키 YYYY-MM-DD)·점멸 알림 점, cron-job.org 정시 트리거 + GitHub Actions + Gemini 4 Hydrogen 무료 자동 적재 파이프라인(생성 모델 표시·3중 날씨 폴백·심야 작업 이월 반영), 키움증권 REST API 잔고 자동 동기화(오라클 클라우드 오사카 고정 IP Self-Hosted Runner로 국내 ISA·미국 위탁 계좌 매일 06:20 KST portfolio_holdings 자동 갱신).
-- 다음 예정 작업:
-  1) 06. FOOTPRINTS Google Places API (New) 연동 및 사진 EXIF 매칭.
-  2) 공개 탭 UI/UX 고도화(로그인 모달 분리, 아카이브 검색·링크 공유).
-- 궁극적 목표 (모든 리포트에서 지속 발전 방향 제시):
-  동일한 리포트 1본을 [리포트 자동 제작 → 웹사이트 자동 게시(가독성 고도화) → 아이폰/아이패드 앱 푸시 알림(클릭 시 바로 리포트 열람)]으로 단일 통합하는 파이프라인 구축."""
+- 완료 기반: busychronicler7800.github.io 모듈 분리, Supabase DB 읽음 동기화, cron-job.org + GitHub Actions + Oracle Self-Hosted Runner 자동 리포트 및 키움증권 REST API 실시간 잔고 동기화.
+- 궁극적 목표: 단일 리포트 자동 제작 → 웹 게시 → iOS/iPadOS 푸시 알림 통합 파이프라인 구축."""
 
 
 def sb_select(table: str, params: dict) -> list:
@@ -206,6 +225,33 @@ def fetch_recent_github_commits(limit: int = 6) -> list:
         return []
 
 
+def build_shortform_logs_context(limit: int = 10) -> str:
+    try:
+        rows = sb_select(
+            "shortform_project_logs",
+            {
+                "select": "target_date,category,phase,title,details,status",
+                "order": "target_date.desc,id.desc",
+                "limit": limit,
+            },
+        )
+        if not rows:
+            return ""
+        lines = []
+        for r in rows:
+            detail = re.sub(r"\s+", " ", (r.get("details") or "").strip())
+            if len(detail) > 120:
+                detail = detail[:120] + "..."
+            lines.append(
+                f"- [{r.get('target_date')}][{r.get('category')}/{r.get('phase')}] "
+                f"{r.get('title')} ({r.get('status')}): {detail}"
+            )
+        return "[숏폼 프로젝트 최신 DB 현황 (shortform_project_logs)]\n" + "\n".join(lines)
+    except Exception as e:
+        print(f"[WARN] shortform_project_logs fetch failed: {e}")
+        return ""
+
+
 def build_recent_work_context(include_commits: bool = True) -> str:
     sections = []
 
@@ -230,13 +276,17 @@ def build_recent_work_context(include_commits: bool = True) -> str:
     except Exception as e:
         print(f"[WARN] recent work_logs fetch failed: {e}")
 
+    sf_ctx = build_shortform_logs_context(limit=10)
+    if sf_ctx:
+        sections.append(sf_ctx)
+
     if include_commits:
         recent_commits = fetch_recent_github_commits(limit=6)
         if recent_commits:
             sections.append("[최근 GitHub 커밋]\n" + "\n".join(recent_commits))
 
     if sections:
-        sections.append("[우선순위] 최근 작업 일지·커밋에 완료된 기능은 report_config보다 우선해 완료 상태로 서술하라.")
+        sections.append("[우선순위] 최근 작업 일지·커밋·shortform_project_logs의 최신 상태를 report_config보다 우선 반영하라.")
 
     return "\n\n".join(sections)
 
@@ -260,7 +310,7 @@ def build_dynamic_context(include_recent_activity: bool = True) -> str:
     return f"{base_context}\n\n{recent_work}" if recent_work else base_context
 
 
-def build_portfolio_sync_status(holdings_rows: list, now_kst: datetime) -> dict:
+def build_portfolio_sync_status(holdings_rows: list, now_kst: datetime, just_synced: bool = False) -> dict:
     latest_dt = None
     for row in holdings_rows:
         ts_raw = row.get("updated_at")
@@ -277,40 +327,75 @@ def build_portfolio_sync_status(holdings_rows: list, now_kst: datetime) -> dict:
         return {
             "is_fresh": False,
             "label": "Supabase 저장 잔고(동기화 시각 미확인)",
-            "notice": "※ 안내: 포트폴리오 동기화 시각이 확인되지 않아 마지막 저장 잔고 × 최신 종가·환율 기준으로 산출되었습니다.",
+            "notice": "※ 안내: 키움 동기화 시각 미확인 — 마지막 저장 잔고 × 최신 시세·환율 기준입니다.",
         }
 
     age_hours = (now_kst - latest_dt).total_seconds() / 3600.0
     ts_str = latest_dt.strftime("%Y-%m-%d %H:%M KST")
 
+    if just_synced or age_hours <= 1.0:
+        return {
+            "is_fresh": True,
+            "label": f"키움증권 실시간 직렬 동기화 완료 ({ts_str})",
+            "notice": f"※ 기준: 리포트 발행 직전 키움증권 REST API 실시간 잔고({ts_str}) × 최신 체결가(프리·애프터장 포함)·환율 기준입니다.",
+        }
+
     if age_hours <= 36:
         return {
             "is_fresh": True,
-            "label": f"키움증권 REST API 자동 동기화 실계좌 잔고 ({ts_str})",
-            "notice": f"※ 기준: 키움증권 REST API 자동 동기화 실계좌 잔고({ts_str}) × 최신 종가·환율 자동 산출 기준입니다.",
+            "label": f"키움증권 최근 동기화 잔고 ({ts_str})",
+            "notice": f"※ 기준: 키움증권 최근 동기화 잔고({ts_str}) × 최신 체결가·환율 기준입니다 (직전 API 점검 시 자동 폴백).",
         }
 
     return {
         "is_fresh": False,
         "label": f"키움증권 마지막 동기화 잔고 ({ts_str}, 약 {int(age_hours)}시간 전)",
-        "notice": f"※ 안내: 키움증권 API 마지막 동기화({ts_str}) 이후 {int(age_hours)}시간 경과 — 마지막 동기화 잔고 × 최신 종가·환율 기준입니다.",
+        "notice": f"※ 안내: 키움증권 마지막 동기화({ts_str}) 이후 {int(age_hours)}시간 경과 — 마지막 저장 잔고 × 최신 시세·환율 기준입니다.",
     }
 
 
-def fetch_quote(symbol: str) -> dict:
+def fetch_quote(symbol: str, prepost: bool = False) -> dict:
     try:
-        hist = yf.Ticker(symbol).history(period="5d")
-        closes = hist["Close"].dropna()
-        if len(closes) == 0:
-            return {"price": None, "change_pct": 0.0, "date": ""}
-        last_price = float(closes.iloc[-1])
-        prev_price = float(closes.iloc[-2]) if len(closes) >= 2 else last_price
-        change_pct = ((last_price - prev_price) / prev_price * 100.0) if prev_price else 0.0
-        last_date = str(closes.index[-1])[:10]
-        return {"price": round(last_price, 2), "change_pct": round(change_pct, 2), "date": last_date}
+        ticker_obj = yf.Ticker(symbol)
+        daily_hist = ticker_obj.history(period="5d")
+        daily_closes = daily_hist["Close"].dropna()
+        if len(daily_closes) == 0:
+            return {"price": None, "change_pct": 0.0, "date": "", "session_tag": ""}
+
+        reg_last = float(daily_closes.iloc[-1])
+        reg_prev = float(daily_closes.iloc[-2]) if len(daily_closes) >= 2 else reg_last
+        last_date = str(daily_closes.index[-1])[:10]
+
+        if prepost:
+            try:
+                intra = ticker_obj.history(period="5d", interval="15m", prepost=True)
+                intra_closes = intra["Close"].dropna()
+                if len(intra_closes) > 0:
+                    live_price = float(intra_closes.iloc[-1])
+                    live_ts = intra_closes.index[-1]
+                    live_date_str = str(live_ts)[:10]
+                    base_price = reg_prev if live_date_str == last_date else reg_last
+                    change_pct = ((live_price - base_price) / base_price * 100.0) if base_price else 0.0
+                    is_ext = abs(live_price - reg_last) > 1e-6
+                    return {
+                        "price": round(live_price, 2),
+                        "change_pct": round(change_pct, 2),
+                        "date": live_date_str,
+                        "session_tag": "프리·애프터장" if is_ext else "정규장",
+                    }
+            except Exception as ie:
+                print(f"[WARN] prepost fetch failed for {symbol}, using daily close: {ie}")
+
+        change_pct = ((reg_last - reg_prev) / reg_prev * 100.0) if reg_prev else 0.0
+        return {
+            "price": round(reg_last, 2),
+            "change_pct": round(change_pct, 2),
+            "date": last_date,
+            "session_tag": "종가",
+        }
     except Exception as e:
         print(f"[WARN] quote fetch failed for {symbol}: {e}")
-        return {"price": None, "change_pct": 0.0, "date": ""}
+        return {"price": None, "change_pct": 0.0, "date": "", "session_tag": ""}
 
 
 def fetch_pyeongtaek_weather() -> dict:
@@ -337,7 +422,6 @@ def fetch_pyeongtaek_weather() -> dict:
             if min_c is not None and max_c is not None:
                 code = int(daily.get("weather_code", [0])[0])
                 rain_pct = daily.get("precipitation_probability_max", [0])[0]
-                print(f"[OK] Weather fetched from Open-Meteo: {min_c}C ~ {max_c}C")
                 return {
                     "source": "Open-Meteo",
                     "desc": WMO_WEATHER_KO.get(code, f"날씨코드 {code}"),
@@ -382,7 +466,6 @@ def fetch_pyeongtaek_weather() -> dict:
             base_sym = symbol_code.split("_")[0]
             desc = METNO_SYMBOL_KO.get(base_sym, "구름 조금")
             rain_pct = 70 if max_precip_mm >= 1.0 else (30 if max_precip_mm > 0 else 10)
-            print(f"[OK] Weather fetched from MET Norway: {min_c}C ~ {max_c}C")
             return {
                 "source": "MET Norway",
                 "desc": desc,
@@ -408,7 +491,6 @@ def fetch_pyeongtaek_weather() -> dict:
         hourly = day.get("hourly", [])
         rain_pct = max([int(h.get("chanceofrain", 0)) for h in hourly], default=0)
         desc_en = (hourly[4].get("weatherDesc", [{}])[0].get("value", "") if len(hourly) > 4 else "")
-        print(f"[OK] Weather fetched from wttr.in: {min_c}C ~ {max_c}C")
         return {
             "source": "wttr.in",
             "desc": desc_en or "예보 수신 완료",
@@ -449,9 +531,7 @@ def fetch_google_news_rss(query: str, limit: int = 4) -> list:
 # EXHIBITION CURATION & MEDIA ENRICHMENT (OG IMAGE + YOUTUBE)
 # =========================================================
 def fetch_og_image_from_url(url: str) -> str:
-    if not url or not url.startswith("http"):
-        return ""
-    if "news.google.com" in url:
+    if not url or not url.startswith("http") or "news.google.com" in url:
         return ""
     try:
         r = requests.get(
@@ -459,10 +539,7 @@ def fetch_og_image_from_url(url: str) -> str:
             timeout=8,
             allow_redirects=True,
             headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                ),
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
                 "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8",
             },
         )
@@ -478,8 +555,7 @@ def fetch_og_image_from_url(url: str) -> str:
         for pat in patterns:
             m = re.search(pat, html_head, re.IGNORECASE)
             if m:
-                raw_img = m.group(1).strip()
-                resolved = urljoin(r.url, raw_img)
+                resolved = urljoin(r.url, m.group(1).strip())
                 low = resolved.lower()
                 if resolved.startswith("https://") and not any(
                     bad in low for bad in ("favicon", "logo_default", "noimage", "blank.", "spacer.")
@@ -498,10 +574,7 @@ def fetch_youtube_video_for_query(query: str) -> dict:
             f"https://www.youtube.com/results?search_query={quote(query.strip())}",
             timeout=10,
             headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                ),
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
                 "Accept-Language": "ko-KR,ko;q=0.9",
             },
         )
@@ -523,19 +596,15 @@ def fetch_youtube_video_for_query(query: str) -> dict:
 
 def fetch_live_exhibitions_with_search(today_str: str) -> str:
     try:
-        client = genai.Client(
-            api_key=GEMINI_API_KEY,
-            http_options=types.HttpOptions(timeout=90_000),
-        )
+        client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=90_000))
     except Exception:
         client = genai.Client(api_key=GEMINI_API_KEY)
 
     search_prompt = (
         f"오늘 날짜({today_str}) 기준으로 현재 서울 및 수도권에서 실제 진행 중이거나 최근 개막한 "
         f"주목할 만한 미술관·갤러리 기획전 5개를 조사해줘. "
-        f"(현대미술, 미디어아트, 설치미술, 사진전, 건축·디자인, 미니멀리즘 전시 우대 — "
-        f"국립현대미술관, 리움미술관, 서울시립미술관, 일민미술관, 피크닉, DDP, 예술의전당, 호암미술관, 그라운드시소 등 포함). "
-        f"단순 미술관 소개가 아니라 반드시 실제 전시명, 참여 작가/주제, 정확한 전시 기간, 장소, 전시의 시각적·큐레이션 특성, 공식 안내 링크를 정리해줘."
+        f"(현대미술, 미디어아트, 설치미술, 사진전, 건축·디자인, 미니멀리즘 전시 우대). "
+        f"반드시 실제 전시명, 참여 작가/주제, 정확한 전시 기간, 장소, 시각적·큐레이션 특성, 공식 안내 링크를 정리해줘."
     )
 
     candidates = []
@@ -545,7 +614,6 @@ def fetch_live_exhibitions_with_search(today_str: str) -> str:
 
     for model_name in candidates:
         try:
-            print(f"[INFO] Searching live exhibitions with Google Search grounding ({model_name})...")
             resp = client.models.generate_content(
                 model=model_name,
                 contents=search_prompt,
@@ -560,8 +628,7 @@ def fetch_live_exhibitions_with_search(today_str: str) -> str:
                 cands = getattr(resp, "candidates", None) or []
                 if cands:
                     gm = getattr(cands[0], "grounding_metadata", None)
-                    chunks = getattr(gm, "grounding_chunks", None) or []
-                    for ch in chunks:
+                    for ch in getattr(gm, "grounding_chunks", None) or []:
                         web = getattr(ch, "web", None)
                         uri = getattr(web, "uri", None) if web else None
                         title = getattr(web, "title", None) if web else ""
@@ -569,20 +636,15 @@ def fetch_live_exhibitions_with_search(today_str: str) -> str:
                             urls.append(f"- {title}: {uri}")
             except Exception:
                 pass
-
             if text:
-                print(f"[OK] Live exhibition search succeeded ({model_name}, {len(urls)} sources)")
                 source_block = "\n\n[검색 출처 URL]\n" + "\n".join(urls[:12]) if urls else ""
                 return text + source_block
         except Exception as e:
             print(f"[WARN] Live exhibition search failed on {model_name}: {e}")
 
-    # Fallback: multi-query Google News RSS
-    print("[INFO] Falling back to multi-query exhibition RSS...")
     rss_lines = []
     rss_lines.extend(fetch_google_news_rss("서울 미술관 기획전 개막 전시회 when:14d", limit=5))
     rss_lines.extend(fetch_google_news_rss("서울 미디어아트 현대미술 사진전 전시 추천 when:21d", limit=5))
-    rss_lines.extend(fetch_google_news_rss("국립현대미술관 리움미술관 서울시립미술관 예술의전당 전시 when:21d", limit=5))
     return "\n".join(rss_lines) if rss_lines else "(수집된 전시 소식 없음)"
 
 
@@ -592,38 +654,23 @@ def generate_exhibition_picks(today_str: str, weekday_ko: str) -> str:
     prompt = f"""너는 현대미술·미디어아트·미니멀리즘에 조예가 깊은 서울 전시 큐레이터다.
 기준 날짜: {today_str} ({weekday_ko})
 
-아래 실시간 전시 조사 자료를 바탕으로, 현재 서울·수도권에서 관람할 가치가 높은 **실제 전시 4편**을 엄선해 JSON으로 정리하라.
+아래 실시간 전시 조사 자료를 바탕으로, 현재 서울·수도권에서 관람할 가치가 높은 실제 전시 4편을 엄선해 JSON으로 정리하라.
 
 [실시간 전시 조사 자료]
 {raw_research}
 
 [작성 규칙]
-1. 단순 미술관 상설/공간 소개("리움미술관 상설전", "서울시립미술관 기획전" 같은 추상적 표현)는 절대 금지한다. 반드시 **구체적인 전시명** 중심으로 선정하라.
-2. 각 전시는 아래 필드를 충실하고 구체적으로 채워라:
-   - title: 정확한 전시 제목
-   - venue: 전시장 이름 (예: 국립현대미술관 서울관)
-   - region: 세부 지역 (예: 서울 종로구 삼청동)
-   - period: 전시 기간 (자료에 명시된 기간, 불확실하면 "진행 중 (방문 전 일정 확인)")
-   - category: 장르 (예: 미디어아트·설치 / 현대미술 / 사진·아카이브 / 건축·디자인)
-   - artist_or_theme: 주요 참여 작가 및 전시의 핵심 주제 1~2문장
-   - characteristics: 작품 매체, 공간 연출 방식, 시각적·사운드적 특성 등 전시만의 고유한 매력 2문장
-   - highlight: 관람 동선·포인트 및 디지털 아카이브/미니멀 아트 관점에서 눈여겨볼 점 1~2문장
-   - info_url: 자료에 있는 공식 미술관/전시 안내 또는 기사 URL (없으면 빈 문자열 "")
-   - youtube_query: 유튜브에서 이 전시의 현장 스케치·티저·리뷰 영상을 찾기 위한 가장 정확한 한국어 검색어 (예: "전시명 미술관 전시")
-3. 마크다운 기호(**, ##)는 절대 사용하지 마라.
+1. 단순 미술관 공간 소개는 금지하며 반드시 구체적인 전시명 중심으로 선정하라.
+2. 마크다운 기호(**, ##)는 절대 사용하지 마라.
 """
 
     parsed, _ = call_gemini_json(prompt, response_schema=EXHIBITION_SCHEMA)
     exhibitions = parsed.get("exhibitions") or []
 
     if not exhibitions:
-        return (
-            f"[주간 서울·수도권 추천 전시 ({today_str} {weekday_ko} 기준)]\n"
-            "• 이번 주 전시 데이터를 정상적으로 구성하지 못했습니다."
-        )
+        return f"[주간 서울·수도권 추천 전시 ({today_str} {weekday_ko} 기준)]\n• 이번 주 전시 데이터를 구성하지 못했습니다."
 
     lines = [f"[주간 서울·수도권 추천 전시 ({today_str} {weekday_ko} 기준 · 매주 월요일 07:00 정기 갱신)]"]
-
     for idx, ex in enumerate(exhibitions[:4], start=1):
         title = (ex.get("title") or "").strip()
         venue = (ex.get("venue") or "").strip()
@@ -639,11 +686,7 @@ def generate_exhibition_picks(today_str: str, weekday_ko: str) -> str:
         loc_suffix = f" ({region})" if region else ""
         lines.append("")
         lines.append(f"• {idx}. {title} — {venue}{loc_suffix}")
-        meta_parts = []
-        if period:
-            meta_parts.append(f"기간: {period}")
-        if category:
-            meta_parts.append(f"장르: {category}")
+        meta_parts = [p for p in [f"기간: {period}" if period else "", f"장르: {category}" if category else ""] if p]
         if meta_parts:
             lines.append(f"- {' | '.join(meta_parts)}")
         if artist_or_theme:
@@ -653,10 +696,8 @@ def generate_exhibition_picks(today_str: str, weekday_ko: str) -> str:
         if highlight:
             lines.append(f"→ 관람 포인트: {highlight}")
 
-        # Auto-attach exhibition photo (og:image) and YouTube tour/teaser video
         og_img = fetch_og_image_from_url(info_url)
         yt_info = fetch_youtube_video_for_query(yt_query)
-
         if og_img:
             lines.append(f"[IMG: {og_img}]")
         if yt_info.get("url"):
@@ -719,10 +760,7 @@ def fetch_github_commits_window(target_dt: datetime, cutoff_hour: int) -> dict:
 
 
 def build_generation_config(model_name: str, response_schema: dict = None) -> types.GenerateContentConfig:
-    kwargs = {
-        "response_mime_type": "application/json",
-        "max_output_tokens": 16384,
-    }
+    kwargs = {"response_mime_type": "application/json", "max_output_tokens": 16384}
     if response_schema:
         kwargs["response_schema"] = response_schema
     if model_name.startswith("gemini-4-"):
@@ -735,10 +773,7 @@ def build_generation_config(model_name: str, response_schema: dict = None) -> ty
 
 def call_gemini_json(prompt: str, response_schema: dict = None) -> tuple:
     try:
-        client = genai.Client(
-            api_key=GEMINI_API_KEY,
-            http_options=types.HttpOptions(timeout=120_000),
-        )
+        client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=120_000))
     except Exception:
         client = genai.Client(api_key=GEMINI_API_KEY)
 
@@ -749,15 +784,8 @@ def call_gemini_json(prompt: str, response_schema: dict = None) -> tuple:
 
     last_err = None
     for idx, model_name in enumerate(candidates):
-        if idx == 0:
-            max_attempts = 3
-            backoffs = [5, 12]
-        elif model_name == "gemini-3.5-flash-lite":
-            max_attempts = 1
-            backoffs = []
-        else:
-            max_attempts = 2
-            backoffs = [4]
+        max_attempts = 3 if idx == 0 else (1 if model_name == "gemini-3.5-flash-lite" else 2)
+        backoffs = [5, 12] if idx == 0 else ([4] if max_attempts == 2 else [])
 
         for attempt in range(1, max_attempts + 1):
             try:
@@ -770,8 +798,7 @@ def call_gemini_json(prompt: str, response_schema: dict = None) -> tuple:
                 text = (resp.text or "").strip()
                 cleaned = re.sub(r"^```(?:json)?\s*", "", text)
                 cleaned = re.sub(r"\s*```$", "", cleaned)
-                start = cleaned.find("{")
-                end = cleaned.rfind("}")
+                start, end = cleaned.find("{"), cleaned.rfind("}")
                 if start == -1 or end == -1:
                     raise ValueError(f"Invalid JSON from {model_name}:\n{text[:400]}")
                 parsed = json.loads(cleaned[start : end + 1], strict=False)
@@ -781,9 +808,7 @@ def call_gemini_json(prompt: str, response_schema: dict = None) -> tuple:
                 print(f"[WARN] Model {model_name} attempt {attempt} failed: {e}")
                 last_err = e
                 if attempt < max_attempts:
-                    wait_sec = backoffs[min(attempt - 1, len(backoffs) - 1)]
-                    print(f"[INFO] Retrying {model_name} in {wait_sec}s...")
-                    time.sleep(wait_sec)
+                    time.sleep(backoffs[min(attempt - 1, len(backoffs) - 1)])
 
     raise RuntimeError(f"All Gemini models failed. Last error: {last_err}")
 
@@ -791,8 +816,7 @@ def call_gemini_json(prompt: str, response_schema: dict = None) -> tuple:
 def format_macro_item(name: str, q: dict, suffix: str = "") -> str:
     if q["price"] is None:
         return f"{name}: 조회 실패"
-    val_str = f"{q['price']:,.2f}{suffix}"
-    return f"{name}: {val_str} ({q['change_pct']:+.2f}%)"
+    return f"{name}: {q['price']:,.2f}{suffix} ({q['change_pct']:+.2f}%)"
 
 
 def format_qty(qty: float) -> str:
@@ -804,6 +828,28 @@ def normalize_comment_line(text: str) -> str:
     return re.sub(r"\s*\n+\s*", " ", cleaned)
 
 
+def detect_stock_slot(now_kst: datetime, requested_slot: str) -> str:
+    req = (requested_slot or "AUTO").strip().upper()
+    if req in SLOT_META:
+        return req
+
+    wd = now_kst.weekday()  # 0=Mon .. 4=Fri, 5=Sat, 6=Sun
+    hr = now_kst.hour
+
+    # 주말 휴장 구간: 토 10:00 ~ 월 14:59 KST (월요일 16:59 KR_CLOSE는 정상 실행)
+    if (wd == 5 and hr >= 10) or wd == 6 or (wd == 0 and hr < 15):
+        return "WEEKEND"
+    if 15 <= hr <= 21:
+        return "KR_CLOSE"
+    if hr >= 22:
+        return "OPEN"
+    if 0 <= hr <= 1:
+        return "MID"
+    if 2 <= hr <= 4:
+        return "LATE"
+    return "CLOSE"
+
+
 def assemble_market_summary(
     sync_notice: str,
     macro: dict,
@@ -811,7 +857,6 @@ def assemble_market_summary(
     holding_details: list,
     macro_comment: str,
     holding_comments_list: list,
-    risk_checkpoints: str,
 ) -> str:
     us_date = macro["S&P 500"].get("date") or macro["NASDAQ"].get("date") or ""
     kr_date = macro["KOSPI"].get("date") or ""
@@ -821,7 +866,7 @@ def assemble_market_summary(
         sync_notice,
         "",
         "[1. 한·미 주요 지수 및 거시 환경]",
-        f"• 미국 증시 ({us_date} 종가 기준)" if us_date else "• 미국 증시",
+        f"• 미국 증시 ({us_date} 기준)" if us_date else "• 미국 증시",
         f"- {format_macro_item('S&P 500', macro['S&P 500'])} / {format_macro_item('NASDAQ', macro['NASDAQ'])} / {format_macro_item('DOW 30', macro['DOW 30'])}",
         f"- {format_macro_item('US 10Y', macro['US 10Y'], '%')} / {format_macro_item('VIX', macro['VIX'])}",
         f"• 국내 증시 및 환율 (증시 {kr_date} / 환율 {fx_date} 기준)" if kr_date else "• 국내 증시 및 환율",
@@ -834,7 +879,7 @@ def assemble_market_summary(
 
     lines.extend([
         "",
-        f"[2. 보유 {len(holding_details)}종목별 정밀 분석]",
+        f"[2. 보유 {len(holding_details)}종목별 실시간 분석]",
         (
             f"• 전체 포트폴리오: 평가 {round(totals['total_eval']):,}원 / 매입 {round(totals['total_buy']):,}원 / "
             f"손익 {round(totals['total_pnl']):+,}원 ({totals['total_ret']:+.2f}%)"
@@ -847,50 +892,40 @@ def assemble_market_summary(
 
     comment_map = {}
     for entry in holding_comments_list or []:
-        if not isinstance(entry, dict):
-            continue
-        key = str(entry.get("ticker") or "").strip().lower()
-        val = normalize_comment_line(entry.get("comment") or "")
-        if key and val:
-            comment_map[key] = val
+        if isinstance(entry, dict):
+            key = str(entry.get("ticker") or "").strip().lower()
+            val = normalize_comment_line(entry.get("comment") or "")
+            if key and val:
+                comment_map[key] = val
 
     for h in holding_details:
         acct_label = "해외 위탁" if h["account_type"] == "US" else "국내 ISA"
+        tag_str = f" [{h['session_tag']}]" if h.get("session_tag") else ""
         if h["close_price"] is None:
-            price_str = "종가 미수신"
+            price_str = "시세 미수신"
         elif h["currency"] == "USD":
-            price_str = f"${h['close_price']:,.2f} ({h['daily_change_pct']:+.2f}%)"
+            price_str = f"${h['close_price']:,.2f} ({h['daily_change_pct']:+.2f}%){tag_str}"
         else:
             price_str = f"{round(h['close_price']):,}원 ({h['daily_change_pct']:+.2f}%)"
 
         lines.append(
             f"• {h['ticker']} ({acct_label} · 비중 {h['weight_pct']}%): "
-            f"{format_qty(h['quantity'])}주 | 종가 {price_str}"
+            f"{format_qty(h['quantity'])}주 | 현재가 {price_str}"
         )
         lines.append(
             f"- 평가 {h['eval_krw']:,}원 (손익 {h['pnl_krw']:+,}원 · 수익률 {h['return_pct']:+.2f}%)"
         )
 
-        matched_comment = (
-            comment_map.get(h["ticker"].lower())
-            or comment_map.get(h["raw_ticker"].lower())
-        )
-        if not matched_comment:
+        matched = comment_map.get(h["ticker"].lower()) or comment_map.get(h["raw_ticker"].lower())
+        if not matched:
             t_norm = h["ticker"].lower().replace(" ", "")
             for ck, cv in comment_map.items():
                 ck_norm = ck.replace(" ", "")
                 if t_norm in ck_norm or ck_norm in t_norm:
-                    matched_comment = cv
+                    matched = cv
                     break
-        if matched_comment:
-            lines.append(f"→ {matched_comment}")
-
-    lines.extend(["", "[3. 포트폴리오 리스크 및 운용 체크포인트]"])
-    rc_lines = [ln.strip() for ln in (risk_checkpoints or "").replace("\r\n", "\n").split("\n") if ln.strip()]
-    for ln in rc_lines:
-        if ln.startswith("[") and ln.endswith("]"):
-            continue
-        lines.append(ln)
+        if matched:
+            lines.append(f"→ {matched}")
 
     return "\n".join(lines).strip()
 
@@ -922,12 +957,18 @@ def assemble_news_weather(news_brief: str, weather: dict, weather_tip: str, toda
     return "\n".join(lines).strip()
 
 
-def run_morning_brief(force_exhibition: bool = False):
+# =========================================================
+# MODE 1: STOCK LIVE REPORT (04. STOCKS — 5x/DAY + WEEKEND)
+# =========================================================
+def run_stock_report(requested_slot: str = "AUTO"):
     now_kst = datetime.now(KST)
     today_str = now_kst.strftime("%Y-%m-%d")
+    time_hm = now_kst.strftime("%H:%M")
     weekday_ko = WEEKDAYS_KO[now_kst.weekday()]
-    should_update_exhibition = (now_kst.weekday() == 0) or force_exhibition
-    dynamic_context = build_dynamic_context(include_recent_activity=True)
+    slot = detect_stock_slot(now_kst, requested_slot)
+    slot_info = SLOT_META[slot]
+    report_key = f"{today_str}_{slot}"
+    kiwoom_synced = os.environ.get("KIWOOM_SYNCED", "").lower() == "true"
 
     macro_tickers = {
         "S&P 500": "^GSPC",
@@ -939,11 +980,11 @@ def run_morning_brief(force_exhibition: bool = False):
         "KOSDAQ": "^KQ11",
         "USD/KRW": "KRW=X",
     }
-    macro = {name: fetch_quote(sym) for name, sym in macro_tickers.items()}
+    macro = {name: fetch_quote(sym, prepost=False) for name, sym in macro_tickers.items()}
     usdkrw = macro["USD/KRW"]["price"] or 1350.0
 
     holdings_rows = sb_select("portfolio_holdings", {"select": "*"})
-    sync_status = build_portfolio_sync_status(holdings_rows, now_kst)
+    sync_status = build_portfolio_sync_status(holdings_rows, now_kst, just_synced=kiwoom_synced)
 
     total_buy, total_eval = 0.0, 0.0
     us_buy, us_eval = 0.0, 0.0
@@ -951,7 +992,8 @@ def run_morning_brief(force_exhibition: bool = False):
     holding_details = []
 
     for row in holdings_rows:
-        q = fetch_quote(row["ticker"])
+        is_us = row["account_type"] == "US" or row["currency"] == "USD"
+        q = fetch_quote(row["ticker"], prepost=is_us)
         qty = float(row["quantity"])
         buy_krw = float(row["total_buy_krw"])
         price = q["price"]
@@ -981,6 +1023,7 @@ def run_morning_brief(force_exhibition: bool = False):
             "quantity": qty,
             "close_price": price,
             "daily_change_pct": q["change_pct"],
+            "session_tag": q.get("session_tag", ""),
             "quote_date": q["date"],
             "buy_krw": round(buy_krw),
             "eval_krw": round(eval_krw),
@@ -991,7 +1034,6 @@ def run_morning_brief(force_exhibition: bool = False):
 
     for h in holding_details:
         h["weight_pct"] = round((h["eval_krw"] / total_eval * 100.0), 1) if total_eval > 0 else 0.0
-
     holding_details.sort(key=lambda x: x["eval_krw"], reverse=True)
 
     total_pnl = total_eval - total_buy
@@ -999,23 +1041,34 @@ def run_morning_brief(force_exhibition: bool = False):
     us_ret = ((us_eval - us_buy) / us_buy * 100.0) if us_buy else 0.0
     kr_ret = ((kr_eval - kr_buy) / kr_buy * 100.0) if kr_buy else 0.0
 
-    prev_briefs = sb_select(
-        "morning_briefings",
-        {"select": "brief_date,portfolio_snapshot,exhibition_picks", "order": "brief_date.asc", "limit": 30},
-    )
     history_map = {}
-    last_exhibition = "[주간 서울·수도권 추천 전시 (매주 월요일 07:00 정기 갱신)]\n• 매주 월요일 오전 7시 정기 스케줄에 맞춰 업데이트됩니다."
-    for b in prev_briefs:
-        if b.get("exhibition_picks"):
-            last_exhibition = b["exhibition_picks"]
-        snap = b.get("portfolio_snapshot") or {}
-        if snap.get("total_buy_krw") and snap.get("total_eval_krw"):
-            mmdd = b["brief_date"][5:10]
-            history_map[mmdd] = {
-                "date": mmdd,
-                "buy": round(float(snap["total_buy_krw"]) / 10000),
-                "eval": round(float(snap["total_eval_krw"]) / 10000),
-            }
+    try:
+        old_briefs = sb_select("morning_briefings", {"select": "brief_date,portfolio_snapshot", "order": "brief_date.asc", "limit": 20})
+        for b in old_briefs:
+            snap = b.get("portfolio_snapshot") or {}
+            if snap.get("total_buy_krw") and snap.get("total_eval_krw"):
+                mmdd = b["brief_date"][5:10]
+                history_map[mmdd] = {
+                    "date": mmdd,
+                    "buy": round(float(snap["total_buy_krw"]) / 10000),
+                    "eval": round(float(snap["total_eval_krw"]) / 10000),
+                }
+    except Exception:
+        pass
+
+    try:
+        prev_stocks = sb_select("stock_reports", {"select": "report_date,portfolio_snapshot", "order": "report_date.asc", "limit": 30})
+        for s in prev_stocks:
+            snap = s.get("portfolio_snapshot") or {}
+            if snap.get("total_buy_krw") and snap.get("total_eval_krw"):
+                mmdd = s["report_date"][5:10]
+                history_map[mmdd] = {
+                    "date": mmdd,
+                    "buy": round(float(snap["total_buy_krw"]) / 10000),
+                    "eval": round(float(snap["total_eval_krw"]) / 10000),
+                }
+    except Exception as e:
+        print(f"[WARN] stock_reports history fetch failed: {e}")
 
     today_mmdd = today_str[5:10]
     history_map[today_mmdd] = {"date": today_mmdd, "buy": round(total_buy / 10000), "eval": round(total_eval / 10000)}
@@ -1031,16 +1084,20 @@ def run_morning_brief(force_exhibition: bool = False):
         "kr_return_pct": round(kr_ret, 2),
         "history": history_list,
         "holdings": [
-            {"ticker": h["ticker"], "eval_man": h["eval_man"], "return_pct": h["return_pct"]}
+            {
+                "ticker": h["ticker"],
+                "eval_man": h["eval_man"],
+                "return_pct": h["return_pct"],
+                "session_tag": h["session_tag"],
+            }
             for h in holding_details
         ],
     }
 
-    weather = fetch_pyeongtaek_weather()
-    econ_news = fetch_google_news_rss("미국 증시 코스피 금리 환율 경제 when:1d", limit=4)
-    tech_news = fetch_google_news_rss("AI 반도체 엔비디아 구글 빅테크 IT when:1d", limit=4)
-    politics_news = fetch_google_news_rss("한국 정치 국회 대통령 정부 정책 when:1d", limit=4)
-    world_news = fetch_google_news_rss("국제 외교 미국 중국 유럽 중동 세계 뉴스 when:1d", limit=4)
+    if slot == "KR_CLOSE":
+        market_news = fetch_google_news_rss("코스피 코스닥 원달러 환율 마감 미국 선물 프리마켓 when:1d", limit=6)
+    else:
+        market_news = fetch_google_news_rss("미국 증시 나스닥 연준 엔비디아 구글 빅테크 when:1d", limit=6)
 
     macro_compact = " | ".join([
         format_macro_item("S&P500", macro["S&P 500"]),
@@ -1052,63 +1109,42 @@ def run_morning_brief(force_exhibition: bool = False):
         format_macro_item("KOSDAQ", macro["KOSDAQ"]),
         format_macro_item("USD/KRW", macro["USD/KRW"], "원"),
     ])
-
     holdings_compact = "\n".join([
-        f"- {h['ticker']}|{h['account_type']}|{format_qty(h['quantity'])}주|비중{h['weight_pct']}%|일간{h['daily_change_pct']:+.2f}%|평가{h['eval_man']}만|누적{h['return_pct']:+.2f}%"
+        f"- {h['ticker']}|{h['account_type']}|{format_qty(h['quantity'])}주|비중{h['weight_pct']}%|일간{h['daily_change_pct']:+.2f}%|평가{h['eval_man']}만|누적{h['return_pct']:+.2f}%|{h['session_tag']}"
         for h in holding_details
     ])
 
-    weather_compact = (
-        f"최저 {weather['min_c']}°C / 최고 {weather['max_c']}°C / 일교차 {weather['diurnal_range_c']}°C / 강수 {weather['rain_pct']}% / {weather['desc']}"
-        if weather.get("min_c") is not None
-        else "조회 실패"
-    )
-
-    prompt = f"""너는 개인 웹 허브(busychronicler7800.github.io)의 수석 애널리스트 겸 아키텍트다.
-기준 시각: {today_str} ({weekday_ko}) 07:00 KST. 한국어로 고밀도·핵심 위주 브리핑을 작성하라. 제공 데이터 외 수치·사실 창작 금지. 마크다운 기호(**, ##) 절대 금지.
-모든 불릿(•), 하위항목(-), 시사점(→)은 반드시 실제 줄바꿈(\\n)으로 구분해 작성하라. 한 줄에 여러 항목을 이어 붙이지 마라.
-
-{dynamic_context}
+    prompt = f"""너는 미국 주식·국내 ISA ETF 개인 투자자의 실시간 포트폴리오 전략가다.
+기준 시각: {today_str} ({weekday_ko}) {time_hm} KST
+현재 세션: [{slot}] {slot_info['label']}
+세션 분석 초점: {slot_info['focus']}
+규칙: 한국어 고밀도 평문 작성. 제공 데이터 외 수치·사실 창작 금지. 마크다운 기호(**, ##) 절대 금지. 모든 불릿(•), 하위항목(-), 시사점(→)은 반드시 실제 줄바꿈(\\n)으로 구분하라.
 
 [거시 지표]
 {macro_compact}
 
-[포트폴리오 ({sync_status["label"]})]
+[실시간 포트폴리오 ({sync_status['label']})]
 총 평가 {round(total_eval):,}원 (손익 {round(total_pnl):+,}원, {total_ret:+.2f}%) | 해외 {us_ret:+.2f}% | 국내ISA {kr_ret:+.2f}%
 {holdings_compact}
 
-[뉴스 헤드라인 — 경제]
-{chr(10).join(econ_news) if econ_news else "(없음)"}
+[최근 증시 헤드라인]
+{chr(10).join(market_news) if market_news else "(없음)"}
 
-[뉴스 헤드라인 — IT]
-{chr(10).join(tech_news) if tech_news else "(없음)"}
-
-[뉴스 헤드라인 — 정치]
-{chr(10).join(politics_news) if politics_news else "(없음)"}
-
-[뉴스 헤드라인 — 세계]
-{chr(10).join(world_news) if world_news else "(없음)"}
-
-[평택 날씨]
-{weather_compact}
-
-[필드별 작성 규칙 — 수치 표시는 시스템이 자동 조립하므로 해설·전략에 집중]
-1. headline: "{today_str} ({weekday_ko}) 07:00 모닝 브리핑 — 핵심 시장·프로젝트 테마 한 줄 요약"
-2. dev_strategy (10~12줄):
-   [A. 현재 운영 인프라 및 다음 실행 계획]
-   [B. 단일 리포트 → 웹 게시 → iOS 푸시 로드맵]
-   두 소제목 아래 • 항목 / - 세부 / → 핵심 제안 형식으로 각각 줄바꿈해 작성. 최근 작업 일지·커밋 기준 완료된 기능은 완료 기반으로 반영.
-3. macro_comment: 위 8개 거시 지표와 뉴스를 연결한 시장 배경 해석 2~3문장(단일 문단).
-4. holding_comments: 위 보유 종목 {len(holding_details)}개 전체에 대해 ticker(위 이름 그대로)와 comment(종목 특성·흐름 기반 1~2문장 분석)를 빠짐없이 반환.
-5. risk_checkpoints: 현재 비중·환율·VIX 기반 오늘 장 운용 원칙 3건을 각각 새 줄에 `• 원칙명: 내용` 형식으로 작성.
-6. news_brief: 경제·IT·정치·세계 4영역에서 균형 있게 총 6건(각 영역 최소 1건)을 선정해 반드시 아래와 같이 줄바꿈하여 작성 (소제목 중복 금지):
-   • [영역] 간결한 뉴스 제목
-   - 핵심 사건 요약 1줄
-   → 시장·정세·생활 시사점 1줄
-7. weather_tip: 위 평택 날씨 수치에 맞는 옷차림·외출 팁 1문장.
+[필드별 작성 규칙]
+1. headline: "{today_str} ({weekday_ko}) {slot_info['label']} — 핵심 장세 및 계좌 대응 한 줄 요약"
+2. macro_comment: 현재 세션({slot_info['label']}) 기준 한·미 증시·금리(US10Y)·VIX·환율 흐름 핵심 해석 2~3문장.
+3. holding_comments: 보유 종목 {len(holding_details)}개 전체에 대해 ticker(위 이름 그대로)와 comment(현재가 흐름·비중 기준 1~2문장 전략 코멘트)를 빠짐없이 반환.
+4. strategy_action: 아래 2개 소제목 형식으로 지금 시점의 구체적 대응 방향 작성:
+   [A. {slot_info['label']} 핵심 대응 전략]
+   • 비중·매매 포지션: ...
+   • 레버리지·변동성 관리 (QLD·나스닥100 등): ...
+   • 핵심 관찰 지표 및 트리거: ...
+   [B. 다음 업데이트 전 체크포인트]
+   • 체크 항목 1~2건
+   → 최종 실행 한 줄 결론
 """
 
-    result, used_model = call_gemini_json(prompt, response_schema=MORNING_SCHEMA_REGULAR)
+    result, used_model = call_gemini_json(prompt, response_schema=STOCK_SCHEMA)
 
     market_summary = assemble_market_summary(
         sync_notice=sync_status["notice"],
@@ -1126,8 +1162,95 @@ def run_morning_brief(force_exhibition: bool = False):
         holding_details=holding_details,
         macro_comment=result.get("macro_comment", ""),
         holding_comments_list=result.get("holding_comments", []),
-        risk_checkpoints=result.get("risk_checkpoints", ""),
     )
+
+    sb_upsert(
+        "stock_reports",
+        "report_key",
+        {
+            "report_key": report_key,
+            "report_date": today_str,
+            "session_slot": slot,
+            "headline": result.get("headline", f"{today_str} ({weekday_ko}) {slot_info['label']} 주식 리포트"),
+            "market_summary": market_summary,
+            "strategy_action": result.get("strategy_action", ""),
+            "portfolio_snapshot": portfolio_snapshot,
+            "kiwoom_synced": kiwoom_synced,
+            "generated_model": used_model,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    print(f"[OK] stock_reports upserted for {report_key} (kiwoom_synced={kiwoom_synced}, model={used_model})")
+
+
+# =========================================================
+# MODE 2: MORNING BRIEF (NON-STOCK: PROJECT + NEWS/WEATHER + EXHIBITIONS)
+# =========================================================
+def run_morning_brief(force_exhibition: bool = False):
+    now_kst = datetime.now(KST)
+    today_str = now_kst.strftime("%Y-%m-%d")
+    weekday_ko = WEEKDAYS_KO[now_kst.weekday()]
+    should_update_exhibition = (now_kst.weekday() == 0) or force_exhibition
+    dynamic_context = build_dynamic_context(include_recent_activity=True)
+
+    prev_briefs = sb_select(
+        "morning_briefings",
+        {"select": "brief_date,exhibition_picks", "order": "brief_date.desc", "limit": 5},
+    )
+    last_exhibition = "[주간 서울·수도권 추천 전시 (매주 월요일 07:00 정기 갱신)]\n• 매주 월요일 오전 7시 정기 스케줄에 맞춰 업데이트됩니다."
+    for b in prev_briefs:
+        if b.get("exhibition_picks"):
+            last_exhibition = b["exhibition_picks"]
+            break
+
+    weather = fetch_pyeongtaek_weather()
+    econ_news = fetch_google_news_rss("미국 증시 코스피 금리 환율 경제 when:1d", limit=4)
+    tech_news = fetch_google_news_rss("AI 반도체 엔비디아 구글 빅테크 IT when:1d", limit=4)
+    politics_news = fetch_google_news_rss("한국 정치 국회 대통령 정부 정책 when:1d", limit=4)
+    world_news = fetch_google_news_rss("국제 외교 미국 중국 유럽 중동 세계 뉴스 when:1d", limit=4)
+
+    weather_compact = (
+        f"최저 {weather['min_c']}°C / 최고 {weather['max_c']}°C / 일교차 {weather['diurnal_range_c']}°C / 강수 {weather['rain_pct']}% / {weather['desc']}"
+        if weather.get("min_c") is not None
+        else "조회 실패"
+    )
+
+    prompt = f"""너는 개인 웹 허브(busychronicler7800.github.io)의 수석 아키텍트 겸 뉴스 큐레이터다.
+기준 시각: {today_str} ({weekday_ko}) 07:00 KST.
+주식·포트폴리오는 별도 탭(04. STOCKS)으로 분리되었으므로, 모닝 브리핑은 프로젝트 전략·글로벌 뉴스·날씨에만 집중하라.
+마크다운 기호(**, ##) 절대 금지. 모든 불릿(•), 하위항목(-), 시사점(→)은 반드시 실제 줄바꿈(\\n)으로 구분하라.
+
+{dynamic_context}
+
+[뉴스 헤드라인 — 경제]
+{chr(10).join(econ_news) if econ_news else "(없음)"}
+
+[뉴스 헤드라인 — IT]
+{chr(10).join(tech_news) if tech_news else "(없음)"}
+
+[뉴스 헤드라인 — 정치]
+{chr(10).join(politics_news) if politics_news else "(없음)"}
+
+[뉴스 헤드라인 — 세계]
+{chr(10).join(world_news) if world_news else "(없음)"}
+
+[평택 날씨]
+{weather_compact}
+
+[필드별 작성 규칙]
+1. headline: "{today_str} ({weekday_ko}) 07:00 모닝 브리핑 — 오늘의 프로젝트·주요 이슈 한 줄 요약"
+2. dev_strategy (10~14줄):
+   [A. 웹사이트 및 shortform-factory 진행 현황 & 다음 실행 계획]
+   [B. 중장기 로드맵 (단일 리포트 푸시 · 3D 인체/차량 아카이브)]
+   두 소제목 아래 • 항목 / - 세부 / → 핵심 제안 형식으로 각각 줄바꿈해 작성.
+3. news_brief: 경제·IT·정치·세계 4영역에서 균형 있게 총 6건(각 영역 최소 1건)을 선정해 반드시 아래와 같이 줄바꿈하여 작성 (소제목 중복 금지):
+   • [영역] 간결한 뉴스 제목
+   - 핵심 사건 요약 1줄
+   → 시장·정세·생활 시사점 1줄
+4. weather_tip: 위 평택 날씨 수치에 맞는 옷차림·외출 팁 1문장.
+"""
+
+    result, used_model = call_gemini_json(prompt, response_schema=MORNING_SCHEMA)
 
     news_weather = assemble_news_weather(
         news_brief=result.get("news_brief", ""),
@@ -1151,16 +1274,18 @@ def run_morning_brief(force_exhibition: bool = False):
             "brief_date": today_str,
             "headline": result.get("headline", f"{today_str} ({weekday_ko}) 07:00 모닝 브리핑"),
             "dev_strategy": result.get("dev_strategy", ""),
-            "market_summary": market_summary,
+            "market_summary": "",
             "news_weather": news_weather,
             "exhibition_picks": exhibition_picks,
-            "portfolio_snapshot": portfolio_snapshot,
             "generated_model": used_model,
         },
     )
     print(f"[OK] morning_briefings upserted for {today_str} (model={used_model})")
 
 
+# =========================================================
+# MODE 3: DAILY REVIEW (02:00)
+# =========================================================
 def run_daily_review():
     now_kst = datetime.now(KST)
     target_dt = now_kst - timedelta(days=1)
@@ -1173,7 +1298,6 @@ def run_daily_review():
     commit_data = fetch_github_commits_window(target_dt, cutoff_hour=2)
     recent_reviews = sb_select("daily_reviews", {"select": "review_date,headline,next_priorities", "order": "review_date.desc", "limit": 2})
 
-    spillover_block = ""
     if commit_data["spillover_prev"]:
         spillover_block = (
             f"직전 날({prev_str}) 분석 리포트 마감(02:00)을 넘겨 새벽에 이어진 커밋이 {len(commit_data['spillover_prev'])}건 감지되었다.\n"
@@ -1187,14 +1311,14 @@ def run_daily_review():
     prompt = f"""
 너는 busychronicler7800 개인 프로젝트의 일일 작업 분석가다.
 기준 날짜(작업 대상일)는 반드시 어제인 {target_str} ({weekday_ko})이다.
-수집 구간은 자정(00:00)이 아닌 직전 리포트 마감 이후부터 리포트 작성 직전까지({commit_data['window_label']})이다.
+수집 구간은 {commit_data['window_label']}이다.
 
 {dynamic_context}
 
 [1. {target_str} 주간·야간 커밋 (06:00~23:59 KST)]
 {chr(10).join(commit_data['main_day']) if commit_data['main_day'] else "(해당 구간 커밋 없음)"}
 
-[2. {target_str} 심야 연장 커밋 (자정 이후 ~ 리포트 작성 직전, 모두 {target_str} 작업분에 포함)]
+[2. {target_str} 심야 연장 커밋 (자정 이후 ~ 리포트 작성 직전)]
 {chr(10).join(commit_data['late_night']) if commit_data['late_night'] else "(심야 연장 커밋 없음)"}
 
 [3. 직전 날({prev_str}→{target_str}) 새벽 이월 커밋 처리 규칙]
@@ -1204,13 +1328,10 @@ def run_daily_review():
 {json.dumps(recent_reviews, ensure_ascii=False)}
 
 [작성 규칙]
-1. 반드시 지정된 JSON 스키마(headline, achievements, insights, next_priorities)에 맞춰 반환하라.
+1. 지정된 JSON 스키마(headline, achievements, insights, next_priorities)에 맞춰 반환하라.
 2. 마크다운 기호(**, ##)를 쓰지 말고 • 불릿과 번호(1., 2.)를 사용한 고밀도 한국어 평문으로 작성하라.
 3. headline은 "{target_str} ({weekday_ko}) 작업 분석 리포트: 핵심 성과 한 줄 요약" 형식으로 작성하라.
-4. 커밋 총 건수가 0건이면 작업을 지어내지 말고, 휴무·점검일 기준으로 시스템 안정성과 다음 단계 준비사항 중심으로 작성하라.
-5. 심야 연장 커밋(섹션 2)이 있으면 자정 넘긴 새벽 작업까지 {target_str} 성과에 빠짐없이 통합 기록하라.
-6. 직전 날 새벽 이월 커밋(섹션 3)이 있으면 지정된 안내 문구와 함께 별도 항목으로 반드시 첨부하라.
-7. next_priorities에는 이미 완료된 커밋·작업 일지 항목을 제외하고, 남은 예정 작업과 사전 준비 체크리스트, 그리고 궁극적 목표 실행 단계를 구체적으로 반영하라.
+4. shortform_project_logs의 최신 진행 내역과 웹 커밋을 함께 종합해 기록하라.
 """
 
     result, used_model = call_gemini_json(prompt, response_schema=REVIEW_SCHEMA)
@@ -1229,6 +1350,9 @@ def run_daily_review():
     print(f"[OK] daily_reviews upserted for {target_str} (model={used_model})")
 
 
+# =========================================================
+# MODE 4: WORK LOG (03:00)
+# =========================================================
 def run_work_log():
     now_kst = datetime.now(KST)
     target_dt = now_kst - timedelta(days=1)
@@ -1241,9 +1365,7 @@ def run_work_log():
     commit_data = fetch_github_commits_window(target_dt, cutoff_hour=3)
     status_type = "ACTIVE" if commit_data["total_count"] > 0 else "REST"
     recent_logs = sb_select("work_logs", {"select": "log_date,title,active_pipelines", "order": "log_date.desc", "limit": 2})
-    latest_brief = sb_select("morning_briefings", {"select": "brief_date,portfolio_snapshot", "order": "brief_date.desc", "limit": 1})
 
-    spillover_block = ""
     if commit_data["spillover_prev"]:
         spillover_block = (
             f"직전 날({prev_str}) 작업 일지 마감(03:00)을 넘겨 새벽에 이어진 커밋이 {len(commit_data['spillover_prev'])}건 감지되었다.\n"
@@ -1264,7 +1386,7 @@ def run_work_log():
 [1. {target_str} 주간·야간 커밋 (06:00~23:59 KST)]
 {chr(10).join(commit_data['main_day']) if commit_data['main_day'] else "(해당 구간 커밋 없음)"}
 
-[2. {target_str} 심야 연장 커밋 (자정 이후 ~ 작업 일지 작성 직전, 모두 {target_str} 작업분에 포함)]
+[2. {target_str} 심야 연장 커밋 (자정 이후 ~ 작업 일지 작성 직전)]
 {chr(10).join(commit_data['late_night']) if commit_data['late_night'] else "(심야 연장 커밋 없음)"}
 
 [3. 직전 날({prev_str}→{target_str}) 새벽 이월 커밋 처리 규칙]
@@ -1273,16 +1395,10 @@ def run_work_log():
 [직전 작업 일지]
 {json.dumps(recent_logs, ensure_ascii=False)}
 
-[최근 포트폴리오 스냅샷]
-{json.dumps(latest_brief, ensure_ascii=False)}
-
 [작성 규칙]
-1. 반드시 지정된 JSON 스키마(title, tools, completed_summary, active_pipelines, problem_analysis)에 맞춰 반환하라.
+1. 지정된 JSON 스키마(title, tools, completed_summary, active_pipelines, problem_analysis)에 맞춰 반환하라.
 2. 마크다운 기호(**, ##)를 쓰지 말고 • 불릿과 번호(1., 2.)로 정리하라.
-3. title은 1줄 핵심 제목(날짜 제외), tools는 문자열 배열(예: ["GitHub Actions", "Supabase", "Gemini API"])로 반환하라.
-4. completed_summary는 "• {target_str} ({weekday_ko}) 완료 작업 요약"으로 시작하고, 심야 연장 커밋까지 빠짐없이 포함하라. 커밋이 0건이면 휴무일 점검 내용으로 솔직하게 작성하라. 직전 날 새벽 이월 커밋이 있으면 지정 문구와 함께 반드시 별도 첨부하라.
-5. active_pipelines는 현재 가동 중인 모든 파이프라인(busychronicler7800.github.io, Supabase, cron-job.org + GitHub Actions 자동 리포트, 오라클 Self-Hosted Runner 키움증권 잔고 자동 동기화 등 최신 커밋 반영)과 최근 포트폴리오 평가 현황을 정리하라.
-6. problem_analysis는 문제점 진단·해결책, 물리치료학 전공/개발 학습 포인트, 그리고 위 로드맵의 궁극적 목표 및 다음 단계 준비 포인트를 기록하라.
+3. completed_summary는 "• {target_str} ({weekday_ko}) 완료 작업 요약"으로 시작하고 웹 커밋과 shortform_project_logs 진행 사항을 함께 정리하라.
 """
 
     result, used_model = call_gemini_json(prompt, response_schema=WORKLOG_SCHEMA)
@@ -1309,12 +1425,15 @@ def run_work_log():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", required=True, choices=["morning", "review", "worklog"])
-    parser.add_argument("--force-exhibition", action="store_true", help="월요일이 아니어도 전시 추천을 강제 갱신")
+    parser.add_argument("--mode", required=True, choices=["morning", "stock", "review", "worklog"])
+    parser.add_argument("--slot", default="AUTO", help="주식 리포트 세션 슬롯 (AUTO/KR_CLOSE/OPEN/MID/LATE/CLOSE/WEEKEND)")
+    parser.add_argument("--force-exhibition", action="store_true", help="월요일이 아니어도 전시 추천 강제 갱신")
     args = parser.parse_args()
 
     if args.mode == "morning":
         run_morning_brief(force_exhibition=args.force_exhibition)
+    elif args.mode == "stock":
+        run_stock_report(requested_slot=args.slot)
     elif args.mode == "review":
         run_daily_review()
     elif args.mode == "worklog":
