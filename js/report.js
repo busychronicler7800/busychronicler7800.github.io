@@ -1,12 +1,22 @@
 // =========================================================
-// 05. REPORT HUB — DB READ SYNC + REALTIME CONFIG + REPORTS
+// 05. REPORT HUB — 4 TABS (MORNING / REVIEW / WORKLOG / STOCKS)
 // =========================================================
 let cachedDailyReviews = [];
 let cachedWorkLogs = [];
 let cachedMorningBriefs = [];
+let cachedStockReports = [];
 let openDailyReviewIds = new Set();
 let openWorkLogIds = new Set();
 let chartInstances = {};
+
+const STOCK_SLOT_LABELS = {
+  KR_CLOSE: "17:00 한국장 마감",
+  OPEN: "23:30 미국장 개장",
+  MID: "00:30 초반",
+  LATE: "03:00 중후반",
+  CLOSE: "07:00 마감",
+  WEEKEND: "주말 스냅샷"
+};
 
 // =========================================================
 // RELATIVE INTENSITY COLOR ENGINE (MONOCHROME + DYNAMIC HEAT)
@@ -93,15 +103,10 @@ function getKrChangeClass(val) {
 
 function normalizeReportText(rawText) {
   let s = String(rawText || "").replace(/\r\n/g, "\n");
-  // [소제목] 바로 뒤에 본문/불릿이 붙은 경우 줄바꿈 분리
   s = s.replace(/(\[[^\]]+\])\s+(?=•|\d+\.|-\s|→|※|\[(?:IMG|YT|LINK):)/g, "$1\n");
-  // 한 줄에 뭉친 ' • ' 불릿을 개별 줄로 분리
   s = s.replace(/\s+•\s+/g, "\n• ");
-  // 한 줄에 뭉친 ' → ' / ' -> ' 인사이트를 개별 줄로 분리
   s = s.replace(/\s+(?:→|->)\s+/g, "\n→ ");
-  // 문장 마침표 뒤에 붙은 ' - 하위항목'을 개별 줄로 분리
   s = s.replace(/([.!?])\s+-\s+(?=[가-힣A-Za-z0-9\[])/g, "$1\n- ");
-  // 미디어 태그 앞뒤 줄바꿈 보장
   s = s.replace(/\s+(\[(?:IMG|YT|LINK):[^\]]+\])/g, "\n$1");
   return s;
 }
@@ -114,14 +119,12 @@ function extractYouTubeId(url) {
 }
 
 function renderReportMediaLine(trimmed) {
-  // 1) [IMG: https://...]
   const imgTag = trimmed.match(/^\[IMG:\s*(https?:\/\/[^\s\]]+)\s*\]$/i);
   if (imgTag) {
     const safeUrl = escapeHtml(imgTag[1]);
     return `<div class="rf-media-wrap"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer"><img class="rf-media-img" src="${safeUrl}" alt="Exhibition media" loading="lazy" onerror="this.closest('.rf-media-wrap').style.display='none'" /></a></div>`;
   }
 
-  // 2) [YT: https://...] or standalone YouTube URL
   const ytTag = trimmed.match(/^\[YT:\s*(https?:\/\/[^\s\]]+)\s*\]$/i);
   const ytCandidate = ytTag ? ytTag[1] : (/^https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/\S+$/i.test(trimmed) ? trimmed : null);
   if (ytCandidate) {
@@ -131,7 +134,6 @@ function renderReportMediaLine(trimmed) {
     }
   }
 
-  // 3) [LINK: label | https://...] or [LINK: https://...]
   const linkTag = trimmed.match(/^\[LINK:\s*(?:([^|\]]+)\|\s*)?(https?:\/\/[^\s\]]+)\s*\]$/i);
   if (linkTag) {
     const label = escapeHtml((linkTag[1] || "전시 상세 / 예매 정보 보기").trim());
@@ -139,7 +141,6 @@ function renderReportMediaLine(trimmed) {
     return `<div><a class="rf-ext-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label} ↗</a></div>`;
   }
 
-  // 4) Standalone direct image URL
   if (/^https?:\/\/\S+\.(?:jpg|jpeg|png|webp)(?:\?\S*)?$/i.test(trimmed)) {
     const safeUrl = escapeHtml(trimmed);
     return `<div class="rf-media-wrap"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer"><img class="rf-media-img" src="${safeUrl}" alt="Exhibition image" loading="lazy" onerror="this.closest('.rf-media-wrap').style.display='none'" /></a></div>`;
@@ -150,18 +151,13 @@ function renderReportMediaLine(trimmed) {
 
 function highlightReportInline(escapedText, scaleMax = null) {
   let html = escapedText;
-
-  // Fallback for accidental markdown bold
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong class="rf-strong">$1</strong>');
-
-  // Subtle news category tags
   html = html
     .replace(/\[경제\]/g, '<span class="rf-tag rf-tag-econ">경제</span>')
     .replace(/\[IT\]/g, '<span class="rf-tag rf-tag-it">IT</span>')
     .replace(/\[정치\]/g, '<span class="rf-tag rf-tag-pol">정치</span>')
     .replace(/\[세계\]/g, '<span class="rf-tag rf-tag-world">세계</span>');
 
-  // Korean-style change/P&L coloring (+ red, - blue) with relative intensity for %
   html = html.replace(
     /(^|[\s(\/·:,])([+\-])(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*%|원|만원))/g,
     (match, prefix, sign, numPart) => {
@@ -176,7 +172,6 @@ function highlightReportInline(escapedText, scaleMax = null) {
       return `${prefix}<span class="${cls}">${sign}${numPart}</span>`;
     }
   );
-
   return html;
 }
 
@@ -222,7 +217,6 @@ function formatReportText(rawText, scaleMax = null) {
       continue;
     }
 
-    // 0) Media embeds ([IMG:], [YT:], [LINK:], direct image/YouTube URL)
     const mediaHtml = renderReportMediaLine(trimmed);
     if (mediaHtml) {
       out.push(mediaHtml);
@@ -231,73 +225,51 @@ function formatReportText(rawText, scaleMax = null) {
 
     const escaped = escapeHtml(trimmed);
 
-    // 1) Notice / Criteria banner (※ ...)
     if (trimmed.startsWith("※")) {
       out.push(`<div class="rf-notice">${highlightReportInline(escaped, effectiveScale)}</div>`);
       continue;
     }
-
-    // 2) Section subheading ([...])
     if (/^\[[^\]]+\]$/.test(trimmed)) {
-      const inner = escapeHtml(trimmed.slice(1, -1));
-      out.push(`<div class="rf-heading">${inner}</div>`);
+      out.push(`<div class="rf-heading">${escapeHtml(trimmed.slice(1, -1))}</div>`);
       continue;
     }
-
-    // 3) Insight / Interpretation line (→ ... or -> ...)
     if (trimmed.startsWith("→") || trimmed.startsWith("->")) {
       const body = trimmed.replace(/^(?:→|->)\s*/, "");
-      const bodyHtml = formatKeyValuePrefix(escapeHtml(body), effectiveScale);
-      out.push(`<div class="rf-insight"><span class="rf-arrow">→</span><span>${bodyHtml}</span></div>`);
+      out.push(`<div class="rf-insight"><span class="rf-arrow">→</span><span>${formatKeyValuePrefix(escapeHtml(body), effectiveScale)}</span></div>`);
       continue;
     }
-
-    // 4) Main bullet (• ...)
     if (trimmed.startsWith("•")) {
-      const body = trimmed.slice(1).trim();
-      const bodyEscaped = escapeHtml(body);
+      const bodyEscaped = escapeHtml(trimmed.slice(1).trim());
       const newsMatch = bodyEscaped.match(/^(\[(?:경제|IT|정치|세계)\])\s*(.+)$/);
       if (newsMatch) {
         const tagHtml = highlightReportInline(newsMatch[1], effectiveScale);
         const rest = newsMatch[2];
         const dashIdx = rest.indexOf(" - ");
         if (dashIdx > 0 && dashIdx <= 65) {
-          const headTitle = highlightReportInline(rest.slice(0, dashIdx), effectiveScale);
-          const detailBody = highlightReportInline(rest.slice(dashIdx + 3), effectiveScale);
           out.push(
-            `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${headTitle}</strong><div style="margin-top:3px; color:#b8b8b8; font-size:0.81rem;">${detailBody}</div></span></div>`
+            `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${highlightReportInline(rest.slice(0, dashIdx), effectiveScale)}</strong><div style="margin-top:3px; color:#b8b8b8; font-size:0.81rem;">${highlightReportInline(rest.slice(dashIdx + 3), effectiveScale)}</div></span></div>`
           );
         } else {
-          const titleHtml = highlightReportInline(rest, effectiveScale);
           out.push(
-            `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${titleHtml}</strong></span></div>`
+            `<div class="rf-bullet rf-news-head"><span class="rf-dot">•</span><span>${tagHtml}<strong class="rf-lead">${highlightReportInline(rest, effectiveScale)}</strong></span></div>`
           );
         }
       } else {
-        const formatted = formatBulletLead(bodyEscaped, effectiveScale);
-        out.push(`<div class="rf-bullet"><span class="rf-dot">•</span><span>${formatted}</span></div>`);
+        out.push(`<div class="rf-bullet"><span class="rf-dot">•</span><span>${formatBulletLead(bodyEscaped, effectiveScale)}</span></div>`);
       }
       continue;
     }
 
-    // 5) Numbered item (1. ..., 2. ...)
     const numMatch = trimmed.match(/^(\d+\.)\s+(.+)$/);
     if (numMatch) {
-      const numLabel = escapeHtml(numMatch[1]);
-      const bodyHtml = formatBulletLead(escapeHtml(numMatch[2]), effectiveScale);
-      out.push(`<div class="rf-numbered"><span class="rf-num">${numLabel}</span><span>${bodyHtml}</span></div>`);
+      out.push(`<div class="rf-numbered"><span class="rf-num">${escapeHtml(numMatch[1])}</span><span>${formatBulletLead(escapeHtml(numMatch[2]), effectiveScale)}</span></div>`);
       continue;
     }
-
-    // 6) Sub-bullet (- ...)
     if (/^-\s+/.test(trimmed)) {
       const body = trimmed.replace(/^-\s+/, "");
-      const bodyHtml = formatKeyValuePrefix(escapeHtml(body), effectiveScale);
-      out.push(`<div class="rf-sub"><span class="rf-dash">-</span><span>${bodyHtml}</span></div>`);
+      out.push(`<div class="rf-sub"><span class="rf-dash">-</span><span>${formatKeyValuePrefix(escapeHtml(body), effectiveScale)}</span></div>`);
       continue;
     }
-
-    // 7) Regular line
     out.push(`<div class="rf-line">${highlightReportInline(escaped, effectiveScale)}</div>`);
   }
 
@@ -316,10 +288,7 @@ async function toggleReportConfigPanel() {
   const isOpening = panel.style.display === "none";
   panel.style.display = isOpening ? "block" : "none";
   if (btn) btn.classList.toggle("active", isOpening);
-
-  if (isOpening) {
-    await loadReportConfig();
-  }
+  if (isOpening) await loadReportConfig();
 }
 
 async function loadReportConfig() {
@@ -328,17 +297,11 @@ async function loadReportConfig() {
   const updatedEl = document.getElementById("rc-updated-at");
   if (msgEl) msgEl.innerText = "LOADING CONFIG...";
 
-  const { data, error } = await sb
-    .from("report_config")
-    .select("*")
-    .eq("id", 1)
-    .maybeSingle();
-
+  const { data, error } = await sb.from("report_config").select("*").eq("id", 1).maybeSingle();
   if (error) {
     if (msgEl) msgEl.innerText = "LOAD ERROR : " + error.message;
     return;
   }
-
   if (data) {
     document.getElementById("rc-roadmap").value = data.roadmap_context || "";
     document.getElementById("rc-extra").value = data.extra_instructions || "";
@@ -375,16 +338,15 @@ async function saveReportConfig() {
 }
 
 // =========================================================
-// ACCOUNT-LEVEL UNREAD TRACKING (SUPABASE DB + YYYY-MM-DD KEY)
+// ACCOUNT-LEVEL UNREAD TRACKING
 // =========================================================
 function getReadSet(profileColumn) {
-  if (!currentUserProfile || !Array.isArray(currentUserProfile[profileColumn])) {
-    return new Set();
-  }
-  const normalized = currentUserProfile[profileColumn]
-    .map(k => String(k || "").slice(0, 10))
-    .filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k));
-  return new Set(normalized);
+  if (!currentUserProfile || !Array.isArray(currentUserProfile[profileColumn])) return new Set();
+  return new Set(
+    currentUserProfile[profileColumn]
+      .map(k => String(k || "").slice(0, 10))
+      .filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k))
+  );
 }
 
 async function refreshReadStateFromDB() {
@@ -395,11 +357,7 @@ async function refreshReadStateFromDB() {
     .eq("user_id", currentUser.id)
     .maybeSingle();
 
-  if (error) {
-    console.error("Read status fetch error:", error.message);
-    return;
-  }
-
+  if (error) return;
   if (data && currentUserProfile) {
     currentUserProfile.read_daily_reviews = Array.isArray(data.read_daily_reviews) ? data.read_daily_reviews : [];
     currentUserProfile.read_work_logs = Array.isArray(data.read_work_logs) ? data.read_work_logs : [];
@@ -409,72 +367,50 @@ async function refreshReadStateFromDB() {
 
 async function saveReadSet(profileColumn, setObj) {
   const arr = [...setObj].sort();
-  if (currentUserProfile) {
-    currentUserProfile[profileColumn] = arr;
-  }
+  if (currentUserProfile) currentUserProfile[profileColumn] = arr;
   if (!currentUser) return;
 
   const { data, error } = await sb
     .from("user_profiles")
-    .update({
-      [profileColumn]: arr,
-      updated_at: new Date().toISOString()
-    })
+    .update({ [profileColumn]: arr, updated_at: new Date().toISOString() })
     .eq("user_id", currentUser.id)
     .select("read_daily_reviews, read_work_logs")
     .single();
 
   if (error) {
-    console.error("Read status sync error:", error.message);
     alert("읽음 상태 DB 동기화 실패 : " + error.message);
     return;
   }
-
   if (data && currentUserProfile) {
     currentUserProfile.read_daily_reviews = Array.isArray(data.read_daily_reviews) ? data.read_daily_reviews : [];
     currentUserProfile.read_work_logs = Array.isArray(data.read_work_logs) ? data.read_work_logs : [];
   }
 }
 
-function getDailyReviewKey(row) {
-  return String(row.review_date || "").slice(0, 10);
-}
-
-function getWorkLogKey(row) {
-  return String(row.log_date || "").slice(0, 10);
-}
+function getDailyReviewKey(row) { return String(row.review_date || "").slice(0, 10); }
+function getWorkLogKey(row) { return String(row.log_date || "").slice(0, 10); }
 
 function resetReportViewState() {
   openDailyReviewIds.clear();
   openWorkLogIds.clear();
-  const subDotDR = document.getElementById("subdot-dailyreview");
-  const subDotWL = document.getElementById("subdot-worklog");
-  const navReportDot = document.getElementById("nav-report-dot");
-  if (subDotDR) subDotDR.style.display = "none";
-  if (subDotWL) subDotWL.style.display = "none";
-  if (navReportDot) navReportDot.style.display = "none";
+  ["subdot-dailyreview", "subdot-worklog", "nav-report-dot"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = "none";
+  });
 }
 
 function refreshUnreadIndicators() {
   const readDR = getReadSet("read_daily_reviews");
   const readWL = getReadSet("read_work_logs");
-
   const drList = cachedDailyReviews.length ? cachedDailyReviews : FALLBACK_DAILY_REVIEWS;
   const wlList = cachedWorkLogs.length ? cachedWorkLogs : FALLBACK_WORK_LOGS;
 
-  const hasUnreadDR = drList.some(r => {
-    const key = getDailyReviewKey(r);
-    return key && !readDR.has(key);
-  });
-  const hasUnreadWL = wlList.some(w => {
-    const key = getWorkLogKey(w);
-    return key && !readWL.has(key);
-  });
+  const hasUnreadDR = drList.some(r => { const k = getDailyReviewKey(r); return k && !readDR.has(k); });
+  const hasUnreadWL = wlList.some(w => { const k = getWorkLogKey(w); return k && !readWL.has(k); });
 
   const subDotDR = document.getElementById("subdot-dailyreview");
   const subDotWL = document.getElementById("subdot-worklog");
   const navReportDot = document.getElementById("nav-report-dot");
-
   if (subDotDR) subDotDR.style.display = hasUnreadDR ? "inline-block" : "none";
   if (subDotWL) subDotWL.style.display = hasUnreadWL ? "inline-block" : "none";
   if (navReportDot) navReportDot.style.display = (hasUnreadDR || hasUnreadWL) ? "inline-block" : "none";
@@ -503,39 +439,16 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 // =========================================================
-// DEFAULT FALLBACK DATA FOR 05. REPORT SUB-TABS
+// DEFAULT FALLBACK DATA
 // =========================================================
 const FALLBACK_MORNING_BRIEFS = [
   {
     id: 1,
     brief_date: "2026-11-26",
-    headline: "2026-11-26 (목) 07:00 모닝 브리핑 — 포트폴리오 기준 스냅샷 및 시스템 현황",
-    dev_strategy: `[A. 3D 조형 엔진 진단 및 인체 모델(.glb) 도입 시 4단계 파이프라인]
-• 01. SCULPTURE는 Torus Knot ASCII 아트로 단독 유지하고, 추후 인체 모델(.glb) 구매 시 GLTFLoader 기반 별도 뷰어로 분리 설계합니다.`,
-    market_summary: `[2026-11-26 임시 잔고 기준]
-• 총 매입원금 12,757,240원 / 총 평가금액 9,826,179원 (-22.98%)`,
-    news_weather: `[경기도 평택시 오늘의 날씨 예보]
-• 기온: 최저 5°C / 최고 15°C`,
-    exhibition_picks: `[주간 서울·수도권 추천 전시 (매주 월요일 07:00 정기 갱신)]
-• 매주 월요일 오전 7시 정기 스케줄에 맞춰 업데이트됩니다.`,
-    portfolio_snapshot: {
-      total_buy_krw: 12757240,
-      total_eval_krw: 9826179,
-      total_return_pct: -22.98,
-      us_eval_krw: 6929834,
-      us_return_pct: -22.79,
-      kr_eval_krw: 2896345,
-      kr_return_pct: -24.45,
-      history: [{ date: "11-26", buy: 1276, eval: 983 }],
-      holdings: [
-        { ticker: "GOOGL", eval_man: 286, return_pct: -22.17 },
-        { ticker: "QLD", eval_man: 229, return_pct: -28.32 },
-        { ticker: "TIME 나스닥100", eval_man: 204, return_pct: -28.84 },
-        { ticker: "JEPQ", eval_man: 178, return_pct: -15.52 },
-        { ticker: "KODEX S&P500", eval_man: 84, return_pct: -11.38 },
-        { ticker: "KODEX 배당커버드콜", eval_man: 1, return_pct: -5.76 }
-      ]
-    }
+    headline: "모닝 브리핑 — 시스템 현황 및 주요 뉴스",
+    dev_strategy: "• 프로젝트 전략 및 로드맵 대기 중",
+    news_weather: "[경기도 평택시 오늘의 날씨 예보]\n• 기온: 최저 5°C / 최고 15°C",
+    exhibition_picks: "[주간 서울·수도권 추천 전시]\n• 매주 월요일 오전 7시 정기 갱신됩니다."
   }
 ];
 
@@ -543,10 +456,10 @@ const FALLBACK_DAILY_REVIEWS = [
   {
     id: 2,
     review_date: "2026-11-26",
-    headline: "11/26 작업분 분석 리포트: 05. REPORT 통합 허브 완성, 방명록 특수 배지 고도화 및 리포트 스케줄 기준 정립",
-    achievements: "• 05. REPORT 통합 허브 및 방명록 배지 고도화 완료",
-    insights: "• 작업 대상일(YYYY-MM-DD) 단일 기준 확립",
-    next_priorities: "1. 자동화 파이프라인 구축"
+    headline: "작업분 분석 리포트",
+    achievements: "• 기록 대기 중",
+    insights: "• 기록 대기 중",
+    next_priorities: "1. 자동화 파이프라인 점검"
   }
 ];
 
@@ -554,17 +467,17 @@ const FALLBACK_WORK_LOGS = [
   {
     id: 2,
     log_date: "2026-11-26",
-    title: "웹 정비(Torus Knot 단독화 · 방명록 비공개 특수 배지 · 05. REPORT 통합 허브) 및 리포트 기준 확립",
+    title: "작업 일지 대기 중",
     status_type: "ACTIVE",
-    tools: ["Gemini 4 Hydrogen", "Three.js", "Supabase", "GitHub Actions", "Chart.js"],
-    completed_summary: "• 26. 11. 26 (목) 완료 작업 요약",
-    active_pipelines: "• 정기 리포트 자동화 파이프라인 가동 중",
-    problem_analysis: "• DB 기반 자동화 연동 진행 중"
+    tools: ["Gemini 4 Hydrogen", "Three.js", "Supabase"],
+    completed_summary: "• 기록 대기 중",
+    active_pipelines: "• 자동화 파이프라인 가동 중",
+    problem_analysis: "• 기록 대기 중"
   }
 ];
 
 // =========================================================
-// SUB-PANEL 1: MORNING BRIEF & PORTFOLIO CHARTS
+// SUB-PANEL 1: MORNING BRIEF (PROJECT + NEWS/WEATHER + EXHIBITION)
 // =========================================================
 function toggleMorningBriefComposer() {
   const box = document.getElementById("morningbrief-composer");
@@ -580,10 +493,8 @@ async function saveMorningBrief() {
   const briefDate = document.getElementById("mb-date").value;
   const headline = document.getElementById("mb-headline").value.trim();
   const devStrategy = document.getElementById("mb-dev").value.trim();
-  const marketSummary = document.getElementById("mb-market").value.trim();
   const newsWeather = document.getElementById("mb-news").value.trim();
   const exhibitionPicks = document.getElementById("mb-exhibition").value.trim();
-  const snapshotRaw = document.getElementById("mb-snapshot").value.trim();
   const msgEl = document.getElementById("mb-msg");
 
   if (!briefDate || !headline) {
@@ -591,27 +502,13 @@ async function saveMorningBrief() {
     return;
   }
 
-  let snapshotObj = (cachedMorningBriefs[0] && cachedMorningBriefs[0].portfolio_snapshot)
-    || FALLBACK_MORNING_BRIEFS[0].portfolio_snapshot;
-
-  if (snapshotRaw) {
-    try {
-      snapshotObj = JSON.parse(snapshotRaw);
-    } catch (e) {
-      msgEl.innerText = "PORTFOLIO SNAPSHOT JSON 형식이 올바르지 않습니다.";
-      return;
-    }
-  }
-
   msgEl.innerText = "SAVING...";
   const { error } = await sb.from("morning_briefings").upsert({
     brief_date: briefDate,
     headline,
     dev_strategy: devStrategy,
-    market_summary: marketSummary,
     news_weather: newsWeather,
     exhibition_picks: exhibitionPicks,
-    portfolio_snapshot: snapshotObj,
     generated_model: "MANUAL"
   }, { onConflict: "brief_date" });
 
@@ -659,7 +556,94 @@ function selectMorningBrief(dateStr) {
   document.getElementById("brief-headline").innerHTML =
     `${isToday ? '<span class="today-tag" style="margin-right:8px;">오늘</span>' : ''}${escapeHtml(brief.headline || "")}${modelTag}`;
 
-  const snap = brief.portfolio_snapshot || FALLBACK_MORNING_BRIEFS[0].portfolio_snapshot;
+  document.getElementById("brief-sections-grid").innerHTML = `
+    <div class="brief-card">
+      <h3>01. PROJECT STRATEGY &amp; ARCHITECTURE</h3>
+      <div class="brief-text">${formatReportText(brief.dev_strategy)}</div>
+    </div>
+    <div class="brief-card">
+      <h3>02. MACRO NEWS &amp; PYEONGTAEK WEATHER</h3>
+      <div class="brief-text">${formatReportText(brief.news_weather)}</div>
+    </div>
+    <div class="brief-card">
+      <h3>03. WEEKLY EXHIBITION PICKS</h3>
+      <div class="brief-text">${formatReportText(brief.exhibition_picks)}</div>
+    </div>
+  `;
+}
+
+// =========================================================
+// SUB-PANEL 4: STOCK LIVE REPORT (04. STOCKS)
+// =========================================================
+async function loadStockReports() {
+  if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
+  const selectEl = document.getElementById("stock-report-select");
+  const headEl = document.getElementById("stock-headline");
+  const kpiEl = document.getElementById("portfolio-kpi-grid");
+  const secEl = document.getElementById("stock-sections-grid");
+
+  const { data, error } = await sb
+    .from("stock_reports")
+    .select("*")
+    .order("report_date", { ascending: false })
+    .order("updated_at", { ascending: false })
+    .limit(40);
+
+  if (error || !data || data.length === 0) {
+    cachedStockReports = [];
+    if (selectEl) selectEl.innerHTML = `<option value="">리포트 없음</option>`;
+    if (headEl) headEl.innerHTML = "아직 발행된 주식 리포트가 없습니다.";
+    if (kpiEl) kpiEl.innerHTML = "";
+    if (secEl) {
+      secEl.innerHTML = `
+        <div class="brief-card">
+          <h3>STOCK LIVE REPORT READY</h3>
+          <div class="brief-text">
+            <div class="rf-body">
+              <div class="rf-line">GitHub Actions의 <strong>Stock Live Report</strong> 워크플로우를 실행하거나 cron-job.org 예약 시각(16:59 / 23:29 / 00:29 / 02:59 / 06:59)이 되면 키움 실시간 잔고 기반 첫 리포트가 자동 생성됩니다.</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    return;
+  }
+
+  cachedStockReports = data;
+  const today = getTodayKST();
+  if (selectEl) {
+    selectEl.innerHTML = cachedStockReports.map(r => {
+      const slotLabel = STOCK_SLOT_LABELS[r.session_slot] || r.session_slot;
+      const todayTag = r.report_date === today ? " · 오늘" : "";
+      return `<option value="${escapeHtml(r.report_key)}">${escapeHtml(r.report_date)} [${escapeHtml(slotLabel)}]${todayTag}</option>`;
+    }).join("");
+  }
+
+  selectStockReport(cachedStockReports[0].report_key);
+}
+
+function selectStockReport(reportKey) {
+  const rep = cachedStockReports.find(r => r.report_key === reportKey) || cachedStockReports[0];
+  if (!rep) return;
+
+  const isToday = rep.report_date === getTodayKST();
+  const slotLabel = STOCK_SLOT_LABELS[rep.session_slot] || rep.session_slot;
+  const syncTag = rep.kiwoom_synced
+    ? `<span class="tool-chip" style="margin-left:8px; border-color:#ffffff; color:#ffffff;">KIWOOM LIVE</span>`
+    : `<span class="tool-chip" style="margin-left:8px;">KIWOOM CACHED</span>`;
+  const modelTag = rep.generated_model
+    ? `<span class="tool-chip" style="margin-left:6px; font-weight:400;">${escapeHtml(rep.generated_model.toUpperCase())}</span>`
+    : "";
+
+  document.getElementById("stock-headline").innerHTML =
+    `${isToday ? '<span class="today-tag" style="margin-right:8px;">오늘</span>' : ''}<span class="tool-chip" style="margin-right:8px;">${escapeHtml(slotLabel)}</span>${escapeHtml(rep.headline || "")}${syncTag}${modelTag}`;
+
+  const updatedEl = document.getElementById("stock-updated-meta");
+  if (updatedEl && rep.updated_at) {
+    updatedEl.innerText = `UPDATED : ${new Date(rep.updated_at).toLocaleString("ko-KR")}`;
+  }
+
+  const snap = rep.portfolio_snapshot || {};
   const maxAbsPct = computePortfolioMaxAbsPct(snap);
 
   const pnlKrw = (snap.total_eval_krw || 0) - (snap.total_buy_krw || 0);
@@ -696,22 +680,14 @@ function selectMorningBrief(dateStr) {
 
   renderPortfolioCharts(snap, maxAbsPct);
 
-  document.getElementById("brief-sections-grid").innerHTML = `
+  document.getElementById("stock-sections-grid").innerHTML = `
     <div class="brief-card">
-      <h3>01. PROJECT STRATEGY &amp; ARCHITECTURE</h3>
-      <div class="brief-text">${formatReportText(brief.dev_strategy, maxAbsPct)}</div>
+      <h3>01. SESSION STRATEGY &amp; ACTION PLAN (${escapeHtml(slotLabel)})</h3>
+      <div class="brief-text">${formatReportText(rep.strategy_action, maxAbsPct)}</div>
     </div>
     <div class="brief-card">
       <h3>02. MARKET &amp; PORTFOLIO DEEP DIVE</h3>
-      <div class="brief-text">${formatReportText(brief.market_summary, maxAbsPct)}</div>
-    </div>
-    <div class="brief-card">
-      <h3>03. MACRO NEWS &amp; PYEONGTAEK WEATHER</h3>
-      <div class="brief-text">${formatReportText(brief.news_weather, maxAbsPct)}</div>
-    </div>
-    <div class="brief-card">
-      <h3>04. WEEKLY EXHIBITION PICKS</h3>
-      <div class="brief-text">${formatReportText(brief.exhibition_picks, maxAbsPct)}</div>
+      <div class="brief-text">${formatReportText(rep.market_summary, maxAbsPct)}</div>
     </div>
   `;
 }
@@ -720,7 +696,7 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
   Object.values(chartInstances).forEach(ch => ch && ch.destroy());
   chartInstances = {};
 
-  const history = snap.history || [{ date: "11-26", buy: 1276, eval: 983 }];
+  const history = snap.history || [];
   const holdings = snap.holdings || [];
   const scaleMax = (maxAbsPct && maxAbsPct > 0) ? maxAbsPct : computePortfolioMaxAbsPct(snap);
 
@@ -897,29 +873,19 @@ async function toggleDailyReviewItem(key) {
       readSet.add(key);
       nextSet = readSet;
       needsDbSync = true;
-      if (currentUserProfile) {
-        currentUserProfile.read_daily_reviews = [...readSet].sort();
-      }
+      if (currentUserProfile) currentUserProfile.read_daily_reviews = [...readSet].sort();
     }
   }
 
   renderDailyReviews();
   refreshUnreadIndicators();
-
-  if (needsDbSync && nextSet) {
-    await saveReadSet("read_daily_reviews", nextSet);
-  }
+  if (needsDbSync && nextSet) await saveReadSet("read_daily_reviews", nextSet);
 }
 
 async function markAllDailyReviewsRead() {
   const readSet = getReadSet("read_daily_reviews");
-  cachedDailyReviews.forEach(r => {
-    const key = getDailyReviewKey(r);
-    if (key) readSet.add(key);
-  });
-  if (currentUserProfile) {
-    currentUserProfile.read_daily_reviews = [...readSet].sort();
-  }
+  cachedDailyReviews.forEach(r => { const k = getDailyReviewKey(r); if (k) readSet.add(k); });
+  if (currentUserProfile) currentUserProfile.read_daily_reviews = [...readSet].sort();
   renderDailyReviews();
   refreshUnreadIndicators();
   await saveReadSet("read_daily_reviews", readSet);
@@ -946,12 +912,8 @@ async function saveDailyReview() {
     generated_model: "MANUAL"
   }, { onConflict: "review_date" });
 
-  if (error) {
-    msgEl.innerText = "ERROR : " + error.message;
-  } else {
-    msgEl.innerText = "SAVED.";
-    loadDailyReviews();
-  }
+  if (error) msgEl.innerText = "ERROR : " + error.message;
+  else { msgEl.innerText = "SAVED."; loadDailyReviews(); }
 }
 
 // =========================================================
@@ -969,11 +931,7 @@ function toggleWorkLogComposer() {
 async function loadWorkLogs() {
   if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
   await refreshReadStateFromDB();
-  const { data, error } = await sb
-    .from("work_logs")
-    .select("*")
-    .order("log_date", { ascending: false });
-
+  const { data, error } = await sb.from("work_logs").select("*").order("log_date", { ascending: false });
   cachedWorkLogs = (error || !data || data.length === 0) ? FALLBACK_WORK_LOGS : data;
   renderWorkLogs();
   refreshUnreadIndicators();
@@ -1023,11 +981,7 @@ function renderWorkLogs() {
           </div>
         </div>
         <div class="board-row-body">
-          ${tools.length ? `
-            <div class="tool-chips">
-              ${tools.map(t => `<span class="tool-chip">${escapeHtml(t)}</span>`).join("")}
-            </div>
-          ` : ""}
+          ${tools.length ? `<div class="tool-chips">${tools.map(t => `<span class="tool-chip">${escapeHtml(t)}</span>`).join("")}</div>` : ""}
           <div class="log-detail-block">
             <h3>1. COMPLETED WORK / 일자별 작업 기록</h3>
             <div class="log-detail-content">${formatReportText(item.completed_summary)}</div>
@@ -1059,29 +1013,19 @@ async function toggleWorkLogItem(key) {
       readSet.add(key);
       nextSet = readSet;
       needsDbSync = true;
-      if (currentUserProfile) {
-        currentUserProfile.read_work_logs = [...readSet].sort();
-      }
+      if (currentUserProfile) currentUserProfile.read_work_logs = [...readSet].sort();
     }
   }
 
   renderWorkLogs();
   refreshUnreadIndicators();
-
-  if (needsDbSync && nextSet) {
-    await saveReadSet("read_work_logs", nextSet);
-  }
+  if (needsDbSync && nextSet) await saveReadSet("read_work_logs", nextSet);
 }
 
 async function markAllWorkLogsRead() {
   const readSet = getReadSet("read_work_logs");
-  cachedWorkLogs.forEach(w => {
-    const key = getWorkLogKey(w);
-    if (key) readSet.add(key);
-  });
-  if (currentUserProfile) {
-    currentUserProfile.read_work_logs = [...readSet].sort();
-  }
+  cachedWorkLogs.forEach(w => { const k = getWorkLogKey(w); if (k) readSet.add(k); });
+  if (currentUserProfile) currentUserProfile.read_work_logs = [...readSet].sort();
   renderWorkLogs();
   refreshUnreadIndicators();
   await saveReadSet("read_work_logs", readSet);
@@ -1113,10 +1057,6 @@ async function saveWorkLog() {
     generated_model: "MANUAL"
   }, { onConflict: "log_date" });
 
-  if (error) {
-    msgEl.innerText = "ERROR : " + error.message;
-  } else {
-    msgEl.innerText = "SAVED.";
-    loadWorkLogs();
-  }
+  if (error) msgEl.innerText = "ERROR : " + error.message;
+  else { msgEl.innerText = "SAVED."; loadWorkLogs(); }
 }
