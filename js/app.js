@@ -213,6 +213,7 @@ function switchReportSubTab(subName) {
   if (subName === "morningbrief") loadMorningBriefs();
   if (subName === "dailyreview") loadDailyReviews();
   if (subName === "worklog") loadWorkLogs();
+  if (subName === "stocks") loadStockReports();
 }
 
 // =========================================================
