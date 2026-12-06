@@ -6,6 +6,11 @@
   <title>BUSYCHRONICLER7800</title>
   <meta name="description" content="SIHOO KANG — Physical Therapy, 3D WebGL Sculpture & Minimal Monochrome Digital Archive." />
   <meta name="theme-color" content="#000000" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="BC7800" />
+  <link rel="apple-touch-icon" href="/og-image.png" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="BUSYCHRONICLER7800" />
   <meta property="og:title" content="BUSYCHRONICLER7800 — Minimal Monochrome Archive" />
@@ -290,7 +295,7 @@
       </div>
     </section>
 
- <!-- 05. REPORT HUB (ADMIN ONLY) -->
+    <!-- 05. REPORT HUB (ADMIN ONLY) -->
     <section id="sec-report" class="section">
       <div class="box">
         <h2>05. COMMAND REPORT HUB (ADMIN ONLY)</h2>
@@ -310,7 +315,10 @@
           <button class="btn-outline" id="subnav-stocks" onclick="switchReportSubTab('stocks')">
             <span>04. 주식 리포트 (STOCKS)</span>
           </button>
-          <button class="btn-outline" id="btn-toggle-report-config" style="margin-left:auto;" onclick="toggleReportConfigPanel()">
+          <button class="btn-outline" id="btn-toggle-push" style="margin-left:auto;" onclick="togglePushSubscription()">
+            <span>푸시 알림 켜기</span>
+          </button>
+          <button class="btn-outline" id="btn-toggle-report-config" onclick="toggleReportConfigPanel()">
             <span>AI 지침 설정 (CONFIG)</span>
           </button>
         </div>
@@ -855,5 +863,6 @@
   <script src="js/app.js?v=2u"></script>
   <script src="js/report.js?v=2u"></script>
   <script src="js/footprints.js?v=2k"></script>
+  <script src="js/push.js?v=1"></script>
 </body>
 </html>
