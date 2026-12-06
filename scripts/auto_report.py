@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import re
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -12,11 +13,17 @@ import yfinance as yf
 from google import genai
 from google.genai import types
 
+try:
+    from pywebpush import WebPushException, webpush
+except ImportError:
+    webpush = None
+    WebPushException = Exception
+
 KST = timezone(timedelta(hours=9))
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 SUPABASE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen")
+GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-4-hydrogen").strip()
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "busychronicler7800/busychronicler7800.github.io")
 
@@ -196,6 +203,74 @@ def sb_upsert(table: str, conflict_col: str, payload: dict) -> None:
     )
     if not r.ok:
         raise RuntimeError(f"Supabase UPSERT failed [{table}] ({r.status_code}): {r.text}")
+
+
+def send_web_push(title: str, body: str, url: str = "/#report-stocks", tag: str = "bc7800-report") -> None:
+    if webpush is None:
+        print("[INFO] pywebpush not installed; skipping push.")
+        return
+
+    raw_priv = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+    if not raw_priv:
+        print("[INFO] VAPID_PRIVATE_KEY not set; skipping push.")
+        return
+
+    try:
+        subs = sb_select("push_subscriptions", {"select": "endpoint,p256dh,auth,device_label"})
+    except Exception as e:
+        print(f"[WARN] push_subscriptions fetch failed: {e}")
+        return
+
+    if not subs:
+        print("[INFO] No push subscriptions registered.")
+        return
+
+    pem_text = raw_priv.replace("\\n", "\n").replace("\r\n", "\n").strip() + "\n"
+    tmp_path = None
+    try:
+        if "BEGIN" in pem_text:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False, encoding="utf-8") as tf:
+                tf.write(pem_text)
+                tmp_path = tf.name
+            key_arg = tmp_path
+        else:
+            key_arg = raw_priv
+
+        payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag}, ensure_ascii=False)
+        sent = 0
+        for s in subs:
+            sub_info = {
+                "endpoint": s["endpoint"],
+                "keys": {"p256dh": s["p256dh"], "auth": s["auth"]},
+            }
+            try:
+                webpush(
+                    subscription_info=sub_info,
+                    data=payload,
+                    vapid_private_key=key_arg,
+                    vapid_claims={"sub": "mailto:kangsihoo0530@gmail.com"},
+                    ttl=3600,
+                )
+                sent += 1
+            except WebPushException as ex:
+                status = getattr(getattr(ex, "response", None), "status_code", None)
+                print(f"[WARN] WebPush failed ({s.get('device_label')}, status={status}): {ex}")
+                if status in (404, 410):
+                    requests.delete(
+                        f"{SUPABASE_URL}/rest/v1/push_subscriptions",
+                        headers=SB_HEADERS,
+                        params={"endpoint": f"eq.{s['endpoint']}"},
+                        timeout=10,
+                    )
+            except Exception as ex:
+                print(f"[WARN] WebPush error ({s.get('device_label')}): {ex}")
+        print(f"[OK] WebPush sent to {sent}/{len(subs)} devices")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def fetch_recent_github_commits(limit: int = 6) -> list:
@@ -1181,6 +1256,12 @@ def run_stock_report(requested_slot: str = "AUTO"):
         },
     )
     print(f"[OK] stock_reports upserted for {report_key} (kiwoom_synced={kiwoom_synced}, model={used_model})")
+    send_web_push(
+        title=f"[주식] {slot_info['label']}",
+        body=result.get("headline", "실시간 주식 리포트가 발행되었습니다."),
+        url="/#report-stocks",
+        tag="bc7800-stock",
+    )
 
 
 # =========================================================
@@ -1281,6 +1362,12 @@ def run_morning_brief(force_exhibition: bool = False):
         },
     )
     print(f"[OK] morning_briefings upserted for {today_str} (model={used_model})")
+    send_web_push(
+        title="[모닝 브리핑] 07:00 발행",
+        body=result.get("headline", "오늘의 모닝 브리핑이 발행되었습니다."),
+        url="/#report-morning",
+        tag="bc7800-morning",
+    )
 
 
 # =========================================================
@@ -1348,6 +1435,12 @@ def run_daily_review():
         },
     )
     print(f"[OK] daily_reviews upserted for {target_str} (model={used_model})")
+    send_web_push(
+        title="[분석 리포트] 02:00 발행",
+        body=result.get("headline", "일일 작업 분석 리포트가 발행되었습니다."),
+        url="/#report-review",
+        tag="bc7800-review",
+    )
 
 
 # =========================================================
@@ -1421,6 +1514,12 @@ def run_work_log():
         },
     )
     print(f"[OK] work_logs upserted for {target_str} (model={used_model})")
+    send_web_push(
+        title="[작업 일지] 03:00 발행",
+        body=result.get("title", "일일 작업 일지가 발행되었습니다."),
+        url="/#report-worklog",
+        tag="bc7800-worklog",
+    )
 
 
 if __name__ == "__main__":
