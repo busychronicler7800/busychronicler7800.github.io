@@ -32,6 +32,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="styles.css?v=2s" />
+  <link rel="stylesheet" href="anatomy_panel.css?v=1" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -58,7 +59,7 @@
   </header>
 
   <main>
-    <!-- 01. SCULPTURE -->
+    <!-- 01. SCULPTURE / ANATOMY -->
     <section id="sec-anatomy" class="section active">
       <div class="stage-wrap">
         <div id="anatomy-stage"></div>
@@ -73,9 +74,28 @@
             <button class="btn-outline" id="btn-flow" onclick="toggleFlow()">FLOW : OFF</button>
             <button class="btn-outline" id="btn-invert" onclick="toggleInvertMode()">INVERT : OFF</button>
             <button class="btn-outline" onclick="resetAnatomyView()">RESET VIEW</button>
+            <button class="btn-outline" id="btn-anatomy-index" onclick="toggleAnatomyPanel()">ANATOMY INDEX</button>
           </div>
           <div class="stage-hint">DRAG / TOUCH : ROTATE · SHIFT+DRAG : PAN · SCROLL / PINCH : ZOOM</div>
         </div>
+
+        <!-- ANATOMY DETAIL PANEL (PC SLIDE-IN / MOBILE BOTTOM SHEET) -->
+        <aside id="anatomy-panel" class="anatomy-panel" aria-label="해부학 근육 상세 정보">
+          <div class="ap-header">
+            <span class="ap-kicker">ANATOMY ARCHIVE // MUSCLE SPEC</span>
+            <div class="ap-head-actions">
+              <button type="button" class="btn-sm ap-mobile-expand" id="btn-ap-expand" onclick="toggleAnatomyMobileExpand()">확장 ▲</button>
+              <button type="button" class="btn-sm" onclick="closeAnatomyPanel()">CLOSE ✕</button>
+            </div>
+          </div>
+          <div class="ap-picker">
+            <input type="text" id="ap-search" class="ap-search-input" placeholder="근육 검색 (예: 대흉근, Deltoid, 등세모근)..." oninput="filterAnatomyMuscles(this.value)" />
+            <div class="ap-chips" id="ap-chips"></div>
+          </div>
+          <div class="ap-body" id="ap-body-content">
+            <p style="font-size:0.8rem; color:#8d97a5;">LOADING ANATOMY DATA...</p>
+          </div>
+        </aside>
       </div>
     </section>
 
@@ -864,5 +884,6 @@
   <script src="js/report.js?v=2u"></script>
   <script src="js/footprints.js?v=2k"></script>
   <script src="js/push.js?v=1"></script>
+  <script src="js/anatomy_panel.js?v=1"></script>
 </body>
 </html>
