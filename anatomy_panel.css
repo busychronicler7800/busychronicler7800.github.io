@@ -1,0 +1,295 @@
+/* =========================================================
+   01. SCULPTURE / ANATOMY — SLIDE PANEL & MOBILE BOTTOM SHEET
+   ========================================================= */
+#sec-anatomy .stage-wrap {
+  position: relative;
+  overflow: hidden;
+}
+
+#sec-anatomy .stage-wrap #anatomy-stage {
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+/* PC / iPad Landscape: 모델 좌측 이동 및 살짝 축소 */
+@media (min-width: 861px) {
+  #sec-anatomy .stage-wrap.panel-open #anatomy-stage {
+    transform: translateX(-14%) scale(0.9);
+  }
+}
+
+/* Mobile Portrait: 모델 상단 이동 */
+@media (max-width: 860px) {
+  #sec-anatomy .stage-wrap.panel-open #anatomy-stage {
+    transform: translateY(-20%) scale(0.86);
+  }
+}
+
+/* 패널 본체 (PC: 우측 슬라이드) */
+.anatomy-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 410px;
+  max-width: 92vw;
+  background: rgba(6, 8, 12, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-left: 1px solid rgba(154, 180, 214, 0.24);
+  color: #f2f5f9;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(102%);
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  font-family: "Noto Sans KR", monospace, sans-serif;
+}
+
+.anatomy-panel.open {
+  transform: translateX(0);
+}
+
+/* 모바일 하단 시트 전환 */
+@media (max-width: 860px) {
+  .anatomy-panel {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    height: 54%;
+    border-left: none;
+    border-top: 1px solid rgba(154, 180, 214, 0.32);
+    transform: translateY(104%);
+    transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), height 0.32s ease;
+  }
+
+  .anatomy-panel.open {
+    transform: translateY(0);
+  }
+
+  .anatomy-panel.expanded {
+    height: 88%;
+  }
+}
+
+.ap-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+
+.ap-kicker {
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  color: #9ab4d6;
+  text-transform: uppercase;
+}
+
+.ap-head-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ap-mobile-expand {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .ap-mobile-expand {
+    display: inline-flex;
+  }
+}
+
+/* 근육 빠른 선택 바 & 검색 */
+.ap-picker {
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ap-search-input {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 0.78rem;
+  padding: 7px 10px;
+  outline: none;
+}
+
+.ap-search-input:focus {
+  border-color: #9ab4d6;
+}
+
+.ap-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.ap-chip {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #b8c2cf;
+  font-size: 0.72rem;
+  padding: 4px 9px;
+  cursor: pointer;
+  letter-spacing: 0.04em;
+  transition: all 0.18s ease;
+}
+
+.ap-chip:hover {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.ap-chip.active {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #000000;
+  font-weight: 700;
+}
+
+/* 본문 스크롤 영역 */
+.ap-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 16px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ap-title-block {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ap-region-tag {
+  display: inline-block;
+  font-size: 0.65rem;
+  letter-spacing: 0.12em;
+  color: #9ab4d6;
+  border: 1px solid rgba(154, 180, 214, 0.35);
+  padding: 2px 7px;
+  margin-bottom: 6px;
+}
+
+.ap-name-ko {
+  font-size: 1.28rem;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.ap-name-en {
+  font-size: 0.84rem;
+  color: #b5c3d6;
+  margin-top: 3px;
+  letter-spacing: 0.03em;
+}
+
+.ap-name-sub {
+  font-size: 0.74rem;
+  color: #8892a0;
+  margin-top: 4px;
+}
+
+/* 액션 버튼 줄 (ISOLATE + ADMIN EDIT) */
+.ap-action-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.ap-action-bar .btn-outline,
+.ap-action-bar .btn-sm {
+  font-size: 0.72rem;
+  padding: 6px 10px;
+}
+
+.ap-isolate-btn.active {
+  background: #9ab4d6;
+  border-color: #9ab4d6;
+  color: #06080c;
+  font-weight: 700;
+}
+
+/* 해부학 항목 카드 */
+.ap-spec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ap-spec-item {
+  border-left: 2px solid rgba(154, 180, 214, 0.35);
+  padding: 4px 0 4px 12px;
+}
+
+.ap-spec-item.clinical {
+  border-left-color: #ffffff;
+  background: rgba(154, 180, 214, 0.06);
+  padding: 10px 12px;
+}
+
+.ap-spec-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #9ab4d6;
+  margin-bottom: 4px;
+  text-transform: uppercase;
+}
+
+.ap-spec-val {
+  font-size: 0.82rem;
+  line-height: 1.62;
+  color: #e4e9f0;
+  white-space: pre-line;
+  word-break: keep-all;
+}
+
+/* 관리자 인라인 편집 폼 */
+.ap-admin-editor {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.2);
+}
+
+.ap-admin-editor .form-group {
+  margin-bottom: 10px;
+}
+
+.ap-admin-editor label {
+  display: block;
+  font-size: 0.68rem;
+  color: #9ab4d6;
+  margin-bottom: 4px;
+  letter-spacing: 0.08em;
+}
+
+.ap-admin-editor input,
+.ap-admin-editor select,
+.ap-admin-editor textarea {
+  width: 100%;
+  background: #0d1118;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-size: 0.78rem;
+  padding: 7px 9px;
+}
