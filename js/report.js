@@ -159,12 +159,13 @@ function highlightReportInline(escapedText, scaleMax = null) {
     .replace(/\[세계\]/g, '<span class="rf-tag rf-tag-world">세계</span>');
 
   html = html.replace(
-    /(^|[\s(\/·:,])([+\-])(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*%|원|만원))/g,
+    /(^|[\s(\/·:,])([+\-])(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*%p|\s*%|원|만원|주))/g,
     (match, prefix, sign, numPart) => {
       const numericVal = parseFloat(numPart.replace(/,/g, ""));
       if (!numericVal) return `${prefix}<span class="rf-flat">${sign}${numPart}</span>`;
       const cls = sign === "+" ? "rf-up" : "rf-down";
-      if (numPart.trim().endsWith("%") && scaleMax && scaleMax > 0) {
+      const trimmedUnit = numPart.trim();
+      if ((trimmedUnit.endsWith("%") || trimmedUnit.endsWith("%p")) && scaleMax && scaleMax > 0) {
         const signedVal = sign === "-" ? -numericVal : numericVal;
         const relColor = getRelativePctTextColor(signedVal, scaleMax);
         return `${prefix}<span class="${cls}" style="color:${relColor};">${sign}${numPart}</span>`;
@@ -594,6 +595,11 @@ async function loadStockReports() {
     if (selectEl) selectEl.innerHTML = `<option value="">리포트 없음</option>`;
     if (headEl) headEl.innerHTML = "아직 발행된 주식 리포트가 없습니다.";
     if (kpiEl) kpiEl.innerHTML = "";
+    const deltaPanelEl = document.getElementById("portfolio-delta-panel");
+    if (deltaPanelEl) {
+      deltaPanelEl.style.display = "none";
+      deltaPanelEl.innerHTML = "";
+    }
     if (secEl) {
       secEl.innerHTML = `
         <div class="brief-card">
@@ -622,6 +628,350 @@ async function loadStockReports() {
   selectStockReport(cachedStockReports[0].report_key);
 }
 
+const STOCK_SLOT_PRIORITY = {
+  CLOSE: 6,
+  WEEKEND: 5,
+  LATE: 4,
+  MID: 3,
+  OPEN: 2,
+  KR_CLOSE: 1
+};
+
+function formatStockQty(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return "-";
+  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(4)));
+}
+
+function formatSignedKrw(val) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return "-";
+  const num = Math.round(Number(val));
+  return `${num > 0 ? "+" : ""}${num.toLocaleString("ko-KR")}원`;
+}
+
+function formatSignedPp(val) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return "-";
+  const num = Number(val);
+  return `${num > 0 ? "+" : ""}${num.toFixed(2)}%p`;
+}
+
+function formatSignedQtyText(val) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return "-";
+  const num = Number(val);
+  if (Math.abs(num) < 1e-6) return "0주";
+  return `${num > 0 ? "+" : "-"}${formatStockQty(Math.abs(num))}주`;
+}
+
+function resolveStockDeltaContext(rep, allReports) {
+  const snap = (rep && rep.portfolio_snapshot) || {};
+  const holdings = Array.isArray(snap.holdings) ? snap.holdings : [];
+
+  if (snap.prev_comparison && snap.prev_comparison.has_prev) {
+    return {
+      comp: snap.prev_comparison,
+      holdings
+    };
+  }
+
+  // 기존 DB 스냅샷(prev_comparison 미포함)에서도 직전 거래일 리포트와 자동 비교
+  const curDate = String((rep && rep.report_date) || "").slice(0, 10);
+  const prevCandidates = (Array.isArray(allReports) ? allReports : []).filter(r => {
+    const d = String((r && r.report_date) || "").slice(0, 10);
+    return d && curDate && d < curDate && r.portfolio_snapshot && typeof r.portfolio_snapshot === "object";
+  });
+
+  if (prevCandidates.length === 0) {
+    return { comp: { has_prev: false }, holdings };
+  }
+
+  const latestPrevDate = prevCandidates.reduce(
+    (acc, r) => (String(r.report_date).slice(0, 10) > acc ? String(r.report_date).slice(0, 10) : acc),
+    ""
+  );
+  const sameDay = prevCandidates.filter(r => String(r.report_date).slice(0, 10) === latestPrevDate);
+  sameDay.sort((a, b) => {
+    const pa = STOCK_SLOT_PRIORITY[String(a.session_slot || "").toUpperCase()] || 0;
+    const pb = STOCK_SLOT_PRIORITY[String(b.session_slot || "").toUpperCase()] || 0;
+    if (pb !== pa) return pb - pa;
+    return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+  });
+
+  const prevRep = sameDay[0];
+  const prevSnap = prevRep.portfolio_snapshot || {};
+  const prevHoldings = Array.isArray(prevSnap.holdings) ? prevSnap.holdings : [];
+
+  const curEval = Number(snap.total_eval_krw || 0);
+  const curBuy = Number(snap.total_buy_krw || 0);
+  const curPnl = snap.total_pnl_krw !== undefined ? Number(snap.total_pnl_krw) : (curEval - curBuy);
+  const prevEval = Number(prevSnap.total_eval_krw || 0);
+  const prevBuy = Number(prevSnap.total_buy_krw || 0);
+  const prevPnl = prevSnap.total_pnl_krw !== undefined ? Number(prevSnap.total_pnl_krw) : (prevEval - prevBuy);
+
+  const prevMap = new Map();
+  prevHoldings.forEach((ph, idx) => {
+    if (!ph) return;
+    const keys = [ph.raw_ticker, ph.ticker].map(v => String(v || "").trim().toUpperCase()).filter(Boolean);
+    keys.forEach(k => { if (!prevMap.has(k)) prevMap.set(k, { idx, ph }); });
+  });
+
+  const matchedIdx = new Set();
+  const newHoldings = [];
+  const qtyChangedHoldings = [];
+
+  const enrichedHoldings = holdings.map(h => {
+    const keys = [h.raw_ticker, h.ticker].map(v => String(v || "").trim().toUpperCase()).filter(Boolean);
+    let hit = null;
+    for (const k of keys) {
+      if (prevMap.has(k)) { hit = prevMap.get(k); break; }
+    }
+    const hEval = h.eval_krw !== undefined ? Number(h.eval_krw) : (h.eval_man !== undefined ? Number(h.eval_man) * 10000 : null);
+    const hPnl = h.pnl_krw !== undefined ? Number(h.pnl_krw) : null;
+    const hRet = h.return_pct !== undefined ? Number(h.return_pct) : null;
+
+    if (!hit) {
+      newHoldings.push({ ticker: h.ticker, quantity: h.quantity, avg_price_krw: h.avg_price_krw, eval_krw: hEval });
+      return {
+        ...h,
+        status: "NEW",
+        qty_delta: h.quantity !== undefined ? Number(h.quantity) : null,
+        avg_price_delta_krw: null,
+        return_delta_pp: null,
+        pnl_delta_krw: hPnl,
+        eval_delta_krw: hEval
+      };
+    }
+
+    matchedIdx.add(hit.idx);
+    const ph = hit.ph;
+    const prevQty = ph.quantity !== undefined && ph.quantity !== null ? Number(ph.quantity) : null;
+    const curQty = h.quantity !== undefined && h.quantity !== null ? Number(h.quantity) : null;
+    const qtyDelta = (prevQty !== null && curQty !== null) ? Number((curQty - prevQty).toFixed(4)) : null;
+
+    const prevAvg = ph.avg_price_krw !== undefined && ph.avg_price_krw !== null ? Number(ph.avg_price_krw) : null;
+    const curAvg = h.avg_price_krw !== undefined && h.avg_price_krw !== null ? Number(h.avg_price_krw) : null;
+    const avgDelta = (prevAvg !== null && curAvg !== null) ? Math.round(curAvg - prevAvg) : null;
+
+    const prevRet = ph.return_pct !== undefined && ph.return_pct !== null ? Number(ph.return_pct) : null;
+    const retDelta = (prevRet !== null && hRet !== null) ? Number((hRet - prevRet).toFixed(2)) : null;
+
+    const prevH_Eval = ph.eval_krw !== undefined ? Number(ph.eval_krw) : (ph.eval_man !== undefined ? Number(ph.eval_man) * 10000 : null);
+    const evalDelta = (prevH_Eval !== null && hEval !== null) ? Math.round(hEval - prevH_Eval) : null;
+
+    const prevH_Pnl = ph.pnl_krw !== undefined && ph.pnl_krw !== null ? Number(ph.pnl_krw) : null;
+    const pnlDelta = (prevH_Pnl !== null && hPnl !== null) ? Math.round(hPnl - prevH_Pnl) : null;
+
+    let status = "UNCHANGED";
+    if (qtyDelta !== null && Math.abs(qtyDelta) > 1e-6) {
+      status = qtyDelta > 0 ? "INCREASED" : "DECREASED";
+      qtyChangedHoldings.push({
+        ticker: h.ticker,
+        status,
+        prev_quantity: prevQty,
+        quantity: curQty,
+        qty_delta: qtyDelta,
+        avg_price_krw: curAvg,
+        avg_price_delta_krw: avgDelta
+      });
+    }
+
+    return {
+      ...h,
+      status,
+      prev_quantity: prevQty,
+      qty_delta: qtyDelta,
+      prev_avg_price_krw: prevAvg,
+      avg_price_delta_krw: avgDelta,
+      prev_return_pct: prevRet,
+      return_delta_pp: retDelta,
+      prev_pnl_krw: prevH_Pnl,
+      pnl_delta_krw: pnlDelta,
+      prev_eval_krw: prevH_Eval,
+      eval_delta_krw: evalDelta
+    };
+  });
+
+  const soldHoldings = [];
+  prevHoldings.forEach((ph, idx) => {
+    if (matchedIdx.has(idx) || !ph) return;
+    soldHoldings.push({
+      ticker: ph.ticker || ph.raw_ticker || "UNKNOWN",
+      account_type: ph.account_type || "",
+      status: "SOLD",
+      prev_quantity: ph.quantity !== undefined ? Number(ph.quantity) : null,
+      prev_avg_price_krw: ph.avg_price_krw !== undefined ? Number(ph.avg_price_krw) : null,
+      prev_eval_krw: ph.eval_krw !== undefined ? Number(ph.eval_krw) : (ph.eval_man !== undefined ? Number(ph.eval_man) * 10000 : 0),
+      prev_pnl_krw: ph.pnl_krw !== undefined ? Number(ph.pnl_krw) : null,
+      prev_return_pct: ph.return_pct !== undefined ? Number(ph.return_pct) : null
+    });
+  });
+
+  return {
+    comp: {
+      has_prev: true,
+      prev_report_key: prevRep.report_key,
+      prev_report_date: latestPrevDate,
+      prev_session_slot: prevRep.session_slot,
+      total_eval_delta_krw: Math.round(curEval - prevEval),
+      total_buy_delta_krw: Math.round(curBuy - prevBuy),
+      total_pnl_delta_krw: Math.round(curPnl - prevPnl),
+      total_return_delta_pp: Number((Number(snap.total_return_pct || 0) - Number(prevSnap.total_return_pct || 0)).toFixed(2)),
+      us_eval_delta_krw: Math.round(Number(snap.us_eval_krw || 0) - Number(prevSnap.us_eval_krw || 0)),
+      us_return_delta_pp: Number((Number(snap.us_return_pct || 0) - Number(prevSnap.us_return_pct || 0)).toFixed(2)),
+      kr_eval_delta_krw: Math.round(Number(snap.kr_eval_krw || 0) - Number(prevSnap.kr_eval_krw || 0)),
+      kr_return_delta_pp: Number((Number(snap.kr_return_pct || 0) - Number(prevSnap.kr_return_pct || 0)).toFixed(2)),
+      new_holdings: newHoldings,
+      sold_holdings: soldHoldings,
+      qty_changed_holdings: qtyChangedHoldings
+    },
+    holdings: enrichedHoldings
+  };
+}
+
+function renderDeltaStatusBadge(status) {
+  switch (status) {
+    case "NEW":
+      return `<span class="delta-badge delta-badge-new">신규 편입</span>`;
+    case "SOLD":
+      return `<span class="delta-badge delta-badge-sold">전량 매도</span>`;
+    case "INCREASED":
+      return `<span class="delta-badge delta-badge-inc">추가 매수</span>`;
+    case "DECREASED":
+      return `<span class="delta-badge delta-badge-dec">부분 매도</span>`;
+    default:
+      return `<span class="delta-badge">유지</span>`;
+  }
+}
+
+function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
+  const panelEl = document.getElementById("portfolio-delta-panel");
+  if (!panelEl) return;
+
+  const comp = (deltaCtx && deltaCtx.comp) || {};
+  const holdings = (deltaCtx && Array.isArray(deltaCtx.holdings)) ? deltaCtx.holdings : [];
+  if (!comp.has_prev && holdings.length === 0) {
+    panelEl.style.display = "none";
+    panelEl.innerHTML = "";
+    return;
+  }
+
+  panelEl.style.display = "block";
+  const prevSlotLabel = STOCK_SLOT_LABELS[comp.prev_session_slot] || comp.prev_session_slot || "";
+  const baseText = comp.has_prev
+    ? `BASE : ${escapeHtml(comp.prev_report_date || "")}${prevSlotLabel ? ` [${escapeHtml(prevSlotLabel)}]` : ""}`
+    : "BASE : 비교 가능한 직전 거래일 스냅샷 없음";
+
+  const newList = Array.isArray(comp.new_holdings) ? comp.new_holdings : [];
+  const soldList = Array.isArray(comp.sold_holdings) ? comp.sold_holdings : [];
+  const qtyList = Array.isArray(comp.qty_changed_holdings) ? comp.qty_changed_holdings : [];
+
+  const stripItems = [];
+  if (comp.has_prev) {
+    newList.forEach(item => {
+      const qStr = item.quantity !== undefined && item.quantity !== null ? ` +${formatStockQty(item.quantity)}주` : "";
+      stripItems.push(`<span class="delta-activity-chip is-highlight">신규 편입 · ${escapeHtml(item.ticker || "")}${escapeHtml(qStr)}</span>`);
+    });
+    soldList.forEach(item => {
+      const qStr = item.prev_quantity !== undefined && item.prev_quantity !== null ? ` (-${formatStockQty(item.prev_quantity)}주)` : "";
+      stripItems.push(`<span class="delta-activity-chip is-muted">전량 매도 · ${escapeHtml(item.ticker || "")}${escapeHtml(qStr)}</span>`);
+    });
+    qtyList.forEach(item => {
+      const act = item.status === "INCREASED" ? "추가 매수" : "부분 매도";
+      stripItems.push(`<span class="delta-activity-chip">${act} · ${escapeHtml(item.ticker || "")} (${escapeHtml(formatSignedQtyText(item.qty_delta))})</span>`);
+    });
+    if (stripItems.length === 0) {
+      stripItems.push(`<span class="delta-activity-chip is-muted">직전 거래일 대비 신규 매수 · 전량 매도 · 수량 변동 없음</span>`);
+    }
+  } else {
+    stripItems.push(`<span class="delta-activity-chip is-muted">첫 스냅샷 기준 · 다음 거래일 리포트부터 전일 대비 변동이 자동 표시됩니다</span>`);
+  }
+
+  const rowsHtml = [];
+  holdings.forEach(h => {
+    const acctTag = h.account_type === "US" ? "US" : (h.account_type === "KR_ISA" ? "ISA" : "");
+    const qtyCell = h.quantity !== undefined && h.quantity !== null
+      ? `${formatStockQty(h.quantity)}주${(h.qty_delta !== null && h.qty_delta !== undefined && Math.abs(h.qty_delta) > 1e-6) ? `<div class="delta-sub ${getKrChangeClass(h.qty_delta)}">${escapeHtml(formatSignedQtyText(h.qty_delta))}</div>` : ""}`
+      : `<span class="rf-flat">-</span>`;
+
+    const avgCell = h.avg_price_krw
+      ? `${Number(h.avg_price_krw).toLocaleString("ko-KR")}원${(h.avg_price_delta_krw !== null && h.avg_price_delta_krw !== undefined && h.avg_price_delta_krw !== 0) ? `<div class="delta-sub ${getKrChangeClass(h.avg_price_delta_krw)}">${escapeHtml(formatSignedKrw(h.avg_price_delta_krw))}</div>` : ""}`
+      : `<span class="rf-flat">-</span>`;
+
+    const pnlVal = h.pnl_krw !== undefined && h.pnl_krw !== null ? Number(h.pnl_krw) : null;
+    const pnlDelta = h.pnl_delta_krw !== undefined && h.pnl_delta_krw !== null ? Number(h.pnl_delta_krw) : null;
+    const pnlCell = pnlVal !== null
+      ? `<span class="${getKrChangeClass(pnlVal)}">${escapeHtml(formatSignedKrw(pnlVal))}</span>${pnlDelta !== null ? `<div class="delta-sub ${getKrChangeClass(pnlDelta)}">전일비 ${escapeHtml(formatSignedKrw(pnlDelta))}</div>` : ""}`
+      : (h.eval_delta_krw !== null && h.eval_delta_krw !== undefined
+        ? `<span class="${getKrChangeClass(h.eval_delta_krw)}">평가 ${escapeHtml(formatSignedKrw(h.eval_delta_krw))}</span>`
+        : `<span class="rf-flat">-</span>`);
+
+    const retVal = Number(h.return_pct || 0);
+    const retColor = getRelativePctTextColor(retVal, maxAbsPct);
+    const retDelta = h.return_delta_pp !== undefined && h.return_delta_pp !== null ? Number(h.return_delta_pp) : null;
+    const retDeltaColor = retDelta !== null ? getRelativePctTextColor(retDelta, maxAbsPct) : "";
+    const retCell = `<span class="${getKrChangeClass(retVal)}" style="color:${retColor};">${retVal > 0 ? "+" : ""}${retVal.toFixed(2)}%</span>` +
+      (retDelta !== null
+        ? `<div class="delta-sub ${getKrChangeClass(retDelta)}" style="color:${retDeltaColor};">${escapeHtml(formatSignedPp(retDelta))}</div>`
+        : "");
+
+    rowsHtml.push(`
+      <tr>
+        <td class="delta-ticker-cell">
+          <span class="delta-ticker-name">${escapeHtml(h.ticker || "")}</span>
+          ${acctTag ? `<span class="delta-acct-tag">${acctTag}</span>` : ""}
+        </td>
+        <td>${renderDeltaStatusBadge(h.status)}</td>
+        <td class="delta-num-cell">${qtyCell}</td>
+        <td class="delta-num-cell">${avgCell}</td>
+        <td class="delta-num-cell">${pnlCell}</td>
+        <td class="delta-num-cell">${retCell}</td>
+      </tr>
+    `);
+  });
+
+  soldList.forEach(s => {
+    const prevQtyStr = s.prev_quantity !== null && s.prev_quantity !== undefined ? `0주 <div class="delta-sub rf-down">-${formatStockQty(s.prev_quantity)}주</div>` : `<span class="rf-flat">0주</span>`;
+    const prevAvgStr = s.prev_avg_price_krw ? `<span class="rf-flat">직전 ${Number(s.prev_avg_price_krw).toLocaleString("ko-KR")}원</span>` : `<span class="rf-flat">-</span>`;
+    const prevPnlStr = s.prev_pnl_krw !== null && s.prev_pnl_krw !== undefined ? `<span class="rf-flat">직전 ${escapeHtml(formatSignedKrw(s.prev_pnl_krw))}</span>` : `<span class="rf-flat">-</span>`;
+    const prevRetStr = s.prev_return_pct !== null && s.prev_return_pct !== undefined ? `<span class="rf-flat">직전 ${Number(s.prev_return_pct) > 0 ? "+" : ""}${Number(s.prev_return_pct).toFixed(2)}%</span>` : `<span class="rf-flat">-</span>`;
+    rowsHtml.push(`
+      <tr class="is-sold-row">
+        <td class="delta-ticker-cell">
+          <span class="delta-ticker-name">${escapeHtml(s.ticker || "")}</span>
+          ${s.account_type ? `<span class="delta-acct-tag">${s.account_type === "US" ? "US" : "ISA"}</span>` : ""}
+        </td>
+        <td>${renderDeltaStatusBadge("SOLD")}</td>
+        <td class="delta-num-cell">${prevQtyStr}</td>
+        <td class="delta-num-cell">${prevAvgStr}</td>
+        <td class="delta-num-cell">${prevPnlStr}</td>
+        <td class="delta-num-cell">${prevRetStr}</td>
+      </tr>
+    `);
+  });
+
+  panelEl.innerHTML = `
+    <div class="stock-delta-head">
+      <h3>SNAPSHOT DELTA VS PREVIOUS TRADING DAY (직전 스냅샷 대비 변동)</h3>
+      <span class="stock-delta-base">${baseText}</span>
+    </div>
+    <div class="stock-delta-strip">${stripItems.join("")}</div>
+    <div class="stock-delta-table-wrap">
+      <table class="stock-delta-table">
+        <thead>
+          <tr>
+            <th>종목</th>
+            <th>상태</th>
+            <th class="delta-num-cell">보유수량 (변동)</th>
+            <th class="delta-num-cell">평단가 (변동)</th>
+            <th class="delta-num-cell">평가손익 (전일비)</th>
+            <th class="delta-num-cell">수익률 (전일비 %p)</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml.join("")}</tbody>
+      </table>
+    </div>
+  `;
+}
+
 function selectStockReport(reportKey) {
   const rep = cachedStockReports.find(r => r.report_key === reportKey) || cachedStockReports[0];
   if (!rep) return;
@@ -645,6 +995,8 @@ function selectStockReport(reportKey) {
 
   const snap = rep.portfolio_snapshot || {};
   const maxAbsPct = computePortfolioMaxAbsPct(snap);
+  const deltaCtx = resolveStockDeltaContext(rep, cachedStockReports);
+  const comp = deltaCtx.comp || {};
 
   const pnlKrw = (snap.total_eval_krw || 0) - (snap.total_buy_krw || 0);
   const totalRet = Number(snap.total_return_pct || 0);
@@ -655,29 +1007,47 @@ function selectStockReport(reportKey) {
   const usRetColor = getRelativePctTextColor(usRet, maxAbsPct);
   const krRetColor = getRelativePctTextColor(krRet, maxAbsPct);
 
+  const evalDeltaHtml = comp.has_prev && comp.total_eval_delta_krw !== null && comp.total_eval_delta_krw !== undefined
+    ? `<div class="kpi-delta">전일비 <span class="${getKrChangeClass(comp.total_eval_delta_krw)}">${escapeHtml(formatSignedKrw(comp.total_eval_delta_krw))}</span></div>`
+    : "";
+  const pnlDeltaHtml = comp.has_prev && comp.total_pnl_delta_krw !== null && comp.total_pnl_delta_krw !== undefined
+    ? `<div class="kpi-delta">전일비 <span class="${getKrChangeClass(comp.total_pnl_delta_krw)}">${escapeHtml(formatSignedKrw(comp.total_pnl_delta_krw))}</span> (<span class="${getKrChangeClass(comp.total_return_delta_pp)}">${escapeHtml(formatSignedPp(comp.total_return_delta_pp))}</span>)</div>`
+    : "";
+  const usDeltaHtml = comp.has_prev && comp.us_return_delta_pp !== null && comp.us_return_delta_pp !== undefined
+    ? `<div class="kpi-delta">전일비 <span class="${getKrChangeClass(comp.us_return_delta_pp)}">${escapeHtml(formatSignedPp(comp.us_return_delta_pp))}</span></div>`
+    : "";
+  const krDeltaHtml = comp.has_prev && comp.kr_return_delta_pp !== null && comp.kr_return_delta_pp !== undefined
+    ? `<div class="kpi-delta">전일비 <span class="${getKrChangeClass(comp.kr_return_delta_pp)}">${escapeHtml(formatSignedPp(comp.kr_return_delta_pp))}</span></div>`
+    : "";
+
   document.getElementById("portfolio-kpi-grid").innerHTML = `
     <div class="kpi-card">
       <div class="kpi-label">TOTAL EVALUATION (총 평가금액)</div>
       <div class="kpi-val">${Number(snap.total_eval_krw || 0).toLocaleString("ko-KR")}원</div>
       <div class="kpi-sub">매입 ${Number(snap.total_buy_krw || 0).toLocaleString("ko-KR")}원</div>
+      ${evalDeltaHtml}
     </div>
     <div class="kpi-card">
       <div class="kpi-label">TOTAL P&amp;L (총 평가손익)</div>
       <div class="kpi-val ${getKrChangeClass(pnlKrw)}" style="color:${totalRetColor};">${pnlKrw > 0 ? "+" : ""}${pnlKrw.toLocaleString("ko-KR")}원</div>
       <div class="kpi-sub">수익률 <span class="${getKrChangeClass(totalRet)}" style="color:${totalRetColor};">${totalRet > 0 ? "+" : ""}${totalRet.toFixed(2)}%</span></div>
+      ${pnlDeltaHtml}
     </div>
     <div class="kpi-card">
       <div class="kpi-label">US ACCOUNT (해외 위탁종합)</div>
       <div class="kpi-val">${Number(snap.us_eval_krw || 0).toLocaleString("ko-KR")}원</div>
       <div class="kpi-sub">수익률 <span class="${getKrChangeClass(usRet)}" style="color:${usRetColor};">${usRet > 0 ? "+" : ""}${usRet.toFixed(2)}%</span></div>
+      ${usDeltaHtml}
     </div>
     <div class="kpi-card">
       <div class="kpi-label">KR ISA ACCOUNT (중개형 ISA)</div>
       <div class="kpi-val">${Number(snap.kr_eval_krw || 0).toLocaleString("ko-KR")}원</div>
       <div class="kpi-sub">수익률 <span class="${getKrChangeClass(krRet)}" style="color:${krRetColor};">${krRet > 0 ? "+" : ""}${krRet.toFixed(2)}%</span></div>
+      ${krDeltaHtml}
     </div>
   `;
 
+  renderPortfolioDeltaPanel(deltaCtx, maxAbsPct);
   renderPortfolioCharts(snap, maxAbsPct);
 
   document.getElementById("stock-sections-grid").innerHTML = `

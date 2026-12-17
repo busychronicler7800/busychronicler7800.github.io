@@ -628,6 +628,174 @@ select:focus {
   margin-top: 4px;
 }
 
+.kpi-delta {
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #1b1b1b;
+  letter-spacing: 0.02em;
+}
+
+/* 04. STOCKS — SNAPSHOT DELTA PANEL (MONOCHROME) */
+.stock-delta-panel {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 16px 18px;
+  margin-bottom: 20px;
+}
+
+.stock-delta-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid #222222;
+}
+
+.stock-delta-head h3 {
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+  margin: 0;
+}
+
+.stock-delta-base {
+  font-size: 0.71rem;
+  color: var(--muted);
+  letter-spacing: 0.05em;
+}
+
+.stock-delta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.delta-activity-chip {
+  font-size: 0.72rem;
+  padding: 3px 9px;
+  border: 1px solid #3a3a3e;
+  color: #e4e4e7;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.delta-activity-chip.is-highlight {
+  border-color: #ffffff;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  font-weight: 600;
+}
+
+.delta-activity-chip.is-muted {
+  border-color: #26262a;
+  color: var(--muted);
+  background: transparent;
+}
+
+.stock-delta-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.stock-delta-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.79rem;
+}
+
+.stock-delta-table th {
+  text-align: left;
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+  padding: 8px 10px;
+  border-bottom: 1px solid #26262a;
+  white-space: nowrap;
+}
+
+.stock-delta-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #161618;
+  color: #e4e4e7;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.stock-delta-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.stock-delta-table tbody tr.is-sold-row td {
+  opacity: 0.65;
+}
+
+.delta-ticker-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.delta-ticker-name {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.delta-acct-tag {
+  font-size: 0.64rem;
+  padding: 1px 5px;
+  border: 1px solid #333338;
+  color: #a1a1aa;
+  letter-spacing: 0.04em;
+}
+
+.delta-num-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.delta-sub {
+  font-size: 0.71rem;
+  margin-top: 2px;
+}
+
+.delta-badge {
+  display: inline-block;
+  font-size: 0.67rem;
+  padding: 2px 7px;
+  border: 1px solid #2e2e32;
+  color: #9ca3af;
+  letter-spacing: 0.03em;
+}
+
+.delta-badge-new {
+  border-color: #ffffff;
+  background: #ffffff;
+  color: #000000;
+  font-weight: 700;
+}
+
+.delta-badge-sold {
+  border-color: #52525b;
+  color: #a1a1aa;
+  text-decoration: line-through;
+}
+
+.delta-badge-inc {
+  border-color: rgba(229, 133, 133, 0.45);
+  color: #e58585;
+}
+
+.delta-badge-dec {
+  border-color: rgba(130, 169, 219, 0.45);
+  color: #82a9db;
+}
+
 .charts-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

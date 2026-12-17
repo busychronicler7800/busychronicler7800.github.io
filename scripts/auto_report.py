@@ -898,6 +898,263 @@ def format_qty(qty: float) -> str:
     return str(int(qty)) if float(qty).is_integer() else f"{qty:g}"
 
 
+def format_signed_qty(delta: float) -> str:
+    sign = "+" if delta > 0 else ("-" if delta < 0 else "")
+    return f"{sign}{format_qty(abs(delta))}주"
+
+
+SLOT_PRIORITY = {
+    "CLOSE": 6,
+    "WEEKEND": 5,
+    "LATE": 4,
+    "MID": 3,
+    "OPEN": 2,
+    "KR_CLOSE": 1,
+}
+
+
+def select_previous_trading_snapshot(prev_reports: list, today_str: str):
+    """오늘(today_str) 이전 가장 최근 거래일의 대표 스냅샷을 선택한다.
+    동일 날짜에 여러 세션 슬롯이 있으면 마감(CLOSE) > 주말(WEEKEND) > 최신 updated_at 순으로 우선한다.
+    """
+    candidates = []
+    for rep in prev_reports or []:
+        r_date = str(rep.get("report_date") or "")[:10]
+        snap = rep.get("portfolio_snapshot")
+        if not r_date or r_date >= today_str or not isinstance(snap, dict):
+            continue
+        if snap.get("total_eval_krw") is None and not snap.get("holdings"):
+            continue
+        candidates.append(rep)
+
+    if not candidates:
+        return None
+
+    latest_prev_date = max(str(r.get("report_date") or "")[:10] for r in candidates)
+    same_day = [r for r in candidates if str(r.get("report_date") or "")[:10] == latest_prev_date]
+    same_day.sort(
+        key=lambda r: (
+            SLOT_PRIORITY.get(str(r.get("session_slot") or "").upper(), 0),
+            str(r.get("updated_at") or ""),
+        ),
+        reverse=True,
+    )
+    return same_day[0]
+
+
+def _holding_match_keys(item: dict) -> list:
+    keys = []
+    raw_t = str(item.get("raw_ticker") or "").strip().upper()
+    disp_t = str(item.get("ticker") or "").strip().upper()
+    if raw_t:
+        keys.append(raw_t)
+    if disp_t and disp_t not in keys:
+        keys.append(disp_t)
+    return keys
+
+
+def compute_portfolio_delta(current_totals: dict, holding_details: list, prev_report: dict | None) -> dict:
+    """현재 잔고·평가와 직전 거래일 스냅샷을 비교해 계좌·종목별 변동을 계산한다.
+    기존(레거시) 스냅샷에 quantity/buy_krw가 없는 경우에도 안전하게 폴백한다.
+    """
+    if not prev_report or not isinstance(prev_report.get("portfolio_snapshot"), dict):
+        for h in holding_details:
+            h.update({
+                "status": "UNCHANGED",
+                "prev_quantity": None,
+                "qty_delta": None,
+                "prev_avg_price_krw": None,
+                "avg_price_delta_krw": None,
+                "prev_return_pct": None,
+                "return_delta_pp": None,
+                "prev_pnl_krw": None,
+                "pnl_delta_krw": None,
+                "prev_eval_krw": None,
+                "eval_delta_krw": None,
+            })
+        return {
+            "has_prev": False,
+            "prev_report_key": None,
+            "prev_report_date": None,
+            "prev_session_slot": None,
+            "total_eval_delta_krw": None,
+            "total_buy_delta_krw": None,
+            "total_pnl_delta_krw": None,
+            "total_return_delta_pp": None,
+            "us_eval_delta_krw": None,
+            "us_return_delta_pp": None,
+            "kr_eval_delta_krw": None,
+            "kr_return_delta_pp": None,
+            "new_holdings": [],
+            "sold_holdings": [],
+            "qty_changed_holdings": [],
+        }
+
+    prev_snap = prev_report["portfolio_snapshot"]
+    prev_total_eval = float(prev_snap.get("total_eval_krw") or 0.0)
+    prev_total_buy = float(prev_snap.get("total_buy_krw") or 0.0)
+    prev_total_pnl = (
+        float(prev_snap["total_pnl_krw"])
+        if prev_snap.get("total_pnl_krw") is not None
+        else (prev_total_eval - prev_total_buy)
+    )
+    prev_total_ret = float(prev_snap.get("total_return_pct") or 0.0)
+    prev_us_eval = float(prev_snap.get("us_eval_krw") or 0.0)
+    prev_us_ret = float(prev_snap.get("us_return_pct") or 0.0)
+    prev_kr_eval = float(prev_snap.get("kr_eval_krw") or 0.0)
+    prev_kr_ret = float(prev_snap.get("kr_return_pct") or 0.0)
+
+    prev_holdings_raw = prev_snap.get("holdings") if isinstance(prev_snap.get("holdings"), list) else []
+    prev_by_key = {}
+    for idx, ph in enumerate(prev_holdings_raw):
+        if not isinstance(ph, dict):
+            continue
+        for k in _holding_match_keys(ph):
+            if k not in prev_by_key:
+                prev_by_key[k] = (idx, ph)
+
+    matched_prev_indices = set()
+    new_holdings = []
+    qty_changed_holdings = []
+
+    for h in holding_details:
+        prev_match = None
+        for k in _holding_match_keys(h):
+            if k in prev_by_key:
+                prev_match = prev_by_key[k]
+                break
+
+        if prev_match is None:
+            h.update({
+                "status": "NEW",
+                "prev_quantity": 0.0,
+                "qty_delta": round(float(h["quantity"]), 4),
+                "prev_avg_price_krw": None,
+                "avg_price_delta_krw": None,
+                "prev_return_pct": None,
+                "return_delta_pp": None,
+                "prev_pnl_krw": 0,
+                "pnl_delta_krw": h["pnl_krw"],
+                "prev_eval_krw": 0,
+                "eval_delta_krw": h["eval_krw"],
+            })
+            new_holdings.append({
+                "ticker": h["ticker"],
+                "raw_ticker": h["raw_ticker"],
+                "account_type": h["account_type"],
+                "quantity": h["quantity"],
+                "avg_price_krw": h["avg_price_krw"],
+                "eval_krw": h["eval_krw"],
+                "return_pct": h["return_pct"],
+            })
+            continue
+
+        p_idx, ph = prev_match
+        matched_prev_indices.add(p_idx)
+
+        prev_qty = float(ph["quantity"]) if ph.get("quantity") is not None else None
+        qty_delta = round(float(h["quantity"]) - prev_qty, 4) if prev_qty is not None else None
+
+        prev_buy_krw = float(ph["buy_krw"]) if ph.get("buy_krw") is not None else None
+        if ph.get("avg_price_krw") is not None:
+            prev_avg = round(float(ph["avg_price_krw"]))
+        elif prev_buy_krw is not None and prev_qty and prev_qty > 0:
+            prev_avg = round(prev_buy_krw / prev_qty)
+        else:
+            prev_avg = None
+
+        avg_delta = (h["avg_price_krw"] - prev_avg) if (prev_avg is not None and h.get("avg_price_krw") is not None) else None
+
+        prev_ret = float(ph["return_pct"]) if ph.get("return_pct") is not None else None
+        ret_delta_pp = round(float(h["return_pct"]) - prev_ret, 2) if prev_ret is not None else None
+
+        if ph.get("eval_krw") is not None:
+            prev_eval = round(float(ph["eval_krw"]))
+        elif ph.get("eval_man") is not None:
+            prev_eval = round(float(ph["eval_man"]) * 10000)
+        else:
+            prev_eval = None
+        eval_delta = (h["eval_krw"] - prev_eval) if prev_eval is not None else None
+
+        if ph.get("pnl_krw") is not None:
+            prev_pnl = round(float(ph["pnl_krw"]))
+        elif prev_eval is not None and prev_buy_krw is not None:
+            prev_pnl = round(prev_eval - prev_buy_krw)
+        else:
+            prev_pnl = None
+        pnl_delta = (h["pnl_krw"] - prev_pnl) if prev_pnl is not None else None
+
+        if qty_delta is not None and abs(qty_delta) > 1e-6:
+            status = "INCREASED" if qty_delta > 0 else "DECREASED"
+            qty_changed_holdings.append({
+                "ticker": h["ticker"],
+                "raw_ticker": h["raw_ticker"],
+                "account_type": h["account_type"],
+                "status": status,
+                "prev_quantity": prev_qty,
+                "quantity": h["quantity"],
+                "qty_delta": qty_delta,
+                "prev_avg_price_krw": prev_avg,
+                "avg_price_krw": h["avg_price_krw"],
+                "avg_price_delta_krw": avg_delta,
+            })
+        else:
+            status = "UNCHANGED"
+
+        h.update({
+            "status": status,
+            "prev_quantity": prev_qty,
+            "qty_delta": qty_delta,
+            "prev_avg_price_krw": prev_avg,
+            "avg_price_delta_krw": avg_delta,
+            "prev_return_pct": prev_ret,
+            "return_delta_pp": ret_delta_pp,
+            "prev_pnl_krw": prev_pnl,
+            "pnl_delta_krw": pnl_delta,
+            "prev_eval_krw": prev_eval,
+            "eval_delta_krw": eval_delta,
+        })
+
+    sold_holdings = []
+    for idx, ph in enumerate(prev_holdings_raw):
+        if idx in matched_prev_indices or not isinstance(ph, dict):
+            continue
+        prev_eval = (
+            round(float(ph["eval_krw"]))
+            if ph.get("eval_krw") is not None
+            else (round(float(ph["eval_man"]) * 10000) if ph.get("eval_man") is not None else 0)
+        )
+        sold_holdings.append({
+            "ticker": ph.get("ticker") or ph.get("raw_ticker") or "UNKNOWN",
+            "raw_ticker": ph.get("raw_ticker") or ph.get("ticker") or "",
+            "account_type": ph.get("account_type") or "",
+            "status": "SOLD",
+            "prev_quantity": float(ph["quantity"]) if ph.get("quantity") is not None else None,
+            "prev_avg_price_krw": round(float(ph["avg_price_krw"])) if ph.get("avg_price_krw") is not None else None,
+            "prev_eval_krw": prev_eval,
+            "prev_pnl_krw": round(float(ph["pnl_krw"])) if ph.get("pnl_krw") is not None else None,
+            "prev_return_pct": float(ph["return_pct"]) if ph.get("return_pct") is not None else None,
+        })
+
+    return {
+        "has_prev": True,
+        "prev_report_key": prev_report.get("report_key"),
+        "prev_report_date": str(prev_report.get("report_date") or "")[:10],
+        "prev_session_slot": prev_report.get("session_slot"),
+        "total_eval_delta_krw": round(current_totals["total_eval"] - prev_total_eval),
+        "total_buy_delta_krw": round(current_totals["total_buy"] - prev_total_buy),
+        "total_pnl_delta_krw": round(current_totals["total_pnl"] - prev_total_pnl),
+        "total_return_delta_pp": round(current_totals["total_ret"] - prev_total_ret, 2),
+        "us_eval_delta_krw": round(current_totals["us_eval"] - prev_us_eval),
+        "us_return_delta_pp": round(current_totals["us_ret"] - prev_us_ret, 2),
+        "kr_eval_delta_krw": round(current_totals["kr_eval"] - prev_kr_eval),
+        "kr_return_delta_pp": round(current_totals["kr_ret"] - prev_kr_ret, 2),
+        "new_holdings": new_holdings,
+        "sold_holdings": sold_holdings,
+        "qty_changed_holdings": qty_changed_holdings,
+    }
+
+
 def normalize_comment_line(text: str) -> str:
     cleaned = re.sub(r"^\s*(?:→|->|•|-)\s*", "", (text or "").strip())
     return re.sub(r"\s*\n+\s*", " ", cleaned)
@@ -932,6 +1189,7 @@ def assemble_market_summary(
     holding_details: list,
     macro_comment: str,
     holding_comments_list: list,
+    delta_summary: dict | None = None,
 ) -> str:
     us_date = macro["S&P 500"].get("date") or macro["NASDAQ"].get("date") or ""
     kr_date = macro["KOSPI"].get("date") or ""
@@ -952,6 +1210,10 @@ def assemble_market_summary(
     if mc:
         lines.append(f"→ {mc}")
 
+    has_prev = bool(delta_summary and delta_summary.get("has_prev"))
+    us_pp_str = f", 전일비 {delta_summary['us_return_delta_pp']:+.2f}%p" if has_prev and delta_summary.get("us_return_delta_pp") is not None else ""
+    kr_pp_str = f", 전일비 {delta_summary['kr_return_delta_pp']:+.2f}%p" if has_prev and delta_summary.get("kr_return_delta_pp") is not None else ""
+
     lines.extend([
         "",
         f"[2. 보유 {len(holding_details)}종목별 실시간 분석]",
@@ -959,11 +1221,48 @@ def assemble_market_summary(
             f"• 전체 포트폴리오: 평가 {round(totals['total_eval']):,}원 / 매입 {round(totals['total_buy']):,}원 / "
             f"손익 {round(totals['total_pnl']):+,}원 ({totals['total_ret']:+.2f}%)"
         ),
-        (
-            f"- 계좌별: 해외 위탁 {round(totals['us_eval']):,}원 ({totals['us_ret']:+.2f}%) / "
-            f"국내 ISA {round(totals['kr_eval']):,}원 ({totals['kr_ret']:+.2f}%)"
-        ),
     ])
+
+    if has_prev:
+        prev_label = f"{delta_summary['prev_report_date']} {delta_summary.get('prev_session_slot') or ''}".strip()
+        lines.append(
+            f"- 직전 스냅샷({prev_label}) 대비: "
+            f"평가 {delta_summary['total_eval_delta_krw']:+,}원 / "
+            f"손익 {delta_summary['total_pnl_delta_krw']:+,}원 / "
+            f"수익률 {delta_summary['total_return_delta_pp']:+.2f}%p"
+        )
+
+    lines.append(
+        f"- 계좌별: 해외 위탁 {round(totals['us_eval']):,}원 ({totals['us_ret']:+.2f}%{us_pp_str}) / "
+        f"국내 ISA {round(totals['kr_eval']):,}원 ({totals['kr_ret']:+.2f}%{kr_pp_str})"
+    )
+
+    if has_prev:
+        new_h = delta_summary.get("new_holdings") or []
+        sold_h = delta_summary.get("sold_holdings") or []
+        qty_h = delta_summary.get("qty_changed_holdings") or []
+        if new_h or sold_h or qty_h:
+            lines.append("• 직전 거래일 대비 포지션 변동:")
+            for item in new_h:
+                lines.append(
+                    f"- [신규 편입] {item['ticker']}: {format_qty(item['quantity'])}주 매수 "
+                    f"(평단 {item['avg_price_krw']:,}원 · 평가 {item['eval_krw']:,}원)"
+                )
+            for item in sold_h:
+                qty_note = f"직전 {format_qty(item['prev_quantity'])}주" if item.get("prev_quantity") is not None else "직전 보유분"
+                ret_note = f" · 직전 수익률 {item['prev_return_pct']:+.2f}%" if item.get("prev_return_pct") is not None else ""
+                lines.append(f"- [전량 매도] {item['ticker']}: {qty_note} 전량 청산{ret_note}")
+            for item in qty_h:
+                act = "추가 매수" if item["status"] == "INCREASED" else "부분 매도"
+                avg_part = ""
+                if item.get("avg_price_delta_krw") is not None:
+                    avg_part = f" · 평단 {item['avg_price_krw']:,}원 ({item['avg_price_delta_krw']:+,}원)"
+                lines.append(
+                    f"- [{act}] {item['ticker']}: {format_qty(item['prev_quantity'])}주 → {format_qty(item['quantity'])}주 "
+                    f"({format_signed_qty(item['qty_delta'])}){avg_part}"
+                )
+        else:
+            lines.append("- 포지션 변동: 신규 편입·전량 매도·수량 변동 없음")
 
     comment_map = {}
     for entry in holding_comments_list or []:
@@ -983,12 +1282,32 @@ def assemble_market_summary(
         else:
             price_str = f"{round(h['close_price']):,}원 ({h['daily_change_pct']:+.2f}%)"
 
+        status_badge = ""
+        if h.get("status") == "NEW":
+            status_badge = " [신규 편입]"
+        elif h.get("status") == "INCREASED" and h.get("qty_delta") is not None:
+            status_badge = f" [추가 매수 {format_signed_qty(h['qty_delta'])}]"
+        elif h.get("status") == "DECREASED" and h.get("qty_delta") is not None:
+            status_badge = f" [부분 매도 {format_signed_qty(h['qty_delta'])}]"
+
         lines.append(
-            f"• {h['ticker']} ({acct_label} · 비중 {h['weight_pct']}%): "
+            f"• {h['ticker']}{status_badge} ({acct_label} · 비중 {h['weight_pct']}%): "
             f"{format_qty(h['quantity'])}주 | 현재가 {price_str}"
         )
+
+        delta_bits = []
+        if h.get("avg_price_krw"):
+            if h.get("avg_price_delta_krw") is not None and h["avg_price_delta_krw"] != 0:
+                delta_bits.append(f"평단 {h['avg_price_krw']:,}원 ({h['avg_price_delta_krw']:+,}원)")
+            else:
+                delta_bits.append(f"평단 {h['avg_price_krw']:,}원")
+        pnl_delta_str = f", 전일비 {h['pnl_delta_krw']:+,}원" if h.get("pnl_delta_krw") is not None else ""
+        ret_delta_str = f", 전일비 {h['return_delta_pp']:+.2f}%p" if h.get("return_delta_pp") is not None else ""
+        avg_prefix = f"{' | '.join(delta_bits)} | " if delta_bits else ""
+
         lines.append(
-            f"- 평가 {h['eval_krw']:,}원 (손익 {h['pnl_krw']:+,}원 · 수익률 {h['return_pct']:+.2f}%)"
+            f"- {avg_prefix}평가 {h['eval_krw']:,}원 "
+            f"(손익 {h['pnl_krw']:+,}원{pnl_delta_str} · 수익률 {h['return_pct']:+.2f}%{ret_delta_str})"
         )
 
         matched = comment_map.get(h["ticker"].lower()) or comment_map.get(h["raw_ticker"].lower())
@@ -1096,6 +1415,7 @@ def run_stock_report(requested_slot: str = "AUTO"):
             "account_type": row["account_type"],
             "currency": row["currency"],
             "quantity": qty,
+            "avg_price_krw": round(buy_krw / qty) if qty > 0 else 0,
             "close_price": price,
             "daily_change_pct": q["change_pct"],
             "session_tag": q.get("session_tag", ""),
@@ -1113,8 +1433,42 @@ def run_stock_report(requested_slot: str = "AUTO"):
 
     total_pnl = total_eval - total_buy
     total_ret = (total_pnl / total_buy * 100.0) if total_buy else 0.0
-    us_ret = ((us_eval - us_buy) / us_buy * 100.0) if us_buy else 0.0
-    kr_ret = ((kr_eval - kr_buy) / kr_buy * 100.0) if kr_buy else 0.0
+    us_pnl = us_eval - us_buy
+    us_ret = (us_pnl / us_buy * 100.0) if us_buy else 0.0
+    kr_pnl = kr_eval - kr_buy
+    kr_ret = (kr_pnl / kr_buy * 100.0) if kr_buy else 0.0
+
+    current_totals = {
+        "total_buy": total_buy,
+        "total_eval": total_eval,
+        "total_pnl": total_pnl,
+        "total_ret": total_ret,
+        "us_buy": us_buy,
+        "us_eval": us_eval,
+        "us_pnl": us_pnl,
+        "us_ret": us_ret,
+        "kr_buy": kr_buy,
+        "kr_eval": kr_eval,
+        "kr_pnl": kr_pnl,
+        "kr_ret": kr_ret,
+    }
+
+    prev_report = None
+    try:
+        recent_prev_rows = sb_select(
+            "stock_reports",
+            {
+                "select": "report_key,report_date,session_slot,updated_at,portfolio_snapshot",
+                "report_date": f"lt.{today_str}",
+                "order": "report_date.desc,updated_at.desc",
+                "limit": 15,
+            },
+        )
+        prev_report = select_previous_trading_snapshot(recent_prev_rows, today_str)
+    except Exception as e:
+        print(f"[WARN] previous trading snapshot fetch failed: {e}")
+
+    delta_summary = compute_portfolio_delta(current_totals, holding_details, prev_report)
 
     history_map = {}
     try:
@@ -1152,18 +1506,46 @@ def run_stock_report(requested_slot: str = "AUTO"):
     portfolio_snapshot = {
         "total_buy_krw": round(total_buy),
         "total_eval_krw": round(total_eval),
+        "total_pnl_krw": round(total_pnl),
         "total_return_pct": round(total_ret, 2),
+        "us_buy_krw": round(us_buy),
         "us_eval_krw": round(us_eval),
+        "us_pnl_krw": round(us_pnl),
         "us_return_pct": round(us_ret, 2),
+        "kr_buy_krw": round(kr_buy),
         "kr_eval_krw": round(kr_eval),
+        "kr_pnl_krw": round(kr_pnl),
         "kr_return_pct": round(kr_ret, 2),
+        "prev_comparison": delta_summary,
         "history": history_list,
         "holdings": [
             {
                 "ticker": h["ticker"],
+                "raw_ticker": h["raw_ticker"],
+                "account_type": h["account_type"],
+                "currency": h["currency"],
+                "quantity": h["quantity"],
+                "avg_price_krw": h["avg_price_krw"],
+                "buy_krw": h["buy_krw"],
+                "eval_krw": h["eval_krw"],
+                "pnl_krw": h["pnl_krw"],
                 "eval_man": h["eval_man"],
                 "return_pct": h["return_pct"],
+                "daily_change_pct": h["daily_change_pct"],
+                "weight_pct": h["weight_pct"],
+                "close_price": h["close_price"],
                 "session_tag": h["session_tag"],
+                "status": h["status"],
+                "prev_quantity": h["prev_quantity"],
+                "qty_delta": h["qty_delta"],
+                "prev_avg_price_krw": h["prev_avg_price_krw"],
+                "avg_price_delta_krw": h["avg_price_delta_krw"],
+                "prev_return_pct": h["prev_return_pct"],
+                "return_delta_pp": h["return_delta_pp"],
+                "prev_pnl_krw": h["prev_pnl_krw"],
+                "pnl_delta_krw": h["pnl_delta_krw"],
+                "prev_eval_krw": h["prev_eval_krw"],
+                "eval_delta_krw": h["eval_delta_krw"],
             }
             for h in holding_details
         ],
@@ -1184,10 +1566,41 @@ def run_stock_report(requested_slot: str = "AUTO"):
         format_macro_item("KOSDAQ", macro["KOSDAQ"]),
         format_macro_item("USD/KRW", macro["USD/KRW"], "원"),
     ])
-    holdings_compact = "\n".join([
-        f"- {h['ticker']}|{h['account_type']}|{format_qty(h['quantity'])}주|비중{h['weight_pct']}%|일간{h['daily_change_pct']:+.2f}%|평가{h['eval_man']}만|누적{h['return_pct']:+.2f}%|{h['session_tag']}"
-        for h in holding_details
-    ])
+    holdings_compact_lines = []
+    for h in holding_details:
+        qty_delta_txt = f"({format_signed_qty(h['qty_delta'])})" if h.get("qty_delta") else ""
+        ret_delta_txt = f"(전일비{h['return_delta_pp']:+.2f}%p)" if h.get("return_delta_pp") is not None else ""
+        holdings_compact_lines.append(
+            f"- {h['ticker']}|{h['account_type']}|{h['status']}|{format_qty(h['quantity'])}주{qty_delta_txt}"
+            f"|평단{h['avg_price_krw']:,}원|비중{h['weight_pct']}%|일간{h['daily_change_pct']:+.2f}%"
+            f"|평가{h['eval_man']}만|누적{h['return_pct']:+.2f}%{ret_delta_txt}|{h['session_tag']}"
+        )
+    holdings_compact = "\n".join(holdings_compact_lines)
+
+    if delta_summary["has_prev"]:
+        delta_lines = [
+            f"기준 스냅샷: {delta_summary['prev_report_date']} ({delta_summary.get('prev_session_slot') or '-'})",
+            (
+                f"전체 변동: 평가 {delta_summary['total_eval_delta_krw']:+,}원 / "
+                f"손익 {delta_summary['total_pnl_delta_krw']:+,}원 / "
+                f"수익률 {delta_summary['total_return_delta_pp']:+.2f}%p "
+                f"(해외 {delta_summary['us_return_delta_pp']:+.2f}%p, 국내ISA {delta_summary['kr_return_delta_pp']:+.2f}%p)"
+            ),
+        ]
+        if delta_summary["new_holdings"]:
+            delta_lines.append("신규 편입: " + ", ".join(f"{x['ticker']}({format_qty(x['quantity'])}주)" for x in delta_summary["new_holdings"]))
+        if delta_summary["sold_holdings"]:
+            delta_lines.append("전량 매도: " + ", ".join(x["ticker"] for x in delta_summary["sold_holdings"]))
+        if delta_summary["qty_changed_holdings"]:
+            delta_lines.append(
+                "수량 변동: " + ", ".join(
+                    f"{x['ticker']}({format_signed_qty(x['qty_delta'])})"
+                    for x in delta_summary["qty_changed_holdings"]
+                )
+            )
+        delta_compact = "\n".join(delta_lines)
+    else:
+        delta_compact = "(비교 가능한 직전 거래일 스냅샷 없음)"
 
     prompt = f"""너는 미국 주식·국내 ISA ETF 개인 투자자의 실시간 포트폴리오 전략가다.
 기준 시각: {today_str} ({weekday_ko}) {time_hm} KST
@@ -1202,13 +1615,16 @@ def run_stock_report(requested_slot: str = "AUTO"):
 총 평가 {round(total_eval):,}원 (손익 {round(total_pnl):+,}원, {total_ret:+.2f}%) | 해외 {us_ret:+.2f}% | 국내ISA {kr_ret:+.2f}%
 {holdings_compact}
 
+[직전 거래일 스냅샷 대비 변동]
+{delta_compact}
+
 [최근 증시 헤드라인]
 {chr(10).join(market_news) if market_news else "(없음)"}
 
 [필드별 작성 규칙]
 1. headline: "{today_str} ({weekday_ko}) {slot_info['label']} — 핵심 장세 및 계좌 대응 한 줄 요약"
 2. macro_comment: 현재 세션({slot_info['label']}) 기준 한·미 증시·금리(US10Y)·VIX·환율 흐름 핵심 해석 2~3문장.
-3. holding_comments: 보유 종목 {len(holding_details)}개 전체에 대해 ticker(위 이름 그대로)와 comment(현재가 흐름·비중 기준 1~2문장 전략 코멘트)를 빠짐없이 반환.
+3. holding_comments: 보유 종목 {len(holding_details)}개 전체에 대해 ticker(위 이름 그대로)와 comment(현재가 흐름·비중·직전 거래일 대비 수량/수익률 변동 기준 1~2문장 전략 코멘트)를 빠짐없이 반환.
 4. strategy_action: 아래 2개 소제목 형식으로 지금 시점의 구체적 대응 방향 작성:
    [A. {slot_info['label']} 핵심 대응 전략]
    • 비중·매매 포지션: ...
@@ -1224,19 +1640,11 @@ def run_stock_report(requested_slot: str = "AUTO"):
     market_summary = assemble_market_summary(
         sync_notice=sync_status["notice"],
         macro=macro,
-        totals={
-            "total_buy": total_buy,
-            "total_eval": total_eval,
-            "total_pnl": total_pnl,
-            "total_ret": total_ret,
-            "us_eval": us_eval,
-            "us_ret": us_ret,
-            "kr_eval": kr_eval,
-            "kr_ret": kr_ret,
-        },
+        totals=current_totals,
         holding_details=holding_details,
         macro_comment=result.get("macro_comment", ""),
         holding_comments_list=result.get("holding_comments", []),
+        delta_summary=delta_summary,
     )
 
     sb_upsert(
