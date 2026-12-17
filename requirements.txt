@@ -1,2 +1,4 @@
 requests
+numpy
 matplotlib
+fast-flights>=3.0.0
