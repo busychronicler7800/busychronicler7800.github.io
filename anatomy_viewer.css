@@ -368,12 +368,13 @@
   }
 
   .av-meta-top {
-    font-size: 0.62rem;
-    white-space: nowrap;
+    font-size: 0.60rem;
+    flex-wrap: wrap;
+    gap: 4px 10px;
   }
 
   .av-telemetry {
-    top: 38px;
+    top: 46px;
     font-size: 0.64rem;
   }
 
