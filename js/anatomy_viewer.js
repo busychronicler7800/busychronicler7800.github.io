@@ -355,14 +355,14 @@ if (hostEl) {
     let s = String(raw || "")
       .replace(/[.·]+/g, " ")
       .trim();
-    if (!s) return " ";
+    if (!s) return "근육";
     if (isEnglish) {
       s = s.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
-    } else {
-      s = s.replace(/\s+/g, "");
+      if (!s) return "MUSCLE";
+      return s.includes(" ") ? s : `${s} `;
     }
-    if (!s) return " ";
-    return s.endsWith(" ") ? s : `${s} `;
+    s = s.replace(/\s+/g, "");
+    return s || "근육";
   }
 
   function getMeshTermSet(meshName, isBone = false) {
@@ -405,8 +405,8 @@ if (hostEl) {
       .toUpperCase();
     const engPhrase = formatGlyphPhrase(cleanedEn || (isBone ? "BONE" : "MUSCLE"), true);
     return {
-      ko: isBone ? "뼈대골격 " : engPhrase,
-      hanja: isBone ? "골격계통 " : engPhrase,
+      ko: isBone ? "뼈대골격" : engPhrase,
+      hanja: isBone ? "골격계통" : engPhrase,
       eng: engPhrase,
     };
   }
@@ -448,7 +448,7 @@ if (hostEl) {
 
     const total = chars.length;
     const gridSize = total <= 256 ? 16 : Math.ceil(Math.sqrt(total));
-    const cellSize = gridSize <= 16 ? 64 : 48;
+    const cellSize = gridSize <= 16 ? 96 : 64;
     const canvas = document.createElement("canvas");
     canvas.width = gridSize * cellSize;
     canvas.height = gridSize * cellSize;
@@ -468,9 +468,9 @@ if (hostEl) {
 
       const isHangul = /[\uAC00-\uD7A3]/.test(ch);
       if (isHangul) {
-        ctx.font = `600 ${Math.floor(cellSize * 0.72)}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
+        ctx.font = `700 ${Math.floor(cellSize * 0.78)}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
       } else {
-        ctx.font = `600 ${Math.floor(cellSize * 0.74)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
+        ctx.font = `700 ${Math.floor(cellSize * 0.78)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
       }
       ctx.fillText(ch, cx, cy);
     }
@@ -731,11 +731,19 @@ if (hostEl) {
     const { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount } = surfData;
     if (!worldPos || vertCount === 0 || triCount === 0) return [];
 
-    // Identical uniform micro-typography grid pitch for BOTH skull/bones and muscles
-    const stepRow = mobile ? 0.0048 : 0.0036;
-    const stepCol = mobile ? 0.0044 : 0.0033;
-    const normalOffset = 0.0008;
-    const minGap = stepCol * 0.70;
+    // Dense, uniform non-overlapping micro-typography pitch (worldSize < stepCol < stepRow)
+    const stepRow = mobile ? 0.0040 : 0.00295;
+    const stepCol = mobile ? 0.00385 : 0.00285;
+    const normalOffset = 0.0005;
+    const minGap = stepCol * 0.88;
+    const minGapSq = minGap * minGap;
+
+    let meshMinX = Infinity;
+    for (let i = 0; i < vertCount; i++) {
+      const vx = worldPos[i * 3];
+      if (vx < meshMinX) meshMinX = vx;
+    }
+    if (!Number.isFinite(meshMinX)) meshMinX = 0;
 
     const getVert = (idx) => ({
       x: worldPos[idx * 3],
@@ -839,7 +847,7 @@ if (hostEl) {
       const cy = e1z * e2x - e1x * e2z;
       const cz = e1x * e2y - e1y * e2x;
       const area2 = Math.hypot(cx, cy, cz);
-      if (area2 > 1e-8 && Math.abs(cy) / area2 > 0.50) {
+      if (area2 > 1e-8 && Math.abs(cy) / area2 > 0.62) {
         const minZ = Math.min(A.z, B.z, C.z);
         const maxZ = Math.max(A.z, B.z, C.z);
         const rzMin = Math.ceil(minZ / stepRow);
@@ -872,8 +880,9 @@ if (hostEl) {
           const steps = Math.max(1, Math.round(sl / stepCol));
           for (let s = 0; s <= steps; s++) {
             const ts = s / steps;
+            const hx = H0.x + (H1.x - H0.x) * ts;
             flatCapsPoints.push({
-              x: H0.x + (H1.x - H0.x) * ts,
+              x: hx,
               y: H0.y + (H1.y - H0.y) * ts,
               z: planeZ,
               nx: H0.nx + (H1.nx - H0.nx) * ts,
@@ -881,14 +890,14 @@ if (hostEl) {
               nz: H0.nz + (H1.nz - H0.nz) * ts,
               u: H0.u + (H1.u - H0.u) * ts,
               v: H0.v + (H1.v - H0.v) * ts,
-              col: s,
+              col: Math.max(0, Math.round((hx - meshMinX) / stepCol)) + Math.abs(rz * 2),
             });
           }
         }
       }
     }
 
-    const occupied = new Set();
+    const occupiedGrid = new Map();
     const points = [];
 
     const pushPoint = (p, colIdx) => {
@@ -904,9 +913,27 @@ if (hostEl) {
       const gx = Math.round(ox / minGap);
       const gy = Math.round(oy / minGap);
       const gz = Math.round(oz / minGap);
-      const cellKey = `${gx}|${gy}|${gz}`;
-      if (occupied.has(cellKey)) return false;
-      occupied.add(cellKey);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            const bucket = occupiedGrid.get(`${gx + dx}|${gy + dy}|${gz + dz}`);
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const qx = bucket[k][0] - ox;
+              const qy = bucket[k][1] - oy;
+              const qz = bucket[k][2] - oz;
+              if (qx * qx + qy * qy + qz * qz < minGapSq) return false;
+            }
+          }
+        }
+      }
+      const centerKey = `${gx}|${gy}|${gz}`;
+      let centerBucket = occupiedGrid.get(centerKey);
+      if (!centerBucket) {
+        centerBucket = [];
+        occupiedGrid.set(centerKey, centerBucket);
+      }
+      centerBucket.push([ox, oy, oz]);
 
       const rgb = sampleTexColor(texSampler, p.u, p.v, origColor);
       points.push({
@@ -987,7 +1014,7 @@ if (hostEl) {
 
         let segIdx = 0;
         let segStartDist = 0;
-        let colCursor = 0;
+        let colCursor = (r + 5000) * 2;
 
         for (let d = 0; d <= totalLen + 1e-6; d += stepCol) {
           const targetD = Math.min(d, totalLen);
@@ -1144,8 +1171,8 @@ if (hostEl) {
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 2,
-      polygonOffsetUnits: 2,
+      polygonOffsetFactor: 0.5,
+      polygonOffsetUnits: 0.5,
     });
 
     const occMatWire = new THREE.ShaderMaterial({
@@ -1211,8 +1238,8 @@ if (hostEl) {
 
     fillMergedPointCharIndices(meshes, charIdxAttr, atlas);
 
-    // Finer & smaller micro-typography sizing
-    const worldSize = mobile ? 0.0056 : 0.0038;
+    // Strictly smaller than stepCol so dense glyphs stay crisp and non-overlapping
+    const worldSize = mobile ? 0.00355 : 0.00265;
     const h = hostEl.clientHeight || 700;
     const fovRad = (camera.fov * Math.PI) / 180;
     const projScale = h / (2 * Math.tan(fovRad / 2));
@@ -1274,8 +1301,9 @@ if (hostEl) {
           vIsBone = aMeshMeta.y;
 
           float dist = max(0.08, -mvPosition.z);
-          float ptSize = clamp((uWorldSize * uProjectionScale * uDpr) / dist, 1.3 * uDpr, 21.0 * uDpr);
-          gl_PointSize = (ndotv < -0.06) ? 0.0 : ptSize;
+          float angleShrink = mix(0.74, 1.0, smoothstep(0.06, 0.45, ndotv));
+          float ptSize = clamp((uWorldSize * angleShrink * uProjectionScale * uDpr) / dist, 1.35 * uDpr, 20.0 * uDpr);
+          gl_PointSize = (ndotv < 0.04) ? 0.0 : ptSize;
 
           // Balanced softbox studio lighting (clear form & readable shadows, zero black crush)
           vec3 keyDir = normalize(vec3(-0.36, 0.48, 0.80));
@@ -1306,7 +1334,7 @@ if (hostEl) {
         varying float vFacing;
 
         void main() {
-          float edgeFade = smoothstep(-0.04, 0.22, vFacing);
+          float edgeFade = smoothstep(0.05, 0.30, vFacing);
           if (edgeFade <= 0.005) discard;
 
           float charIdx = vCharIdx.x;
@@ -1324,7 +1352,7 @@ if (hostEl) {
 
           float col = mod(charIdx, uGridSize);
           float row = floor(charIdx / uGridSize);
-          vec2 localCoord = mix(vec2(0.03), vec2(0.97), gl_PointCoord);
+          vec2 localCoord = mix(vec2(0.04), vec2(0.96), gl_PointCoord);
           vec2 uv = vec2(
             (col + localCoord.x) / uGridSize,
             (row + localCoord.y) / uGridSize
