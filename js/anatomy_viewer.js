@@ -3,11 +3,22 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 // =========================================================
-// CONFIG & READ-ONLY SUPABASE HOOK (AUTO-FALLBACK TO DUMMY)
+// CONFIG & SECURITY CONSTANTS
 // =========================================================
 const SUPABASE_URL = "https://busychronicler7800-github-io-delta.vercel.app";
 const SUPABASE_ANON_KEY = "sb_publishable_A3BcYO4bYJZGBbKmFivEaw_vTQqYIae";
-const DEFAULT_MODEL_URL = "assets/models/anatomy.glb";
+const ADMIN_EMAIL = "kangsihoo0530@gmail.com";
+
+const PRIVATE_BUCKET = "private-assets";
+const PRIVATE_MODEL_PATH = "anatomy.glb";
+const SIGNED_URL_TTL_SEC = 300;
+const LOCAL_DEV_MODEL_URL = "assets/models/anatomy.glb";
+const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+
+const sb =
+  typeof window.supabase !== "undefined" && window.supabase.createClient
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+    : null;
 
 const REGION_LABELS = {
   HEAD_NECK: "HEAD & NECK · 두경부",
@@ -34,7 +45,7 @@ const FALLBACK_MUSCLES = [
   },
   {
     mesh_key: "deltoid",
-    mesh_aliases: ["Deltoid_L", "Deltoid_R", "Deltoid"],
+    mesh_aliases: ["Deltoid_Anterior_Middle_Posterior", "Deltoid_L", "Deltoid_R", "Deltoid"],
     region: "SHOULDER",
     name_ko: "삼각근",
     name_en: "Deltoid",
@@ -47,7 +58,7 @@ const FALLBACK_MUSCLES = [
   },
   {
     mesh_key: "pectoralis_major",
-    mesh_aliases: ["Pectoralis_Major_L", "Pectoralis_Major_R", "Pectoralis_Major"],
+    mesh_aliases: ["Pectoralis_Major_Clavicular_Sternocostal_Abdominal", "Pectoralis_Major"],
     region: "TRUNK",
     name_ko: "대흉근",
     name_en: "Pectoralis Major",
@@ -58,64 +69,13 @@ const FALLBACK_MUSCLES = [
     action: "견관절 수평내전, 내회전, 굴곡(쇄골부), 신전(흉골부)",
     clinical_notes: "단축 시 견갑골 전인 및 상완 내회전을 유발하여 충돌증후군 위험 증가.",
   },
-  {
-    mesh_key: "latissimus_dorsi",
-    mesh_aliases: ["Latissimus_Dorsi", "Latissimus_Dorsi_L", "Latissimus_Dorsi_R"],
-    region: "TRUNK",
-    name_ko: "광배근",
-    name_en: "Latissimus Dorsi",
-    name_latin: "M. latissimus dorsi",
-    origin: "T7~L5 극돌기, 흉요근막, 장골능 후방, 하부 3~4 늑골",
-    insertion: "상완골 결절간구 바닥 (Intertubercular sulcus)",
-    nerve: "흉배신경 (Thoracodorsal nerve, C6~C8)",
-    action: "견관절 신전, 내전, 내회전 및 요추 신전 보조",
-    clinical_notes: "단축 시 오버헤드 팔 들기 동작에서 보상성 요추 과전만 유발.",
-  },
-  {
-    mesh_key: "biceps_brachii",
-    mesh_aliases: ["Biceps_Brachii_L", "Biceps_Brachii_R", "Biceps_Brachii"],
-    region: "UPPER_LIMB",
-    name_ko: "상완이두근",
-    name_en: "Biceps Brachii",
-    name_latin: "M. biceps brachii",
-    origin: "견갑골 관절상결절(장두), 오훼돌기(단두)",
-    insertion: "요골 조면 (Radial tuberosity), 전완근막",
-    nerve: "근피신경 (Musculocutaneous nerve, C5~C6)",
-    action: "주관절 굴곡, 전완 회외, 견관절 굴곡 보조",
-    clinical_notes: "장두건염(Speed's test, Yergason's test) 감별 평가 핵심 근육.",
-  },
-  {
-    mesh_key: "rectus_abdominis",
-    mesh_aliases: ["Rectus_Abdominis", "Rectus_Abdominis_L", "Rectus_Abdominis_R"],
-    region: "TRUNK",
-    name_ko: "복직근",
-    name_en: "Rectus Abdominis",
-    name_latin: "M. rectus abdominis",
-    origin: "치골결합 및 치골능",
-    insertion: "제5~7 늑연골, 검상돌기",
-    nerve: "제7~12 늑간신경 (T7~T12)",
-    action: "체간 굴곡, 골반 후방경사, 복압 유지",
-    clinical_notes: "요추 안정화 및 골반 전방경사 교정 운동의 핵심 협력근.",
-  },
-  {
-    mesh_key: "rectus_femoris",
-    mesh_aliases: ["Rectus_Femoris_L", "Rectus_Femoris_R", "Rectus_Femoris"],
-    region: "LOWER_LIMB",
-    name_ko: "대퇴직근",
-    name_en: "Rectus Femoris",
-    name_latin: "M. rectus femoris",
-    origin: "하전장골극 (AIIS) 및 관골구 상연",
-    insertion: "슬개골 기저부 및 슬개건을 통해 경골 조면",
-    nerve: "대퇴신경 (Femoral nerve, L2~L4)",
-    action: "슬관절 신전 및 고관절 굴곡 (2관절 근육)",
-    clinical_notes: "Ely's test로 단축 여부를 평가하며 골반 전방경사와 밀접.",
-  },
 ];
 
 // =========================================================
 // VIEWER STATE
 // =========================================================
 const state = {
+  user: null,
   musclesData: [],
   meshes: [],
   selectedMesh: null,
@@ -124,20 +84,43 @@ const state = {
   isIsolated: false,
   wireframe: false,
   autoRotate: false,
+  renderTone: "mono", // "mono" (default slate/clay) | "realistic"
+  loadedSourceKey: null,
   defaultCamPos: new THREE.Vector3(0, 1.35, 3.2),
   defaultTarget: new THREE.Vector3(0, 1.05, 0),
 };
+
+const monoTextureCache = new Map();
 
 const hostEl = document.getElementById("av-canvas-host");
 const modelStatusEl = document.getElementById("av-model-status");
 const dbStatusEl = document.getElementById("av-db-status");
 const meshCounterEl = document.getElementById("av-mesh-counter");
+const toneBadgeEl = document.getElementById("av-tone-badge");
 const telemetryEl = document.getElementById("av-telemetry");
 const hiddenBadgeEl = document.getElementById("av-hidden-badge");
 const chipsEl = document.getElementById("av-mesh-chips");
 const detailBodyEl = document.getElementById("av-detail-body");
 const searchEl = document.getElementById("av-search");
 
+const lockOverlayEl = document.getElementById("av-lock-overlay");
+const lockTitleEl = document.getElementById("av-lock-title");
+const lockDescEl = document.getElementById("av-lock-desc");
+const btnLockSignin = document.getElementById("btn-av-lock-signin");
+
+const authBtnEl = document.getElementById("av-auth-btn");
+const authModalEl = document.getElementById("av-auth-modal");
+const authCloseBtn = document.getElementById("btn-av-auth-close");
+const authLoggedOutEl = document.getElementById("av-auth-logged-out");
+const authLoggedInEl = document.getElementById("av-auth-logged-in");
+const authUserInfoEl = document.getElementById("av-auth-user-info");
+const authMsgEl = document.getElementById("av-auth-msg");
+const signinFormEl = document.getElementById("av-signin-form");
+const signinEmailEl = document.getElementById("av-signin-email");
+const signinPasswordEl = document.getElementById("av-signin-password");
+const signoutBtnEl = document.getElementById("btn-av-signout");
+
+const btnTone = document.getElementById("btn-av-tone");
 const btnIsolate = document.getElementById("btn-av-isolate");
 const btnHide = document.getElementById("btn-av-hide");
 const btnReset = document.getElementById("btn-av-reset");
@@ -156,7 +139,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.1;
+renderer.toneMappingExposure = 1.08;
 hostEl.appendChild(renderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -167,23 +150,21 @@ controls.maxDistance = 10;
 controls.target.copy(state.defaultTarget);
 controls.update();
 
-// Monochrome 3-point lighting
-scene.add(new THREE.AmbientLight(0xd4d4d8, 0.65));
+scene.add(new THREE.AmbientLight(0xd4d4d8, 0.68));
 
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
 keyLight.position.set(2.5, 4.2, 3.2);
 scene.add(keyLight);
 
-const rimLight = new THREE.DirectionalLight(0xa1a1aa, 0.9);
+const rimLight = new THREE.DirectionalLight(0xa1a1aa, 0.95);
 rimLight.position.set(-3.0, 2.5, -2.5);
 scene.add(rimLight);
 
-const fillLight = new THREE.DirectionalLight(0x71717a, 0.45);
+const fillLight = new THREE.DirectionalLight(0x71717a, 0.48);
 fillLight.position.set(0, -2.0, 2.0);
 scene.add(fillLight);
 
-// Subtle monochrome floor grid
-const gridHelper = new THREE.GridHelper(4, 16, 0x2e2e32, 0x161618);
+const gridHelper = new THREE.GridHelper(4, 16, 0x262626, 0x121214);
 gridHelper.position.y = 0;
 scene.add(gridHelper);
 
@@ -210,10 +191,13 @@ function normKey(str) {
   return String(str || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 }
 
+function isAdminUser() {
+  return Boolean(state.user && state.user.email === ADMIN_EMAIL);
+}
+
 async function loadMuscleDatabase() {
-  if (typeof window.supabase !== "undefined" && window.supabase.createClient) {
+  if (sb) {
     try {
-      const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
       const { data, error } = await sb
         .from("anatomy_muscles")
         .select("*")
@@ -224,6 +208,8 @@ async function loadMuscleDatabase() {
         state.musclesData = data;
         dbStatusEl.textContent = `DB: LIVE (${data.length})`;
         dbStatusEl.classList.add("is-live");
+        renderMeshChips(searchEl.value);
+        renderDetailPanel();
         return;
       }
     } catch (err) {
@@ -252,13 +238,61 @@ function findMuscleRecord(meshName) {
 }
 
 // =========================================================
-// MODEL LOADING (.GLB + AUTOMATIC MONOCHROME DUMMY RIG)
+// MONOCHROME SLATE / CLAY TEXTURE CONVERSION (CACHED)
+// =========================================================
+function getMonochromeTexture(origTex) {
+  if (!origTex || !origTex.image) return null;
+  if (monoTextureCache.has(origTex.uuid)) {
+    return monoTextureCache.get(origTex.uuid);
+  }
+
+  try {
+    const img = origTex.image;
+    const w = img.width || img.naturalWidth || 0;
+    const h = img.height || img.naturalHeight || 0;
+    if (!w || !h) return null;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      // Subtle slate/clay tone with preserved muscle fiber contrast
+      const boosted = Math.max(0, Math.min(255, (lum - 128) * 1.18 + 136));
+      d[i] = Math.round(boosted * 0.96);
+      d[i + 1] = Math.round(boosted * 0.98);
+      d[i + 2] = Math.round(Math.min(255, boosted * 1.03));
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    const monoTex = new THREE.CanvasTexture(canvas);
+    monoTex.flipY = origTex.flipY;
+    monoTex.wrapS = origTex.wrapS;
+    monoTex.wrapT = origTex.wrapT;
+    monoTex.colorSpace = THREE.SRGBColorSpace;
+    monoTex.needsUpdate = true;
+
+    monoTextureCache.set(origTex.uuid, monoTex);
+    return monoTex;
+  } catch (err) {
+    console.warn("[ANATOMY 3D] Monochrome texture synthesis fallback:", err);
+    return null;
+  }
+}
+
+// =========================================================
+// MODEL LOADING (.GLB + PRIVATE STORAGE + DUMMY RIG)
 // =========================================================
 function createMonochromeMaterial(tone = 0x9ca3af) {
   return new THREE.MeshStandardMaterial({
     color: tone,
-    roughness: 0.58,
-    metalness: 0.14,
+    roughness: 0.65,
+    metalness: 0.08,
     emissive: new THREE.Color(0x000000),
     emissiveIntensity: 0.0,
     wireframe: state.wireframe,
@@ -268,7 +302,6 @@ function createMonochromeMaterial(tone = 0x9ca3af) {
 function buildDummyAnatomyRig() {
   const rig = new THREE.Group();
 
-  // Non-interactive minimal monochrome skeletal core (reference silhouette)
   const coreMat = new THREE.MeshStandardMaterial({
     color: 0x222226,
     roughness: 0.85,
@@ -317,13 +350,12 @@ function buildDummyAnatomyRig() {
   return rig;
 }
 
-function registerLoadedObject(rootObj, label) {
+function registerLoadedObject(rootObj, label, isLiveModel = false) {
   while (modelRoot.children.length > 0) {
     modelRoot.remove(modelRoot.children[0]);
   }
   modelRoot.add(rootObj);
 
-  // Normalize bounding box to sit cleanly on y = 0 with height ~1.8
   const box = new THREE.Box3().setFromObject(rootObj);
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
@@ -345,14 +377,22 @@ function registerLoadedObject(rootObj, label) {
   rootObj.traverse((child) => {
     if (!child.isMesh || child.userData.nonInteractive) return;
     if (!child.name) child.name = `Mesh_${state.meshes.length + 1}`;
-    // Clone material per mesh so individual highlight never affects siblings
+
     const baseMat = child.material
       ? (Array.isArray(child.material) ? child.material[0].clone() : child.material.clone())
       : createMonochromeMaterial(0xa1a1aa);
+
     if (!baseMat.emissive) baseMat.emissive = new THREE.Color(0x000000);
     child.material = baseMat;
-    child.userData.origColor = baseMat.color ? baseMat.color.clone() : new THREE.Color(0xa1a1aa);
+
+    const origMap = baseMat.map || null;
+    const monoMap = origMap ? getMonochromeTexture(origMap) : null;
+
+    child.userData.origMap = origMap;
+    child.userData.monoMap = monoMap;
+    child.userData.origColor = baseMat.color ? baseMat.color.clone() : new THREE.Color(0xffffff);
     child.userData.origEmissive = baseMat.emissive.clone();
+    child.userData.origRoughness = typeof baseMat.roughness === "number" ? baseMat.roughness : 0.65;
     state.meshes.push(child);
   });
 
@@ -362,10 +402,12 @@ function registerLoadedObject(rootObj, label) {
   state.isIsolated = false;
 
   modelStatusEl.textContent = label;
+  modelStatusEl.classList.toggle("is-live", isLiveModel);
   meshCounterEl.textContent = `MESHES : ${state.meshes.length}`;
+
   fitCameraToModel();
   applyVisualState();
-  renderMeshChips();
+  renderMeshChips(searchEl.value);
   renderDetailPanel();
 }
 
@@ -383,34 +425,134 @@ function fitCameraToModel() {
   controls.update();
 }
 
-function loadModelOrFallback() {
-  const params = new URLSearchParams(window.location.search);
-  const forceDemo = params.get("demo") === "1";
-  const modelUrl = params.get("model") || DEFAULT_MODEL_URL;
-
-  if (forceDemo) {
-    registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (DEMO)");
-    return;
+function showLockOverlay(title, desc, showSignIn = true) {
+  while (modelRoot.children.length > 0) {
+    modelRoot.remove(modelRoot.children[0]);
   }
+  state.meshes = [];
+  state.selectedMesh = null;
+  state.hoveredMesh = null;
+  state.hiddenMeshes.clear();
+  state.isIsolated = false;
 
+  lockTitleEl.textContent = title;
+  lockDescEl.textContent = desc;
+  btnLockSignin.style.display = showSignIn ? "inline-flex" : "none";
+  lockOverlayEl.hidden = false;
+
+  modelStatusEl.textContent = "MODEL: LOCKED";
+  modelStatusEl.classList.remove("is-live");
+  meshCounterEl.textContent = "MESHES : 0";
+  applyVisualState();
+  renderMeshChips("");
+  renderDetailPanel();
+}
+
+function hideLockOverlay() {
+  lockOverlayEl.hidden = true;
+}
+
+function loadGlbFromUrl(url, statusLabel) {
+  hideLockOverlay();
+  modelStatusEl.textContent = "LOADING 3D...";
   const loader = new GLTFLoader();
   loader.load(
-    modelUrl,
+    url,
     (gltf) => {
-      modelStatusEl.classList.add("is-live");
-      registerLoadedObject(gltf.scene, `MODEL: ${modelUrl.split("/").pop()}`);
+      registerLoadedObject(gltf.scene, statusLabel, true);
     },
     undefined,
-    () => {
-      registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (GLB 대기)");
+    (err) => {
+      console.warn("[ANATOMY 3D] GLB load failed:", err);
+      if (IS_LOCAL_HOST) {
+        registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (LOCAL FALLBACK)", false);
+      } else {
+        showLockOverlay(
+          "PRIVATE ASSET LOAD FAILED",
+          "서명된 URL에서 3D 모델을 불러오지 못했습니다. Supabase Storage `private-assets/anatomy.glb` 업로드 및 권한을 확인하세요.",
+          !isAdminUser()
+        );
+      }
     }
   );
 }
 
+async function resolveAndLoadModel(forceReload = false) {
+  const params = new URLSearchParams(window.location.search);
+  const forceLocked = params.get("locked") === "1";
+  const forceDemo = params.get("demo") === "1";
+  const customModel = params.get("model");
+  const admin = isAdminUser();
+
+  const sourceKey = `${forceLocked}|${forceDemo}|${customModel || ""}|${admin ? state.user.email : "guest"}`;
+  if (!forceReload && state.loadedSourceKey === sourceKey) {
+    return;
+  }
+  state.loadedSourceKey = sourceKey;
+
+  if (forceLocked) {
+    showLockOverlay(
+      "ADMIN AUTHENTICATION REQUIRED",
+      "라이선스 보호를 위해 고해상도 3D 해부학 메쉬(anatomy.glb)는 관리자 인증 후 Supabase Private Storage 서명 URL을 통해서만 로드됩니다.",
+      !admin
+    );
+    return;
+  }
+
+  if (forceDemo) {
+    hideLockOverlay();
+    registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (DEMO)", false);
+    return;
+  }
+
+  if (admin && sb) {
+    try {
+      modelStatusEl.textContent = "REQUESTING SIGNED URL...";
+      const { data, error } = await sb.storage
+        .from(PRIVATE_BUCKET)
+        .createSignedUrl(PRIVATE_MODEL_PATH, SIGNED_URL_TTL_SEC);
+
+      if (!error && data && data.signedUrl) {
+        loadGlbFromUrl(data.signedUrl, "MODEL: PRIVATE SIGNED URL");
+        return;
+      }
+      console.warn("[ANATOMY 3D] Signed URL unavailable:", error ? error.message : "empty response");
+    } catch (err) {
+      console.warn("[ANATOMY 3D] Signed URL request failed:", err);
+    }
+
+    if (IS_LOCAL_HOST) {
+      loadGlbFromUrl(customModel || LOCAL_DEV_MODEL_URL, "MODEL: LOCAL DEV (anatomy.glb)");
+    } else {
+      showLockOverlay(
+        "PRIVATE ASSET NOT READY",
+        "관리자 인증은 완료되었으나 Supabase Private Storage(private-assets/anatomy.glb)에서 파일을 찾지 못했습니다.",
+        false
+      );
+    }
+    return;
+  }
+
+  // Non-admin user
+  if (IS_LOCAL_HOST) {
+    loadGlbFromUrl(customModel || LOCAL_DEV_MODEL_URL, "MODEL: LOCAL DEV (anatomy.glb)");
+    return;
+  }
+
+  showLockOverlay(
+    "ADMIN AUTHENTICATION REQUIRED",
+    "라이선스 보호를 위해 고해상도 3D 해부학 메쉬(anatomy.glb)는 관리자 로그인 후에만 열람할 수 있습니다.",
+    true
+  );
+}
+
 // =========================================================
-// HIGHLIGHT, ISOLATE, HIDE, RESET LOGIC
+// MONOCHROME / REALISTIC RENDERING + HIGHLIGHT / ISOLATE / HIDE
 // =========================================================
 function applyVisualState() {
+  const hasSel = Boolean(state.selectedMesh);
+  const isMono = state.renderTone === "mono";
+
   for (const mesh of state.meshes) {
     const isSelected = mesh === state.selectedMesh;
     const isHovered = mesh === state.hoveredMesh;
@@ -424,22 +566,61 @@ function applyVisualState() {
 
     const mat = mesh.material;
     mat.wireframe = state.wireframe;
+
+    const targetMap = isMono
+      ? (isSelected && mesh.userData.origMap ? mesh.userData.origMap : (mesh.userData.monoMap || mesh.userData.origMap || null))
+      : (mesh.userData.origMap || null);
+
+    if (mat.map !== targetMap) {
+      mat.map = targetMap;
+      mat.needsUpdate = true;
+    }
+
     if (isSelected) {
-      mat.color.setHex(0xffffff);
-      mat.emissive.setHex(0x52525b);
-      mat.emissiveIntensity = 0.75;
+      // Selected muscle pops vividly against slate monochrome context
+      if (mesh.userData.origMap) {
+        mat.color.setHex(0xffffff);
+      } else {
+        mat.color.setHex(0xffffff);
+      }
+      mat.emissive.setHex(isMono ? 0x3b1f1f : 0x45454d);
+      mat.emissiveIntensity = isMono ? 0.34 : 0.42;
+      if (typeof mat.roughness === "number") mat.roughness = 0.45;
     } else if (isHovered) {
-      mat.color.copy(mesh.userData.origColor);
-      mat.emissive.setHex(0x3f3f46);
-      mat.emissiveIntensity = 0.45;
+      if (isMono) {
+        mat.color.setHex(0xe4e4e7);
+        mat.emissive.setHex(0x27272a);
+        mat.emissiveIntensity = 0.35;
+      } else {
+        mat.color.copy(mesh.userData.origColor);
+        mat.emissive.setHex(0x3f3f46);
+        mat.emissiveIntensity = 0.42;
+      }
+      if (typeof mat.roughness === "number") mat.roughness = 0.55;
+    } else if (isMono) {
+      // Quiet slate/clay monochrome base (darker when another mesh is selected)
+      mat.color.setHex(hasSel ? 0x5c616a : 0x9fa5b0);
+      mat.emissive.setHex(0x000000);
+      mat.emissiveIntensity = 0.0;
+      if (typeof mat.roughness === "number") mat.roughness = 0.74;
     } else {
-      mat.color.copy(mesh.userData.origColor);
+      if (hasSel) {
+        mat.color.copy(mesh.userData.origColor).multiplyScalar(0.55);
+      } else {
+        mat.color.copy(mesh.userData.origColor);
+      }
       mat.emissive.copy(mesh.userData.origEmissive);
       mat.emissiveIntensity = 0.0;
+      if (typeof mat.roughness === "number") mat.roughness = mesh.userData.origRoughness;
     }
   }
 
-  const hasSel = Boolean(state.selectedMesh);
+  btnTone.classList.toggle("active", isMono);
+  btnTone.textContent = isMono ? "TONE : MONO" : "TONE : REAL";
+  if (toneBadgeEl) {
+    toneBadgeEl.textContent = isMono ? "TONE : MONOCHROME" : "TONE : REALISTIC";
+  }
+
   btnIsolate.disabled = !hasSel;
   btnHide.disabled = !hasSel;
   btnIsolate.classList.toggle("active", state.isIsolated);
@@ -511,7 +692,7 @@ function renderMeshChips(filterText = "") {
   });
 
   if (items.length === 0) {
-    chipsEl.innerHTML = `<span style="font-size:0.73rem; color:#71717a;">일치하는 메쉬가 없습니다.</span>`;
+    chipsEl.innerHTML = `<span style="font-size:0.73rem; color:var(--muted);">표시할 메쉬가 없습니다.</span>`;
     return;
   }
 
@@ -531,7 +712,7 @@ function renderDetailPanel() {
     detailBodyEl.innerHTML = `
       <div class="av-empty-state">
         <div class="av-empty-title">SELECT A MUSCLE MESH</div>
-        <p>3D 뷰포트에서 근육 메쉬를 클릭하거나 상단 칩을 선택하면 기시·정지·지배신경·작용 정보가 표시됩니다.</p>
+        <p>3D 뷰포트에서 근육 메쉬를 클릭하거나 상단 칩을 선택하면 해당 근육만 선명하게 강조되며 기시·정지·지배신경·작용 정보가 표시됩니다.</p>
       </div>
     `;
     return;
@@ -589,6 +770,76 @@ function renderDetailPanel() {
 }
 
 // =========================================================
+// AUTH MODAL & SUPABASE SESSION SYNC
+// =========================================================
+function updateAuthUI(user) {
+  state.user = user || null;
+  const admin = isAdminUser();
+
+  if (state.user) {
+    authBtnEl.classList.add("signed-in");
+    authBtnEl.innerHTML = `${escHtml(state.user.email)} ${admin ? '<span class="badge-admin">ADMIN</span>' : ""}`;
+    authLoggedOutEl.style.display = "none";
+    authLoggedInEl.style.display = "block";
+    authUserInfoEl.innerHTML = `SIGNED IN AS <strong>${escHtml(state.user.email)}</strong> ${admin ? '<span class="badge-admin">ADMIN</span>' : ""}`;
+  } else {
+    authBtnEl.classList.remove("signed-in");
+    authBtnEl.textContent = "SIGN IN";
+    authLoggedOutEl.style.display = "block";
+    authLoggedInEl.style.display = "none";
+    authUserInfoEl.textContent = "";
+  }
+}
+
+function openAuthModal() {
+  authMsgEl.textContent = "";
+  authModalEl.classList.add("open");
+  if (!state.user) {
+    setTimeout(() => signinEmailEl.focus(), 50);
+  }
+}
+
+function closeAuthModal() {
+  authModalEl.classList.remove("open");
+}
+
+authBtnEl.addEventListener("click", openAuthModal);
+btnLockSignin.addEventListener("click", openAuthModal);
+authCloseBtn.addEventListener("click", closeAuthModal);
+authModalEl.addEventListener("click", (ev) => {
+  if (ev.target === authModalEl) closeAuthModal();
+});
+
+signinFormEl.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (!sb) {
+    authMsgEl.textContent = "Supabase 클라이언트를 초기화하지 못했습니다.";
+    return;
+  }
+  const email = signinEmailEl.value.trim();
+  const password = signinPasswordEl.value;
+  authMsgEl.textContent = "SIGNING IN...";
+
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) {
+    authMsgEl.textContent = "SIGN IN FAILED : " + error.message;
+    return;
+  }
+
+  updateAuthUI(data.user);
+  closeAuthModal();
+  await resolveAndLoadModel(true);
+});
+
+signoutBtnEl.addEventListener("click", async () => {
+  if (!sb) return;
+  await sb.auth.signOut();
+  updateAuthUI(null);
+  closeAuthModal();
+  await resolveAndLoadModel(true);
+});
+
+// =========================================================
 // EVENTS (RAYCASTER + BUTTONS + RESIZE)
 // =========================================================
 function raycastFromEvent(ev) {
@@ -606,6 +857,7 @@ renderer.domElement.addEventListener("pointerdown", (ev) => {
 });
 
 renderer.domElement.addEventListener("pointermove", (ev) => {
+  if (state.meshes.length === 0) return;
   const hit = raycastFromEvent(ev);
   if (hit !== state.hoveredMesh) {
     state.hoveredMesh = hit;
@@ -615,8 +867,9 @@ renderer.domElement.addEventListener("pointermove", (ev) => {
 });
 
 renderer.domElement.addEventListener("pointerup", (ev) => {
+  if (state.meshes.length === 0) return;
   const dist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
-  if (dist > 6) return; // Dragged camera, not a click
+  if (dist > 6) return;
   const hit = raycastFromEvent(ev);
   if (hit) {
     selectMesh(hit);
@@ -641,6 +894,10 @@ detailBodyEl.addEventListener("click", (ev) => {
 });
 
 searchEl.addEventListener("input", (ev) => renderMeshChips(ev.target.value));
+btnTone.addEventListener("click", () => {
+  state.renderTone = state.renderTone === "mono" ? "realistic" : "mono";
+  applyVisualState();
+});
 btnIsolate.addEventListener("click", toggleIsolate);
 btnHide.addEventListener("click", hideSelectedMesh);
 btnReset.addEventListener("click", resetViewer);
@@ -673,8 +930,28 @@ function animate() {
 }
 animate();
 
-// Boot sequence
+// =========================================================
+// BOOT SEQUENCE
+// =========================================================
 (async () => {
   await loadMuscleDatabase();
-  loadModelOrFallback();
+
+  if (sb) {
+    try {
+      const { data } = await sb.auth.getSession();
+      updateAuthUI(data && data.session ? data.session.user : null);
+    } catch (err) {
+      console.warn("[ANATOMY 3D] Session check failed:", err);
+      updateAuthUI(null);
+    }
+
+    sb.auth.onAuthStateChange((_event, session) => {
+      updateAuthUI(session ? session.user : null);
+      resolveAndLoadModel(false);
+    });
+  } else {
+    updateAuthUI(null);
+  }
+
+  await resolveAndLoadModel(false);
 })();
