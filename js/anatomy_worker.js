@@ -95,7 +95,7 @@ function buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize) {
   const edtZ = new Float32Array(cellSize + 1);
 
   const INF = 1e10;
-  const spread = cellSize * 0.11;
+  const spread = cellSize * 0.12;
 
   for (let i = 1; i < charsCount; i++) {
     const glyphOff = i * cellPx;
@@ -120,8 +120,7 @@ function buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize) {
 
     edt2d(outerGrid, cellSize, edtF, edtD1, edtV, edtZ);
     edt2d(innerGrid, cellSize, edtF, edtD1, edtV, edtZ);
-    gaussianBlur2d(alphaBuf, softInk, blurTmp, cellSize, 4, 2.0);
-    gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, 10, 5.5);
+    gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, 6, 3.2);
 
     const avgInk = sumAlpha / cellPx;
     const inkComp = Math.max(0.84, Math.min(1.22, Math.sqrt(0.18 / Math.max(avgInk, 0.045))));
@@ -143,8 +142,8 @@ function buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize) {
 
         const outIdx = (atlasRowOff + x) * 4;
         atlasData[outIdx] = Math.round(sdfNorm * 255);
-        atlasData[outIdx + 1] = Math.round(Math.min(1, softInk[k] * 1.18) * 255);
-        atlasData[outIdx + 2] = Math.round(Math.min(1, farMass[k] * 1.65) * 255);
+        atlasData[outIdx + 1] = glyphAlphas[glyphOff + k];
+        atlasData[outIdx + 2] = Math.round(Math.min(1, farMass[k] * 1.55) * 255);
         atlasData[outIdx + 3] = inkByte;
       }
     }
@@ -378,9 +377,9 @@ function sampleMeshContourRowsRaw(rawMesh, surfData, mobile, globalGrid) {
   if (rawMesh.suppressGlyphs) return [];
 
   const sizeScale = rawMesh.sizeScale || 1.0;
-  const stepRow = (mobile ? 0.0045 : 0.0034) * sizeScale;
-  const stepCol = (mobile ? 0.0041 : 0.0031) * sizeScale;
-  const normalOffset = 0.0009;
+  const stepRow = (mobile ? 0.0058 : 0.0052) * sizeScale;
+  const stepCol = (mobile ? 0.0053 : 0.00475) * sizeScale;
+  const normalOffset = 0.0004;
   const minGap = stepCol * 0.88;
   const minGapSq = minGap * minGap;
   const globalGap = stepCol * 0.52;

@@ -18,7 +18,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v23";
+const CACHE_SCHEMA_VERSION = "v24";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -623,9 +623,10 @@ if (hostEl) {
   function makeAtlasDataTexture(atlasData, atlasDim) {
     const tex = new THREE.DataTexture(atlasData, atlasDim, atlasDim, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.flipY = false;
-    tex.generateMipmaps = false;
-    tex.minFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = maxAnisotropy;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.colorSpace = THREE.NoColorSpace;
@@ -633,7 +634,7 @@ if (hostEl) {
     return tex;
   }
 
-  function rasterizeGlyphSheet(meshes, mobile) {
+  function rasterizeGlyphSheet(meshes, _mobile) {
     const chars = [];
     const charMap = new Map();
 
@@ -660,7 +661,7 @@ if (hostEl) {
 
     const total = chars.length;
     const gridSize = total <= 256 ? 16 : Math.ceil(Math.sqrt(total));
-    const cellSize = mobile ? 64 : 80;
+    const cellSize = 64;
     const cellPx = cellSize * cellSize;
     const atlasDim = gridSize * cellSize;
     const glyphAlphas = new Uint8Array(total * cellPx);
@@ -673,8 +674,9 @@ if (hostEl) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    const hangulFont = `500 ${Math.floor(cellSize * 0.64)}px "IBM Plex Sans KR", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
-    const monoFont = `500 ${Math.floor(cellSize * 0.68)}px "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace`;
+    // ~20% cell padding prevents cross-cell bleed during hardware LinearMipmapLinearFilter downsampling
+    const hangulFont = `500 ${Math.floor(cellSize * 0.58)}px "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif`;
+    const monoFont = `500 ${Math.floor(cellSize * 0.62)}px "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace`;
 
     for (let i = 1; i < chars.length; i++) {
       const ch = chars[i];
@@ -737,7 +739,7 @@ if (hostEl) {
     const edtZ = new Float32Array(cellSize + 1);
 
     const INF = 1e10;
-    const spread = cellSize * 0.11;
+    const spread = cellSize * 0.12;
 
     for (let i = 1; i < chars.length; i++) {
       const glyphOff = i * cellPx;
@@ -762,8 +764,7 @@ if (hostEl) {
 
       edt2d(outerGrid, cellSize, edtF, edtD1, edtV, edtZ);
       edt2d(innerGrid, cellSize, edtF, edtD1, edtV, edtZ);
-      gaussianBlur2d(alphaBuf, softInk, blurTmp, cellSize, 4, 2.0);
-      gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, 10, 5.5);
+      gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, 6, 3.2);
 
       const avgInk = sumAlpha / cellPx;
       const inkComp = Math.max(0.84, Math.min(1.22, Math.sqrt(0.18 / Math.max(avgInk, 0.045))));
@@ -785,8 +786,8 @@ if (hostEl) {
 
           const outIdx = (atlasRowOff + x) * 4;
           atlasData[outIdx] = Math.round(sdfNorm * 255);
-          atlasData[outIdx + 1] = Math.round(Math.min(1, softInk[k] * 1.18) * 255);
-          atlasData[outIdx + 2] = Math.round(Math.min(1, farMass[k] * 1.65) * 255);
+          atlasData[outIdx + 1] = glyphAlphas[glyphOff + k];
+          atlasData[outIdx + 2] = Math.round(Math.min(1, farMass[k] * 1.55) * 255);
           atlasData[outIdx + 3] = inkByte;
         }
       }
@@ -1114,9 +1115,9 @@ if (hostEl) {
     if (opts.suppressGlyphs) return [];
 
     const sizeScale = opts.sizeScale || 1.0;
-    const stepRow = (mobile ? 0.0045 : 0.0034) * sizeScale;
-    const stepCol = (mobile ? 0.0041 : 0.0031) * sizeScale;
-    const normalOffset = 0.0009;
+    const stepRow = (mobile ? 0.0058 : 0.0052) * sizeScale;
+    const stepCol = (mobile ? 0.0053 : 0.00475) * sizeScale;
+    const normalOffset = 0.0004;
     const minGap = stepCol * 0.88;
     const minGapSq = minGap * minGap;
     const globalGrid = opts.globalGrid || null;
@@ -1568,10 +1569,7 @@ if (hostEl) {
         }
         vec3 Nv = normalize(normalMatrix * aNormal);
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        float dist = max(0.05, -mvPos.z);
-        float viewBias = clamp(dist * 0.0018 + 0.0008, 0.0012, 0.0046);
-        mvPos.xyz -= Nv * 0.00045;
-        mvPos.z -= viewBias;
+        mvPos.xyz -= Nv * 0.0004;
         gl_Position = projectionMatrix * mvPos;
       }
     `;
@@ -1584,7 +1582,7 @@ if (hostEl) {
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 1.2,
+      polygonOffsetFactor: 2.0,
       polygonOffsetUnits: 2.0,
     });
 
@@ -1630,7 +1628,7 @@ if (hostEl) {
     state.hasMountedPointCloud = true;
     if (bundle.dbSig) state.mountedDbSig = bundle.dbSig;
 
-    const worldSize = mobile ? 0.00415 : 0.00315;
+    const worldSize = mobile ? 0.0057 : 0.0051;
     const h = hostEl.clientHeight || 700;
     const fovRad = (camera.fov * Math.PI) / 180;
     const projScale = h / (2 * Math.tan(fovRad / 2));
@@ -1680,7 +1678,7 @@ if (hostEl) {
         varying float vFacing;
         varying float vDigitIdx;
         varying float vBandTone;
-        varying float vRawPxCss;
+        varying float vPointSizeCss;
         varying float vPtSizePhys;
 
         void main() {
@@ -1693,10 +1691,11 @@ if (hostEl) {
             return;
           }
 
-          vec3 N = normalize(normalMatrix * aNormal);
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          vec3 Nobj = normalize(aNormal);
+          vec3 liftedPos = position + Nobj * 0.0015;
+          vec3 N = normalize(normalMatrix * Nobj);
+          vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
           float dist = max(0.05, -mvPosition.z);
-          mvPosition.z += clamp(dist * 0.0005, 0.0002, 0.0012);
           gl_Position = projectionMatrix * mvPosition;
 
           vec3 V = normalize(-mvPosition.xyz);
@@ -1725,18 +1724,18 @@ if (hostEl) {
           vRim = rim;
           vShade = pow(rawShade, 1.18);
 
-          // Energy-conserving halftone point footprint prevents sub-pixel twinkling at any distance
+          // Clamp minimum point size >= 2.8px to stop sub-pixel twinkling at any distance
           float angleShrink = mix(0.86, 1.0, smoothstep(0.06, 0.46, ndotv));
-          float halftoneScale = mix(0.68, 1.04, smoothstep(0.04, 0.86, vShade));
+          float halftoneScale = mix(0.70, 1.04, smoothstep(0.04, 0.86, vShade));
           float rawPxCss = (uWorldSize * aMeshMeta.w * halftoneScale * angleShrink * uProjectionScale) / dist;
-          float ptSizeCss = clamp(rawPxCss, 2.30, 44.0);
-          float ptSizePhys = ptSizeCss * uDpr;
+          float ptSizeCss = clamp(rawPxCss, 2.80, 48.0);
+          float ptSizePhys = max(2.80, ptSizeCss * uDpr);
           gl_PointSize = (ndotv < 0.01) ? 0.0 : ptSizePhys;
 
-          vRawPxCss = rawPxCss;
+          vPointSizeCss = ptSizeCss;
           vPtSizePhys = ptSizePhys;
-          vOverdrawAtten = pow(clamp(rawPxCss / max(ptSizeCss, 0.001), 0.14, 1.0), 1.15);
-          vCloseBoost = mix(1.0, 1.18, smoothstep(6.0, 18.0, rawPxCss));
+          vOverdrawAtten = pow(clamp(rawPxCss / max(ptSizeCss, 0.001), 0.22, 1.0), 0.95);
+          vCloseBoost = mix(1.0, 1.16, smoothstep(7.0, 18.0, rawPxCss));
 
           // Ryoji Ikeda horizontal telemetry bands & binary/decimal numeric stream
           float band = floor(position.y * 64.0);
@@ -1770,7 +1769,7 @@ if (hostEl) {
         varying float vFacing;
         varying float vDigitIdx;
         varying float vBandTone;
-        varying float vRawPxCss;
+        varying float vPointSizeCss;
         varying float vPtSizePhys;
 
         vec4 sampleGlyphCell(float idx, vec2 localCoord) {
@@ -1783,17 +1782,22 @@ if (hostEl) {
           return texture2D(uAtlas, uv);
         }
 
-        float evalMultiScaleGlyph(vec4 texel, float shadeVal, float rawPxCss, float ptSizePhys, vec2 ptCoord) {
-          float weightEdge = mix(0.545, 0.445, smoothstep(0.06, 0.90, shadeVal));
-          float sdfAa = clamp(1.05 / max(ptSizePhys, 1.0), 0.015, 0.22);
-          float sharpGlyph = smoothstep(weightEdge - sdfAa, weightEdge + sdfAa, texel.r);
-          float midGlyph = smoothstep(0.06, 0.72, texel.g);
+        float evalLodGlyph(vec4 texel, float shadeVal, float pointSizeCss, float ptSizePhys, vec2 ptCoord) {
+          // Far & mid distance: smooth anti-aliased soft circular dot eliminates moiré and shimmering
           vec2 centered = ptCoord - 0.5;
-          float radialDot = exp(-dot(centered, centered) * 13.5);
-          float farGlyph = radialDot * mix(0.64, 1.12, clamp(texel.b * 1.35, 0.0, 1.0));
-          float tFarToMid = smoothstep(2.6, 5.8, rawPxCss);
-          float tMidToSharp = smoothstep(5.4, 9.8, rawPxCss);
-          return mix(mix(farGlyph, midGlyph, tFarToMid), sharpGlyph, tMidToSharp);
+          float radialDist = length(centered);
+          float softDot = exp(-dot(centered, centered) * 11.0) * smoothstep(0.50, 0.24, radialDist);
+          float dotWeighted = softDot * mix(0.78, 1.06, clamp(texel.b * 1.25, 0.0, 1.0));
+
+          // Close-up: mipmapped glyph alpha blending into crisp SDF edges
+          float weightEdge = mix(0.54, 0.45, smoothstep(0.06, 0.90, shadeVal));
+          float sdfAa = clamp(1.15 / max(ptSizePhys, 1.0), 0.018, 0.24);
+          float sdfGlyph = smoothstep(weightEdge - sdfAa, weightEdge + sdfAa, texel.r);
+          float mipGlyph = texel.g;
+          float textGlyph = mix(mipGlyph, sdfGlyph, smoothstep(7.5, 13.0, pointSizeCss));
+
+          float textFactor = smoothstep(4.5, 9.0, pointSizeCss);
+          return mix(dotWeighted, textGlyph, textFactor);
         }
 
         void main() {
@@ -1803,13 +1807,13 @@ if (hostEl) {
 
           float isIkedaNum = step(3.5, uScriptMode);
           float shadeEff = isIkedaNum > 0.5 ? pow(vShade, 1.15) : vShade;
-          vec2 localCoord = mix(vec2(0.03), vec2(0.97), gl_PointCoord);
+          vec2 localCoord = mix(vec2(0.06), vec2(0.94), clamp(gl_PointCoord, 0.0, 1.0));
 
           vec4 texel;
           float glyph;
           if (isIkedaNum > 0.5) {
             texel = sampleGlyphCell(vDigitIdx, localCoord);
-            glyph = evalMultiScaleGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
+            glyph = evalLodGlyph(texel, shadeEff, vPointSizeCss, vPtSizePhys, gl_PointCoord);
           } else if (uScriptMode > 2.5) {
             float ramp = clamp(vShade * 6.0, 0.0, 6.0);
             float idx0 = 1.0 + floor(ramp);
@@ -1817,23 +1821,21 @@ if (hostEl) {
             float blend = smoothstep(0.22, 0.78, fract(ramp));
             vec4 t0 = sampleGlyphCell(idx0, localCoord);
             vec4 t1 = sampleGlyphCell(idx1, localCoord);
-            float g0 = evalMultiScaleGlyph(t0, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
-            float g1 = evalMultiScaleGlyph(t1, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
+            float g0 = evalLodGlyph(t0, shadeEff, vPointSizeCss, vPtSizePhys, gl_PointCoord);
+            float g1 = evalLodGlyph(t1, shadeEff, vPointSizeCss, vPtSizePhys, gl_PointCoord);
             texel = mix(t0, t1, blend);
             glyph = mix(g0, g1, blend);
           } else {
             float charIdx = uScriptMode > 1.5 ? vCharIdx.z : (uScriptMode > 0.5 ? vCharIdx.y : vCharIdx.x);
             if (charIdx < 0.5) discard;
             texel = sampleGlyphCell(charIdx, localCoord);
-            glyph = evalMultiScaleGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
+            glyph = evalLodGlyph(texel, shadeEff, vPointSizeCss, vPtSizePhys, gl_PointCoord);
           }
-
-          if (glyph < 0.015) discard;
 
           float isSelected = step(0.5, vMeshState.g);
           float isHovered = step(0.5, vMeshState.b);
           float isDimmed = step(0.5, vMeshState.a);
-          float distAlpha = mix(0.24, 1.0, vOverdrawAtten);
+          float distAlpha = mix(0.34, 1.0, vOverdrawAtten);
           float inkComp = mix(1.0, texel.a * 1.5, 0.55);
           float toneScale = vToneScale;
 
@@ -1883,7 +1885,7 @@ if (hostEl) {
             }
           }
 
-          if (alpha < 0.008) discard;
+          if (alpha < 0.01) discard;
           gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
         }
       `,
@@ -2323,7 +2325,7 @@ if (hostEl) {
       child.userData.isFacialMuscle = isFacialMuscle;
       child.userData.suppressGlyphs = suppressGlyphs;
       child.userData.toneScale = toneScale;
-      child.userData.sizeScale = isHead ? (mobile ? 0.68 : 0.62) : 1.0;
+      child.userData.sizeScale = isHead ? (mobile ? 0.70 : 0.64) : 1.0;
       child.userData.origMat = origMat;
       child.userData.meshViewMat = createSolidMeshViewMaterial(child, origMat);
       child.material = child.userData.meshViewMat;
@@ -2574,9 +2576,9 @@ if (hostEl) {
         const nz = wNorm[v3 + 2];
         const g3 = ptCursor * 3;
 
-        positions[g3] = wPos[v3] + nx * 0.0009;
-        positions[g3 + 1] = wPos[v3 + 1] + ny * 0.0009;
-        positions[g3 + 2] = wPos[v3 + 2] + nz * 0.0009;
+        positions[g3] = wPos[v3] + nx * 0.0004;
+        positions[g3 + 1] = wPos[v3 + 1] + ny * 0.0004;
+        positions[g3 + 2] = wPos[v3 + 2] + nz * 0.0004;
 
         normalsI8[g3] = Math.round(Math.max(-1, Math.min(1, nx)) * 127);
         normalsI8[g3 + 1] = Math.round(Math.max(-1, Math.min(1, ny)) * 127);
@@ -2979,7 +2981,7 @@ if (hostEl) {
     };
 
     try {
-      const worker = new Worker("js/anatomy_worker.js?v=1");
+      const worker = new Worker("js/anatomy_worker.js?v=2");
       state.activeWorker = worker;
 
       const transferables = [sheet.glyphAlphas.buffer];
