@@ -775,6 +775,7 @@ function renderDetailPanel() {
 function updateAuthUI(user) {
   state.user = user || null;
   const admin = isAdminUser();
+  const adminNavEls = document.querySelectorAll(".admin-only");
 
   if (state.user) {
     authBtnEl.classList.add("signed-in");
@@ -789,6 +790,12 @@ function updateAuthUI(user) {
     authLoggedInEl.style.display = "none";
     authUserInfoEl.textContent = "";
   }
+
+  adminNavEls.forEach((el) => {
+    el.style.display = admin
+      ? (el.classList.contains("nav-divider") ? "inline-block" : "inline-flex")
+      : "none";
+  });
 }
 
 function openAuthModal() {

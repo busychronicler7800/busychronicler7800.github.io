@@ -1690,6 +1690,14 @@ window.addEventListener("DOMContentLoaded", async () => {
   await updateAuthUI(data?.session?.user || null);
   loadArchives();
   loadGuestbook();
+
+  const rawHash = (window.location.hash || "").replace(/^#/, "").toLowerCase();
+  if (rawHash === "report-stocks") {
+    currentReportSubTab = "stocks";
+    switchTab("report");
+  } else if (["anatomy", "archive", "bio", "guestbook", "report", "footprints"].includes(rawHash)) {
+    switchTab(rawHash);
+  }
 });
 
 let viewportRecoverTimer = null;

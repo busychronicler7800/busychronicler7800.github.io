@@ -18,5 +18,5 @@ assets/models/*.bin
 .env.local
 __pycache__/
 *.pyc
-_preview*.html
+_preview*
 STOCK_UPDATE_REPORT.md
