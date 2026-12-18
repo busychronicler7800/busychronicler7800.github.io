@@ -17,6 +17,8 @@ const LOCAL_DEV_MODEL_URL = "assets/models/anatomy.glb";
 const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/gltf/";
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
+const ASCII_GLYPHS = [" ", ".", ":", "-", "=", "+", "*", "#", "%", "@"];
+
 const sb =
   window.__bcSupabase ||
   (typeof window.supabase !== "undefined" && window.supabase.createClient
@@ -86,8 +88,10 @@ const state = {
   isIsolated: false,
   wireframe: false,
   autoRotate: false,
-  renderTone: "mono",
+  renderMode: "ascii",   // "ascii" (default) | "mesh"
+  colorEnabled: false,   // false (default strict monochrome) | true
   loadedSourceKey: null,
+  camAnim: null,         // { pos: Vector3, target: Vector3 }
   defaultCamPos: new THREE.Vector3(0, 1.35, 3.2),
   defaultTarget: new THREE.Vector3(0, 1.05, 0),
 };
@@ -96,6 +100,7 @@ const monoTextureCache = new Map();
 
 const hostEl = document.getElementById("av-canvas-host");
 if (hostEl) {
+  const layoutEl = hostEl.closest(".av-layout");
   const modelStatusEl = document.getElementById("av-model-status");
   const dbStatusEl = document.getElementById("av-db-status");
   const meshCounterEl = document.getElementById("av-mesh-counter");
@@ -123,7 +128,9 @@ if (hostEl) {
   const signinPasswordEl = document.getElementById("av-signin-password");
   const signoutBtnEl = document.getElementById("btn-av-signout");
 
-  const btnTone = document.getElementById("btn-av-tone");
+  const btnModeAscii = document.getElementById("btn-av-mode-ascii");
+  const btnModeMesh = document.getElementById("btn-av-mode-mesh");
+  const btnColor = document.getElementById("btn-av-color");
   const btnIsolate = document.getElementById("btn-av-isolate");
   const btnHide = document.getElementById("btn-av-hide");
   const btnReset = document.getElementById("btn-av-reset");
@@ -131,7 +138,7 @@ if (hostEl) {
   const btnAutoRotate = document.getElementById("btn-av-autorotate");
 
   // =========================================================
-  // THREE.JS SCENE SETUP (MONOCHROME STUDIO LIGHTING)
+  // THREE.JS SCENE + GPU POST-PROCESSING ASCII SHADER
   // =========================================================
   const scene = new THREE.Scene();
 
@@ -142,29 +149,35 @@ if (hostEl) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.12;
+  renderer.setClearColor(0x000000, 0);
   hostEl.appendChild(renderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.07;
-  controls.minDistance = 0.6;
+  controls.minDistance = 0.55;
   controls.maxDistance = 10;
   controls.target.copy(state.defaultTarget);
   controls.update();
 
-  scene.add(new THREE.AmbientLight(0xd4d4d8, 0.68));
+  controls.addEventListener("start", () => {
+    state.camAnim = null;
+  });
 
-  const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
-  keyLight.position.set(2.5, 4.2, 3.2);
+  // High-contrast studio lighting for crisp ASCII shading
+  scene.add(new THREE.AmbientLight(0xd4d4d8, 0.55));
+
+  const keyLight = new THREE.DirectionalLight(0xffffff, 1.75);
+  keyLight.position.set(2.4, 4.0, 3.2);
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0xa1a1aa, 0.95);
-  rimLight.position.set(-3.0, 2.5, -2.5);
+  const rimLight = new THREE.DirectionalLight(0xd4d4d8, 1.05);
+  rimLight.position.set(-2.8, 2.5, -2.5);
   scene.add(rimLight);
 
-  const fillLight = new THREE.DirectionalLight(0x71717a, 0.48);
-  fillLight.position.set(0, -2.0, 2.0);
+  const fillLight = new THREE.DirectionalLight(0x71717a, 0.42);
+  fillLight.position.set(0, -1.8, 2.2);
   scene.add(fillLight);
 
   const gridHelper = new THREE.GridHelper(4, 16, 0x262626, 0x121214);
@@ -183,6 +196,115 @@ if (hostEl) {
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
 
+  function buildAsciiGlyphAtlas() {
+    const count = ASCII_GLYPHS.length;
+    const cellPx = 64;
+    const canvas = document.createElement("canvas");
+    canvas.width = count * cellPx;
+    canvas.height = cellPx;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `700 ${Math.floor(cellPx * 0.78)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    ASCII_GLYPHS.forEach((ch, idx) => {
+      if (ch.trim()) {
+        ctx.fillText(ch, idx * cellPx + cellPx * 0.5, cellPx * 0.53);
+      }
+    });
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const asciiAtlasTex = buildAsciiGlyphAtlas();
+  let rtTarget = new THREE.WebGLRenderTarget(640, 480, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    format: THREE.RGBAFormat,
+  });
+
+  const postUniforms = {
+    tDiffuse: { value: rtTarget.texture },
+    tAtlas: { value: asciiAtlasTex },
+    uResolution: { value: new THREE.Vector2(640, 480) },
+    uCellSize: { value: 8.0 },
+    uCharCount: { value: ASCII_GLYPHS.length },
+    uColorEnabled: { value: 0.0 },
+  };
+
+  const postMaterial = new THREE.ShaderMaterial({
+    uniforms: postUniforms,
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform sampler2D tAtlas;
+      uniform vec2 uResolution;
+      uniform float uCellSize;
+      uniform float uCharCount;
+      uniform float uColorEnabled;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 pixel = vUv * uResolution;
+        vec2 cellCoord = floor(pixel / uCellSize);
+        vec2 cellLocal = fract(pixel / uCellSize);
+        vec2 cellCenterUv = (cellCoord + 0.5) * uCellSize / uResolution;
+
+        vec4 sceneCol = texture2D(tDiffuse, clamp(cellCenterUv, 0.0, 1.0));
+        if (sceneCol.a < 0.05) {
+          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+          return;
+        }
+
+        // Convert linear render target color to perceptual sRGB for ASCII luminance
+        vec3 srgb = pow(max(sceneCol.rgb, 0.0), vec3(1.0 / 2.2));
+        float lum = dot(srgb, vec3(0.299, 0.587, 0.114));
+        float shaped = clamp(pow(lum, 0.85) * 1.12, 0.0, 1.0);
+
+        // Always pick a visible glyph (>=1) inside the silhouette so edges stay crisp
+        float charIdx = floor(1.0 + shaped * (uCharCount - 2.0) + 0.5);
+        charIdx = clamp(charIdx, 1.0, uCharCount - 1.0);
+
+        vec2 atlasUv = vec2((charIdx + cellLocal.x) / uCharCount, cellLocal.y);
+        float glyphAlpha = texture2D(tAtlas, atlasUv).a;
+
+        vec3 inkColor;
+        if (uColorEnabled > 0.5) {
+          inkColor = clamp(srgb * 1.32 + 0.06, 0.0, 1.0);
+        } else {
+          // Strict monochrome: bright pure #FFFFFF for selected/highlit muscles, dim slate-gray for non-selected
+          float isHighlight = smoothstep(0.78, 0.94, lum);
+          float grayVal = mix(0.22 + shaped * 0.52, 1.0, isHighlight);
+          inkColor = vec3(grayVal);
+        }
+
+        gl_FragColor = vec4(inkColor * glyphAlpha, 1.0);
+      }
+    `,
+  });
+
+  const postScene = new THREE.Scene();
+  const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMaterial));
+
+  // =========================================================
+  // UTILITIES & SUPABASE READ-ONLY HOOK
+  // =========================================================
   function escHtml(str) {
     return String(str || "")
       .replace(/&/g, "&amp;")
@@ -216,7 +338,7 @@ if (hostEl) {
             dbStatusEl.classList.add("is-live");
           }
           renderMeshChips(searchEl ? searchEl.value : "");
-          renderDetailPanel();
+          renderDetailPanel(false);
           return;
         }
       } catch (err) {
@@ -268,10 +390,10 @@ if (hostEl) {
       const d = imgData.data;
       for (let i = 0; i < d.length; i += 4) {
         const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        const boosted = Math.max(0, Math.min(255, (lum - 128) * 1.18 + 136));
-        d[i] = Math.round(boosted * 0.96);
-        d[i + 1] = Math.round(boosted * 0.98);
-        d[i + 2] = Math.round(Math.min(255, boosted * 1.03));
+        const boosted = Math.round(Math.max(0, Math.min(255, (lum - 128) * 1.24 + 134)));
+        d[i] = boosted;
+        d[i + 1] = boosted;
+        d[i + 2] = boosted;
       }
       ctx.putImageData(imgData, 0, 0);
 
@@ -304,11 +426,9 @@ if (hostEl) {
   function buildDummyAnatomyRig() {
     const rig = new THREE.Group();
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x222226,
-      roughness: 0.85,
+      color: 0x3f3f46,
+      roughness: 0.8,
       metalness: 0.05,
-      transparent: true,
-      opacity: 0.55,
     });
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 24, 18), coreMat);
@@ -408,13 +528,13 @@ if (hostEl) {
       meshCounterEl.textContent = `MESHES : ${state.meshes.length}`;
     }
 
-    fitCameraToModel();
+    fitCameraToModel(false);
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
-    renderDetailPanel();
+    renderDetailPanel(false);
   }
 
-  function fitCameraToModel() {
+  function fitCameraToModel(smooth = false) {
     const box = new THREE.Box3().setFromObject(modelRoot);
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
@@ -423,9 +543,30 @@ if (hostEl) {
     const maxDim = Math.max(size.x, size.y, size.z, 1.5);
     state.defaultTarget.copy(center);
     state.defaultCamPos.set(center.x, center.y + maxDim * 0.12, center.z + maxDim * 1.9);
-    camera.position.copy(state.defaultCamPos);
-    controls.target.copy(state.defaultTarget);
-    controls.update();
+    if (smooth) {
+      state.camAnim = {
+        pos: state.defaultCamPos.clone(),
+        target: state.defaultTarget.clone(),
+      };
+    } else {
+      state.camAnim = null;
+      camera.position.copy(state.defaultCamPos);
+      controls.target.copy(state.defaultTarget);
+      controls.update();
+    }
+  }
+
+  function focusCameraOnMesh(mesh) {
+    if (!mesh) return;
+    const box = new THREE.Box3().setFromObject(mesh);
+    if (box.isEmpty()) return;
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    const offset = camera.position.clone().sub(controls.target);
+    state.camAnim = {
+      target: center,
+      pos: center.clone().add(offset),
+    };
   }
 
   function showLockOverlay(title, desc, showSignIn = true) {
@@ -454,7 +595,7 @@ if (hostEl) {
     if (meshCounterEl) meshCounterEl.textContent = "MESHES : 0";
     applyVisualState();
     renderMeshChips("");
-    renderDetailPanel();
+    renderDetailPanel(false);
   }
 
   function hideLockOverlay() {
@@ -500,11 +641,7 @@ if (hostEl) {
     state.loadedSourceKey = sourceKey;
 
     if (forceLocked) {
-      showLockOverlay(
-        "ADMIN AUTHENTICATION REQUIRED",
-        "잠금 미리보기 모드입니다.",
-        !isAdminUser()
-      );
+      showLockOverlay("ADMIN AUTHENTICATION REQUIRED", "잠금 미리보기 모드입니다.", !isAdminUser());
       return;
     }
 
@@ -543,9 +680,19 @@ if (hostEl) {
     }
   }
 
+  // =========================================================
+  // STRICT MONOCHROME / OPTIONAL COLOR MATERIAL STATE
+  // =========================================================
   function applyVisualState() {
     const hasSel = Boolean(state.selectedMesh);
-    const isMono = state.renderTone === "mono";
+    const isAscii = state.renderMode === "ascii";
+    const isColor = state.colorEnabled;
+
+    postUniforms.uColorEnabled.value = isColor ? 1.0 : 0.0;
+
+    if (layoutEl) {
+      layoutEl.classList.toggle("has-selection", hasSel);
+    }
 
     for (const mesh of state.meshes) {
       const isSelected = mesh === state.selectedMesh;
@@ -561,54 +708,67 @@ if (hostEl) {
       const mat = mesh.material;
       mat.wireframe = state.wireframe;
 
-      const targetMap = isMono
-        ? (isSelected && mesh.userData.origMap ? mesh.userData.origMap : (mesh.userData.monoMap || mesh.userData.origMap || null))
-        : (mesh.userData.origMap || null);
+      // Strict rule: When COLOR is OFF, NEVER bind origMap (only monochrome map)
+      const targetMap = isColor
+        ? (mesh.userData.origMap || null)
+        : (mesh.userData.monoMap || null);
 
       if (mat.map !== targetMap) {
         mat.map = targetMap;
         mat.needsUpdate = true;
       }
 
-      if (isSelected) {
-        mat.color.setHex(0xffffff);
-        mat.emissive.setHex(isMono ? 0x3b1f1f : 0x45454d);
-        mat.emissiveIntensity = isMono ? 0.34 : 0.42;
-        if (typeof mat.roughness === "number") mat.roughness = 0.45;
-      } else if (isHovered) {
-        if (isMono) {
+      if (!isColor) {
+        if (isSelected) {
+          // Pure #FFFFFF high-contrast highlight (zero warm/orange tint)
+          mat.color.setHex(0xffffff);
+          mat.emissive.setHex(0xffffff);
+          mat.emissiveIntensity = 0.85;
+          if (typeof mat.roughness === "number") mat.roughness = 0.35;
+        } else if (isHovered) {
           mat.color.setHex(0xe4e4e7);
-          mat.emissive.setHex(0x27272a);
-          mat.emissiveIntensity = 0.35;
+          mat.emissive.setHex(0x52525b);
+          mat.emissiveIntensity = 0.45;
+          if (typeof mat.roughness === "number") mat.roughness = 0.5;
         } else {
+          // Dim neutral gray; darkened further when a muscle is selected
+          mat.color.setHex(hasSel ? 0x38383e : 0x8e8e96);
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 0.0;
+          if (typeof mat.roughness === "number") mat.roughness = 0.72;
+        }
+      } else {
+        if (isSelected) {
+          mat.color.setHex(0xffffff);
+          mat.emissive.setHex(0x3a2020);
+          mat.emissiveIntensity = 0.34;
+          if (typeof mat.roughness === "number") mat.roughness = 0.45;
+        } else if (isHovered) {
           mat.color.copy(mesh.userData.origColor);
           mat.emissive.setHex(0x3f3f46);
-          mat.emissiveIntensity = 0.42;
-        }
-        if (typeof mat.roughness === "number") mat.roughness = 0.55;
-      } else if (isMono) {
-        mat.color.setHex(hasSel ? 0x5c616a : 0x9fa5b0);
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0.0;
-        if (typeof mat.roughness === "number") mat.roughness = 0.74;
-      } else {
-        if (hasSel) {
-          mat.color.copy(mesh.userData.origColor).multiplyScalar(0.55);
+          mat.emissiveIntensity = 0.38;
+          if (typeof mat.roughness === "number") mat.roughness = 0.55;
         } else {
-          mat.color.copy(mesh.userData.origColor);
+          if (hasSel) {
+            mat.color.copy(mesh.userData.origColor).multiplyScalar(0.5);
+          } else {
+            mat.color.copy(mesh.userData.origColor);
+          }
+          mat.emissive.copy(mesh.userData.origEmissive);
+          mat.emissiveIntensity = 0.0;
+          if (typeof mat.roughness === "number") mat.roughness = mesh.userData.origRoughness;
         }
-        mat.emissive.copy(mesh.userData.origEmissive);
-        mat.emissiveIntensity = 0.0;
-        if (typeof mat.roughness === "number") mat.roughness = mesh.userData.origRoughness;
       }
     }
 
-    if (btnTone) {
-      btnTone.classList.toggle("active", isMono);
-      btnTone.textContent = isMono ? "TONE : MONO" : "TONE : REAL";
+    if (btnModeAscii) btnModeAscii.classList.toggle("active", isAscii);
+    if (btnModeMesh) btnModeMesh.classList.toggle("active", !isAscii);
+    if (btnColor) {
+      btnColor.classList.toggle("active", isColor);
+      btnColor.textContent = isColor ? "COLOR : ON" : "COLOR : OFF";
     }
     if (toneBadgeEl) {
-      toneBadgeEl.textContent = isMono ? "TONE : MONOCHROME" : "TONE : REALISTIC";
+      toneBadgeEl.textContent = `MODE : ${isAscii ? "ASCII" : "MESH"} · COLOR : ${isColor ? "ON" : "OFF"}`;
     }
     if (btnIsolate) {
       btnIsolate.disabled = !hasSel;
@@ -632,23 +792,35 @@ if (hostEl) {
     }
   }
 
-  function selectMesh(mesh) {
+  function selectMesh(mesh, { focus = true, scrollMobile = false } = {}) {
     state.selectedMesh = mesh || null;
     if (!mesh) {
       state.isIsolated = false;
     } else if (state.hiddenMeshes.has(mesh.name)) {
       state.hiddenMeshes.delete(mesh.name);
     }
+
+    if (mesh && focus) {
+      focusCameraOnMesh(mesh);
+    }
+
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
-    renderDetailPanel();
+    renderDetailPanel(true);
+
+    if (mesh && scrollMobile && window.innerWidth <= 860 && detailBodyEl) {
+      const panelEl = detailBodyEl.closest(".av-panel");
+      if (panelEl) {
+        panelEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
   }
 
   function toggleIsolate() {
     if (!state.selectedMesh) return;
     state.isIsolated = !state.isIsolated;
     applyVisualState();
-    renderDetailPanel();
+    renderDetailPanel(false);
   }
 
   function hideSelectedMesh() {
@@ -658,7 +830,7 @@ if (hostEl) {
     state.selectedMesh = null;
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
-    renderDetailPanel();
+    renderDetailPanel(true);
   }
 
   function resetViewer() {
@@ -667,10 +839,10 @@ if (hostEl) {
     state.hiddenMeshes.clear();
     state.isIsolated = false;
     state.wireframe = false;
-    fitCameraToModel();
+    fitCameraToModel(true);
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
-    renderDetailPanel();
+    renderDetailPanel(true);
   }
 
   function renderMeshChips(filterText = "") {
@@ -702,13 +874,13 @@ if (hostEl) {
       .join("");
   }
 
-  function renderDetailPanel() {
+  function renderDetailPanel(animate = false) {
     if (!detailBodyEl) return;
     if (!state.selectedMesh) {
       detailBodyEl.innerHTML = `
         <div class="av-empty-state">
           <div class="av-empty-title">SELECT A MUSCLE MESH</div>
-          <p>3D 뷰포트에서 근육 메쉬를 클릭하거나 상단 칩을 선택하면 해당 근육만 선명하게 강조되며 기시·정지·지배신경·작용 정보가 표시됩니다.</p>
+          <p>3D ASCII 뷰포트에서 근육 메쉬를 클릭하거나 상단 칩을 선택하면 해당 근육만 순백 고대비로 강조되며 기시·정지·지배신경·작용 정보가 표시됩니다.</p>
         </div>
       `;
       return;
@@ -735,36 +907,44 @@ if (hostEl) {
         ];
 
     detailBodyEl.innerHTML = `
-      <div class="av-detail-top">
-        <span class="av-region-tag">${escHtml(regionLabel)}</span>
-        <div class="av-name-ko">${escHtml(rec ? rec.name_ko : meshName)}</div>
-        ${rec ? `<div class="av-name-en">${escHtml(rec.name_en)}${rec.name_latin ? ` · ${escHtml(rec.name_latin)}` : ""}</div>` : ""}
-        <div class="av-mesh-tag">MESH ID : ${escHtml(meshName)}</div>
-      </div>
-
-      <div class="av-panel-actions">
-        <button type="button" class="btn-outline ${state.isIsolated ? "active" : ""}" data-action="isolate">
-          ${state.isIsolated ? "ISOLATE : ON" : "ISOLATE"}
-        </button>
-        <button type="button" class="btn-outline" data-action="hide">HIDE MESH</button>
-        <button type="button" class="btn-outline" data-action="reset">RESET ALL</button>
-      </div>
-
-      <div class="av-spec-list">
-        ${specs
-          .map(
-            (s) => `
-          <div class="av-spec-item ${s.clinical ? "clinical" : ""}">
-            <div class="av-spec-label">${escHtml(s.label)}</div>
-            <div class="av-spec-val">${escHtml(String(s.val).replace(/\\n/g, "\n")).replace(/\n/g, "<br />")}</div>
+      <div class="${animate ? "av-detail-view" : ""}">
+        <div class="av-detail-top">
+          <div class="av-detail-head-row">
+            <span class="av-region-tag">${escHtml(regionLabel)}</span>
+            <button type="button" class="btn-sm" data-action="deselect">← OVERVIEW</button>
           </div>
-        `
-          )
-          .join("")}
+          <div class="av-name-ko">${escHtml(rec ? rec.name_ko : meshName)}</div>
+          ${rec ? `<div class="av-name-en">${escHtml(rec.name_en)}${rec.name_latin ? ` · ${escHtml(rec.name_latin)}` : ""}</div>` : ""}
+          <div class="av-mesh-tag">MESH ID : ${escHtml(meshName)}</div>
+        </div>
+
+        <div class="av-panel-actions">
+          <button type="button" class="btn-outline ${state.isIsolated ? "active" : ""}" data-action="isolate">
+            ${state.isIsolated ? "ISOLATE : ON" : "ISOLATE"}
+          </button>
+          <button type="button" class="btn-outline" data-action="hide">HIDE MESH</button>
+          <button type="button" class="btn-outline" data-action="reset">RESET ALL</button>
+        </div>
+
+        <div class="av-spec-list">
+          ${specs
+            .map(
+              (s) => `
+            <div class="av-spec-item ${s.clinical ? "clinical" : ""}">
+              <div class="av-spec-label">${escHtml(s.label)}</div>
+              <div class="av-spec-val">${escHtml(String(s.val).replace(/\\n/g, "\n")).replace(/\n/g, "<br />")}</div>
+            </div>
+          `
+            )
+            .join("")}
+        </div>
       </div>
     `;
   }
 
+  // =========================================================
+  // AUTH MODAL & SUPABASE SESSION SYNC
+  // =========================================================
   function updateAuthUI(user) {
     state.user = user || null;
     const admin = isAdminUser();
@@ -846,6 +1026,9 @@ if (hostEl) {
     });
   }
 
+  // =========================================================
+  // EVENTS (RAYCASTER + SEARCH AUTOFILL GUARD + CONTROLS)
+  // =========================================================
   function raycastFromEvent(ev) {
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
@@ -875,7 +1058,9 @@ if (hostEl) {
     const dist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
     if (dist > 6) return;
     const hit = raycastFromEvent(ev);
-    if (hit) selectMesh(hit);
+    if (hit) {
+      selectMesh(hit, { focus: true, scrollMobile: true });
+    }
   });
 
   if (chipsEl) {
@@ -884,7 +1069,7 @@ if (hostEl) {
       if (!btn) return;
       const targetName = btn.getAttribute("data-mesh-name");
       const mesh = state.meshes.find((m) => m.name === targetName);
-      if (mesh) selectMesh(mesh);
+      if (mesh) selectMesh(mesh, { focus: true, scrollMobile: false });
     });
   }
 
@@ -896,13 +1081,49 @@ if (hostEl) {
       if (act === "isolate") toggleIsolate();
       else if (act === "hide") hideSelectedMesh();
       else if (act === "reset") resetViewer();
+      else if (act === "deselect") {
+        selectMesh(null, { focus: false, scrollMobile: false });
+        fitCameraToModel(true);
+      }
     });
   }
 
-  if (searchEl) searchEl.addEventListener("input", (ev) => renderMeshChips(ev.target.value));
-  if (btnTone) {
-    btnTone.addEventListener("click", () => {
-      state.renderTone = state.renderTone === "mono" ? "realistic" : "mono";
+  if (searchEl) {
+    const unlockSearchInput = () => {
+      if (searchEl.hasAttribute("readonly")) {
+        searchEl.removeAttribute("readonly");
+      }
+    };
+    searchEl.addEventListener("pointerdown", unlockSearchInput);
+    searchEl.addEventListener("focus", unlockSearchInput);
+    searchEl.addEventListener("input", (ev) => renderMeshChips(ev.target.value));
+
+    const enforceEmptySearchOnBoot = () => {
+      if (document.activeElement !== searchEl && searchEl.value) {
+        searchEl.value = "";
+        renderMeshChips("");
+      }
+    };
+    enforceEmptySearchOnBoot();
+    setTimeout(enforceEmptySearchOnBoot, 150);
+    setTimeout(enforceEmptySearchOnBoot, 500);
+  }
+
+  if (btnModeAscii) {
+    btnModeAscii.addEventListener("click", () => {
+      state.renderMode = "ascii";
+      applyVisualState();
+    });
+  }
+  if (btnModeMesh) {
+    btnModeMesh.addEventListener("click", () => {
+      state.renderMode = "mesh";
+      applyVisualState();
+    });
+  }
+  if (btnColor) {
+    btnColor.addEventListener("click", () => {
+      state.colorEnabled = !state.colorEnabled;
       applyVisualState();
     });
   }
@@ -928,9 +1149,17 @@ if (hostEl) {
     const w = hostEl.clientWidth;
     const h = hostEl.clientHeight;
     if (!w || !h) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(dpr);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+
+    const rtW = Math.max(1, Math.floor(w * dpr));
+    const rtH = Math.max(1, Math.floor(h * dpr));
+    rtTarget.setSize(rtW, rtH);
+    postUniforms.uResolution.value.set(rtW, rtH);
+    postUniforms.uCellSize.value = Math.round((window.innerWidth <= 860 ? 7 : 8) * dpr);
   }
 
   window.resizeAnatomy3dViewer = resizeRenderer;
@@ -944,8 +1173,34 @@ if (hostEl) {
     requestAnimationFrame(animate);
     const parentSec = hostEl.closest(".section");
     if (parentSec && !parentSec.classList.contains("active")) return;
+
+    if (state.camAnim) {
+      camera.position.lerp(state.camAnim.pos, 0.12);
+      controls.target.lerp(state.camAnim.target, 0.12);
+      if (
+        camera.position.distanceTo(state.camAnim.pos) < 0.004 &&
+        controls.target.distanceTo(state.camAnim.target) < 0.004
+      ) {
+        camera.position.copy(state.camAnim.pos);
+        controls.target.copy(state.camAnim.target);
+        state.camAnim = null;
+      }
+    }
+
     controls.update();
-    renderer.render(scene, camera);
+
+    if (state.renderMode === "ascii") {
+      gridHelper.visible = false;
+      renderer.setRenderTarget(rtTarget);
+      renderer.clear();
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      renderer.render(postScene, postCamera);
+    } else {
+      gridHelper.visible = true;
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+    }
   }
   animate();
 

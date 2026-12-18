@@ -38,6 +38,36 @@
   flex-wrap: wrap;
 }
 
+.av-top-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.av-top-btn {
+  padding: 4px 9px;
+  font-size: 0.68rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  border-radius: 0;
+}
+
+.av-top-btn:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.av-top-btn.active {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+  font-weight: 700;
+}
+
 .av-status-chip {
   font-size: 0.68rem;
   letter-spacing: 0.08em;
@@ -83,7 +113,7 @@
 
 .av-stage-shell {
   position: relative;
-  background: radial-gradient(circle at 50% 42%, #111113 0%, #050506 65%, #000000 100%);
+  background: #000000;
   border-right: 1px solid var(--line);
   min-height: 560px;
   overflow: hidden;
@@ -236,6 +266,11 @@
   flex-direction: column;
   background: var(--panel);
   min-width: 0;
+  transition: border-color 0.3s ease, background-color 0.3s ease;
+}
+
+.av-layout.has-selection .av-panel {
+  background: #060607;
 }
 
 .av-panel-head {
@@ -272,6 +307,24 @@
   margin-bottom: 10px;
   font-size: 0.78rem;
   padding: 8px 10px;
+  background: var(--bg) !important;
+  color: var(--fg) !important;
+  border: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.av-search-input:-webkit-autofill,
+.av-search-input:-webkit-autofill:hover,
+.av-search-input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #000000 inset !important;
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #ffffff !important;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+.av-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .av-chips {
@@ -316,6 +369,29 @@
   padding: 16px;
 }
 
+@keyframes avPanelSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.av-detail-view {
+  animation: avPanelSlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.av-detail-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
 .av-empty-state {
   border: 1px dashed var(--line);
   background: var(--bg);
@@ -323,6 +399,7 @@
   color: #a1a1aa;
   font-size: 0.81rem;
   line-height: 1.65;
+  animation: avPanelSlideIn 0.25s ease both;
 }
 
 .av-empty-title {
@@ -347,7 +424,6 @@
   border: 1px solid var(--line);
   color: #d4d4d8;
   background: var(--bg);
-  margin-bottom: 8px;
 }
 
 .av-name-ko {
