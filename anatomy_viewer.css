@@ -54,6 +54,12 @@
   color: var(--fg);
 }
 
+.av-embedded-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .av-layout {
   flex: 1;
   display: grid;
@@ -61,6 +67,18 @@
   border: 1px solid var(--line);
   background: var(--bg);
   min-height: calc(100vh - 220px);
+}
+
+.av-layout-embedded {
+  min-height: 68vh;
+  height: 70vh;
+}
+
+@media (max-width: 860px) {
+  .av-layout-embedded {
+    height: auto;
+    min-height: auto;
+  }
 }
 
 .av-stage-shell {
