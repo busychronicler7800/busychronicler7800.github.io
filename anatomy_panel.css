@@ -43,7 +43,7 @@
   flex-direction: column;
   transform: translateX(102%);
   transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
-  font-family: "Noto Sans KR", monospace, sans-serif;
+  font-family: "IBM Plex Sans KR", monospace, sans-serif;
 }
 
 .anatomy-panel.open {

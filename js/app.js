@@ -177,6 +177,84 @@ async function trackAndRenderSiteVisits() {
 }
 
 // =========================================================
+// 1B. ON-DEMAND LAZY LOADERS (NON-LANDING HEAVY ASSETS)
+// =========================================================
+const __scriptLoadCache = new Map();
+const __styleLoadCache = new Map();
+
+function loadScriptOnce(src) {
+  if (__scriptLoadCache.has(src)) return __scriptLoadCache.get(src);
+  const p = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.async = false;
+    s.onload = () => resolve();
+    s.onerror = () => {
+      __scriptLoadCache.delete(src);
+      reject(new Error(`Failed to load script: ${src}`));
+    };
+    document.head.appendChild(s);
+  });
+  __scriptLoadCache.set(src, p);
+  return p;
+}
+
+function loadStylesheetOnce(href) {
+  if (__styleLoadCache.has(href)) return __styleLoadCache.get(href);
+  const p = new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.onload = () => resolve();
+    link.onerror = () => {
+      __styleLoadCache.delete(href);
+      reject(new Error(`Failed to load stylesheet: ${href}`));
+    };
+    document.head.appendChild(link);
+  });
+  __styleLoadCache.set(href, p);
+  return p;
+}
+
+let __sculptureInitPromise = null;
+function ensureSculptureEngine() {
+  if (window.__sculptureEngineInitialized) return Promise.resolve();
+  if (__sculptureInitPromise) return __sculptureInitPromise;
+  __sculptureInitPromise = (async () => {
+    if (typeof window.THREE === "undefined") {
+      await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js");
+    }
+    if (typeof window.initAnatomyEngine !== "function") {
+      await loadScriptOnce("js/sculpture.js?v=2r");
+    }
+    if (!window.__sculptureEngineInitialized && typeof window.initAnatomyEngine === "function") {
+      window.initAnatomyEngine();
+      window.__sculptureEngineInitialized = true;
+    }
+    if (typeof window.resizeAnatomyViewport === "function") {
+      window.resizeAnatomyViewport();
+    }
+  })().catch((err) => {
+    __sculptureInitPromise = null;
+    throw err;
+  });
+  return __sculptureInitPromise;
+}
+
+function ensureChartJs() {
+  if (typeof window.Chart !== "undefined") return Promise.resolve();
+  return loadScriptOnce("https://cdn.jsdelivr.net/npm/chart.js");
+}
+
+function ensureLeaflet() {
+  if (typeof window.L !== "undefined") return Promise.resolve();
+  return Promise.all([
+    loadStylesheetOnce("https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"),
+    loadScriptOnce("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"),
+  ]);
+}
+
+// =========================================================
 // 2. NAVIGATION & REPORT SUB-TABS
 // =========================================================
 function switchTab(tabName) {
@@ -192,12 +270,24 @@ function switchTab(tabName) {
   if (tabName === "anatomy3d" && typeof window.resizeAnatomy3dViewer === "function") {
     window.resizeAnatomy3dViewer();
   }
-  if (tabName === "anatomy") resizeAnatomyViewport();
+  if (tabName === "anatomy") {
+    ensureSculptureEngine()
+      .then(() => {
+        if (typeof resizeAnatomyViewport === "function") resizeAnatomyViewport();
+      })
+      .catch(err => console.warn("[SCULPTURE] Lazy load failed:", err));
+  }
   if (tabName === "archive") loadArchives();
   if (tabName === "bio") updateBioTelemetry();
   if (tabName === "guestbook") loadGuestbook();
   if (tabName === "report") switchReportSubTab(currentReportSubTab);
-  if (tabName === "footprints" && typeof loadFootprintsHub === "function") loadFootprintsHub();
+  if (tabName === "footprints") {
+    Promise.all([ensureLeaflet(), ensureChartJs()])
+      .then(() => {
+        if (typeof loadFootprintsHub === "function") loadFootprintsHub();
+      })
+      .catch(err => console.warn("[FOOTPRINTS] Lazy load failed:", err));
+  }
 }
 
 function switchReportSubTab(subName) {
@@ -217,7 +307,11 @@ function switchReportSubTab(subName) {
   if (subName === "morningbrief") loadMorningBriefs();
   if (subName === "dailyreview") loadDailyReviews();
   if (subName === "worklog") loadWorkLogs();
-  if (subName === "stocks") loadStockReports();
+  if (subName === "stocks") {
+    ensureChartJs()
+      .then(() => loadStockReports())
+      .catch(err => console.warn("[REPORT] Chart.js load failed:", err));
+  }
 }
 
 // =========================================================
@@ -1685,15 +1779,12 @@ async function deleteGuestbook(id) {
 // INITIALIZE ON LOAD & MOBILE ORIENTATION RECOVERY
 // =========================================================
 window.addEventListener("DOMContentLoaded", async () => {
-  initAnatomyEngine();
   startBioLiveClock();
   trackAndRenderSiteVisits();
   const arcDateEl = document.getElementById("arc-date");
   if (arcDateEl && !arcDateEl.value) arcDateEl.value = getTodayKST();
   const { data } = await sb.auth.getSession();
   await updateAuthUI(data?.session?.user || null);
-  loadArchives();
-  loadGuestbook();
 
   const rawHash = (window.location.hash || "").replace(/^#/, "").toLowerCase();
   if (rawHash === "report-stocks") {
@@ -1703,6 +1794,20 @@ window.addEventListener("DOMContentLoaded", async () => {
     switchTab("anatomy");
   } else if (["anatomy3d", "anatomy", "archive", "bio", "guestbook", "report", "footprints"].includes(rawHash)) {
     switchTab(rawHash);
+  }
+
+  const runDeferredSecondaryLoads = () => {
+    if (rawHash !== "archive") loadArchives();
+    if (rawHash !== "guestbook") loadGuestbook();
+  };
+  if (!rawHash || rawHash === "anatomy3d") {
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(runDeferredSecondaryLoads, { timeout: 1800 });
+    } else {
+      setTimeout(runDeferredSecondaryLoads, 900);
+    }
+  } else {
+    runDeferredSecondaryLoads();
   }
 });
 

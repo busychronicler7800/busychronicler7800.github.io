@@ -226,6 +226,11 @@ const textureSamplerCache = new WeakMap();
 
 const hostEl = document.getElementById("av-canvas-host");
 if (hostEl) {
+  const bootStartTs = performance.now();
+  window.__avBootTiming = { start: bootStartTs };
+  let fontsReadyPromise = Promise.resolve();
+  let dbReadyPromise = Promise.resolve();
+
   const layoutEl = hostEl.closest(".av-layout");
   const modelStatusEl = document.getElementById("av-model-status");
   const dbStatusEl = document.getElementById("av-db-status");
@@ -2225,13 +2230,36 @@ if (hostEl) {
     if (lockOverlayEl) lockOverlayEl.hidden = true;
   }
 
+  function preloadViewerFonts() {
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    return Promise.race([
+      Promise.allSettled([
+        document.fonts.load('500 48px "IBM Plex Sans KR"', "큰가슴근복장뼈머리뼈어깨세모근등세모근배곧은근"),
+        document.fonts.load('500 48px "IBM Plex Mono"', "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-=+*#%@"),
+      ]),
+      new Promise((r) => setTimeout(r, 900)),
+    ]);
+  }
+
+  async function finalizeLoadedScene(sceneRoot, statusLabel, isLiveModel) {
+    window.__avBootTiming.glbLoadedMs = Math.round(performance.now() - bootStartTs);
+    await Promise.all([
+      fontsReadyPromise,
+      Promise.race([dbReadyPromise, new Promise((r) => setTimeout(r, 700))]),
+    ]);
+    registerLoadedObject(sceneRoot, statusLabel, isLiveModel);
+    const readyMs = Math.round(performance.now() - bootStartTs);
+    window.__avBootTiming.readyMs = readyMs;
+    hostEl.dataset.bootMs = String(readyMs);
+  }
+
   function loadGlbFromUrl(url, statusLabel, allowLocalFallback = true) {
     hideLockOverlay();
     if (modelStatusEl) modelStatusEl.textContent = "LOADING 3D...";
     gltfLoader.load(
       url,
       (gltf) => {
-        registerLoadedObject(gltf.scene, statusLabel, true);
+        finalizeLoadedScene(gltf.scene, statusLabel, true);
       },
       undefined,
       (err) => {
@@ -2239,7 +2267,7 @@ if (hostEl) {
         if (allowLocalFallback && IS_LOCAL_HOST) {
           gltfLoader.load(
             LOCAL_DEV_MODEL_URL,
-            (gltf) => registerLoadedObject(gltf.scene, "MODEL: LOCAL DEV (anatomy.glb)", true),
+            (gltf) => finalizeLoadedScene(gltf.scene, "MODEL: LOCAL DEV (anatomy.glb)", true),
             undefined,
             () => registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (FALLBACK)", false)
           );
@@ -2285,6 +2313,7 @@ if (hostEl) {
         const { data, error } = await sb.storage
           .from(STORAGE_BUCKET)
           .createSignedUrl(STORAGE_MODEL_PATH, SIGNED_URL_TTL_SEC);
+        window.__avBootTiming.signedUrlMs = Math.round(performance.now() - bootStartTs);
 
         if (!error && data && data.signedUrl) {
           loadGlbFromUrl(data.signedUrl, "MODEL: LIVE", true);
@@ -2918,39 +2947,29 @@ if (hostEl) {
   }
   animate();
 
-  (async () => {
-    if (document.fonts && document.fonts.load) {
-      await Promise.race([
-        Promise.allSettled([
-          document.fonts.load('400 48px "IBM Plex Sans KR"', "큰가슴근복장뼈머리뼈어깨세모근등세모근배곧은근"),
-          document.fonts.load('500 48px "IBM Plex Sans KR"', "큰가슴근복장뼈머리뼈어깨세모근등세모근배곧은근"),
-          document.fonts.load('400 48px "IBM Plex Mono"', "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-=+*#%@"),
-          document.fonts.load('500 48px "IBM Plex Mono"', "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-=+*#%@"),
-        ]),
-        new Promise((r) => setTimeout(r, 1400)),
-      ]);
-    }
-    if (document.fonts && document.fonts.ready) {
-      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 900))]);
-    }
-    await loadMuscleDatabase();
+  (() => {
+    fontsReadyPromise = preloadViewerFonts();
+    dbReadyPromise = loadMuscleDatabase();
+
+    const authPromise = sb
+      ? sb.auth
+          .getSession()
+          .then(({ data }) => {
+            updateAuthUI(data && data.session ? data.session.user : null);
+          })
+          .catch((err) => {
+            console.warn("[ANATOMY 3D] Session check failed:", err);
+            updateAuthUI(null);
+          })
+      : Promise.resolve().then(() => updateAuthUI(null));
 
     if (sb) {
-      try {
-        const { data } = await sb.auth.getSession();
-        updateAuthUI(data && data.session ? data.session.user : null);
-      } catch (err) {
-        console.warn("[ANATOMY 3D] Session check failed:", err);
-        updateAuthUI(null);
-      }
-
       sb.auth.onAuthStateChange((_event, session) => {
         updateAuthUI(session ? session.user : null);
       });
-    } else {
-      updateAuthUI(null);
     }
 
-    await resolveAndLoadModel(false);
+    const modelPromise = resolveAndLoadModel(false);
+    Promise.allSettled([fontsReadyPromise, dbReadyPromise, authPromise, modelPromise]);
   })();
 }
