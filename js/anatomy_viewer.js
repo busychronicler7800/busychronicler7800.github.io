@@ -198,13 +198,17 @@ const state = {
   isIsolated: false,
   wireframe: false,
   autoRotate: false,
-  renderMode: "typo",    // "typo" (GPU 3D surface ultra-micro typography) | "mesh"
-  scriptMode: "ko",      // "ko" (한글) | "hanja" (한자어) | "eng" (ENG) | "ascii" (ASCII)
+  renderMode: "typo",    // "typo" (GPU micro-typography for ko/hanja/eng + point-cloud for ascii/num) | "mesh"
+  scriptMode: "ko",      // "ko" (한글) | "hanja" (한자어) | "eng" (ENG) | "ascii" (ASCII) | "num" (NUM/IKEDA)
   colorEnabled: false,   // false (default strict monochrome) | true
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
-  atlasInfo: null,       // { texture, gridSize, charMap }
+  atlasInfo: null,       // { texture, gridSize, charMap, digitBase }
   phraseTex: null,       // THREE.DataTexture(32 x 768)
-  mergedTypoMesh: null,  // single draw-call GPU micro-typography mesh
+  mergedTypoMesh: null,  // single draw-call GPU micro-typography mesh (ko/hanja/eng)
+  mergedPoints: null,    // single draw-call THREE.Points (ascii/num)
+  mergedOccMesh: null,   // single draw-call depth occluder for point cloud (ascii/num)
+  pointCloudReady: false,
+  isMobile: false,
   meshStateData: null,   // Uint8Array(256 * 4)
   meshStateTex: null,    // THREE.DataTexture(256 x 1)
   totalPointCount: 0,
@@ -293,7 +297,7 @@ if (hostEl) {
   controls.rotateSpeed = 0.78;
   controls.zoomSpeed = 0.88;
   controls.panSpeed = 0.82;
-  controls.minDistance = 0.06;
+  controls.minDistance = 0.045;
   controls.maxDistance = 9.0;
   controls.target.copy(state.defaultTarget);
   controls.update();
@@ -332,6 +336,10 @@ if (hostEl) {
   // =========================================================
   function isMobileViewport() {
     return window.innerWidth <= 860 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "");
+  }
+
+  function isPointCloudScript(mode) {
+    return mode === "ascii" || mode === "num";
   }
 
   function escHtml(str) {
@@ -483,7 +491,7 @@ if (hostEl) {
 
     const total = chars.length;
     const gridSize = total <= 256 ? 16 : Math.ceil(Math.sqrt(total));
-    const cellSize = gridSize <= 16 ? 96 : 64;
+    const cellSize = 96;
     const canvas = document.createElement("canvas");
     canvas.width = gridSize * cellSize;
     canvas.height = gridSize * cellSize;
@@ -501,11 +509,11 @@ if (hostEl) {
       const cx = col * cellSize + cellSize / 2;
       const cy = row * cellSize + cellSize / 2 + 1;
 
-      const isHangul = /[\uAC00-\uD7A3]/.test(ch);
-      if (isHangul) {
-        ctx.font = `600 ${Math.floor(cellSize * 0.78)}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
+      const isHangulOrHanja = /[\uAC00-\uD7A3\u4E00-\u9FFF]/.test(ch);
+      if (isHangulOrHanja) {
+        ctx.font = `300 ${Math.floor(cellSize * 0.64)}px "IBM Plex Sans KR", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
       } else {
-        ctx.font = `700 ${Math.floor(cellSize * 0.78)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
+        ctx.font = `400 ${Math.floor(cellSize * 0.66)}px "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace`;
       }
       ctx.fillText(ch, cx, cy);
     }
@@ -518,7 +526,7 @@ if (hostEl) {
     texture.anisotropy = maxAnisotropy;
     texture.needsUpdate = true;
 
-    return { texture, gridSize, charMap };
+    return { texture, gridSize, charMap, digitBase: charMap.get("0") || 34 };
   }
 
   // =========================================================
@@ -948,9 +956,6 @@ if (hostEl) {
           vCursor++;
         }
       }
-
-      mesh.userData.surfData = null;
-      mesh.userData.texSampler = null;
     }
 
     const geom = new THREE.BufferGeometry();
@@ -962,8 +967,7 @@ if (hostEl) {
 
     const scriptNum =
       state.scriptMode === "hanja" ? 1.0 :
-      state.scriptMode === "eng" ? 2.0 :
-      state.scriptMode === "ascii" ? 3.0 : 0.0;
+      state.scriptMode === "eng" ? 2.0 : 0.0;
 
     const typoMat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -972,7 +976,7 @@ if (hostEl) {
         uGridSize: { value: atlas.gridSize },
         uPhraseTex: { value: phraseTex },
         uMeshStateTex: { value: stateTex },
-        uDensity: { value: mobile ? 720.0 : 820.0 },
+        uDensity: { value: mobile ? 960.0 : 1150.0 },
         uScriptMode: { value: scriptNum },
         uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
       },
@@ -1106,12 +1110,12 @@ if (hostEl) {
 
           float col = mod(charIdx, uGridSize);
           float row = floor(charIdx / uGridSize);
-          vec2 localUv = mix(vec2(0.05), vec2(0.95), cellUv);
+          vec2 localUv = mix(vec2(0.03), vec2(0.97), cellUv);
           vec2 atlasUv = (vec2(col, row) + localUv) / uGridSize;
-          float glyphInk = (charIdx < 0.5) ? 0.0 : textureGrad(uAtlas, atlasUv, vec2(atlasGrad, 0.0), vec2(0.0, atlasGrad)).a;
+          float glyphInk = (charIdx < 0.5) ? 0.0 : pow(textureGrad(uAtlas, atlasUv, vec2(atlasGrad, 0.0), vec2(0.0, atlasGrad)).a, 0.80);
 
           // 30-deg rotated micro-stipple dissolving smoothly to matte chiaroscuro before Nyquist aliasing
-          float dotScale = density * 0.42;
+          float dotScale = density * 0.36;
           vec2 rotP = vec2(projPos.x * 0.866 - projPos.y * 0.5, projPos.x * 0.5 + projPos.y * 0.866);
           vec2 dotUv = fract(rotP * dotScale) - 0.5;
           float dotDist = length(dotUv);
@@ -1123,7 +1127,7 @@ if (hostEl) {
           float matteCoverage = mix(0.34, 0.62, pow(shade, 0.82));
           float nyquistFade = smoothstep(0.24, 0.48, dotPx);
           float farCoverage = mix(dotCoverage, matteCoverage, nyquistFade);
-          float farMix = smoothstep(0.45, 1.25, cellPx);
+          float farMix = smoothstep(0.42, 1.20, cellPx);
           float ink = mix(glyphInk, farCoverage, farMix);
 
           float isSelected = step(0.5, mState.g);
@@ -1170,6 +1174,729 @@ if (hostEl) {
     mergedTypoMesh.frustumCulled = false;
     state.mergedTypoMesh = mergedTypoMesh;
     pointsRoot.add(mergedTypoMesh);
+  }
+
+  // =========================================================
+  // POINT-CLOUD SCULPTURE ENGINE FOR [ASCII] & [NUM / IKEDA]
+  // =========================================================
+  function sampleMeshContourRows(mesh, surfData, isBone, mobile, texSampler, origColor, opts = {}) {
+    const { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount } = surfData;
+    if (!worldPos || vertCount === 0 || triCount === 0) return [];
+    if (opts.suppressGlyphs) return [];
+
+    const sizeScale = opts.sizeScale || 1.0;
+    const stepRow = (mobile ? 0.0056 : 0.0044) * sizeScale;
+    const stepCol = (mobile ? 0.0052 : 0.0040) * sizeScale;
+    const normalOffset = 0.0012;
+    const minGap = stepCol * 0.88;
+    const minGapSq = minGap * minGap;
+    const globalGrid = opts.globalGrid || null;
+    const globalGap = stepCol * 0.58;
+    const globalGapSq = globalGap * globalGap;
+
+    const getVert = (idx) => ({
+      x: worldPos[idx * 3],
+      y: worldPos[idx * 3 + 1],
+      z: worldPos[idx * 3 + 2],
+      nx: worldNorm[idx * 3],
+      ny: worldNorm[idx * 3 + 1],
+      nz: worldNorm[idx * 3 + 2],
+      u: uvAttr ? uvAttr.getX(idx) : 0.5,
+      v: uvAttr ? uvAttr.getY(idx) : 0.5,
+    });
+
+    const intersectEdgeAxis = (pA, pB, planeVal, axis) => {
+      const a = pA[axis] <= pB[axis] ? pA : pB;
+      const b = pA[axis] <= pB[axis] ? pB : pA;
+      const d = b[axis] - a[axis];
+      if (d < 1e-8) return null;
+      if (planeVal < a[axis] - 1e-7 || planeVal > b[axis] + 1e-7) return null;
+      const t = Math.max(0, Math.min(1, (planeVal - a[axis]) / d));
+      return {
+        x: axis === "x" ? planeVal : a.x + (b.x - a.x) * t,
+        y: axis === "y" ? planeVal : a.y + (b.y - a.y) * t,
+        z: axis === "z" ? planeVal : a.z + (b.z - a.z) * t,
+        nx: a.nx + (b.nx - a.nx) * t,
+        ny: a.ny + (b.ny - a.ny) * t,
+        nz: a.nz + (b.nz - a.nz) * t,
+        u: a.u + (b.u - a.u) * t,
+        v: a.v + (b.v - a.v) * t,
+      };
+    };
+
+    const rowSegments = new Map();
+    const capRowSegments = new Map();
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+      const A = getVert(i0);
+      const B = getVert(i1);
+      const C = getVert(i2);
+
+      const e1x = B.x - A.x, e1y = B.y - A.y, e1z = B.z - A.z;
+      const e2x = C.x - A.x, e2y = C.y - A.y, e2z = C.z - A.z;
+      const cx = e1y * e2z - e1z * e2y;
+      const cy = e1z * e2x - e1x * e2z;
+      const cz = e1x * e2y - e1y * e2x;
+      const area2 = Math.hypot(cx, cy, cz);
+      const triNy = area2 > 1e-8 ? Math.abs(cy) / area2 : 0;
+
+      if (triNy > 0.58) {
+        const minZ = Math.min(A.z, B.z, C.z);
+        const maxZ = Math.max(A.z, B.z, C.z);
+        const rzMin = Math.ceil(minZ / stepRow);
+        const rzMax = Math.floor(maxZ / stepRow);
+        for (let rz = rzMin; rz <= rzMax; rz++) {
+          const planeZ = rz * stepRow;
+          const hits = [];
+          const hAB = intersectEdgeAxis(A, B, planeZ, "z");
+          const hBC = intersectEdgeAxis(B, C, planeZ, "z");
+          const hCA = intersectEdgeAxis(C, A, planeZ, "z");
+          if (hAB) hits.push(hAB);
+          if (hBC) hits.push(hBC);
+          if (hCA) hits.push(hCA);
+          if (hits.length < 2) continue;
+
+          let P0 = hits[0];
+          let P1 = hits[1];
+          if (hits.length > 2) {
+            let bestD2 = -1;
+            for (let a = 0; a < hits.length; a++) {
+              for (let b = a + 1; b < hits.length; b++) {
+                const d2 = (hits[a].x - hits[b].x) ** 2 + (hits[a].y - hits[b].y) ** 2;
+                if (d2 > bestD2) {
+                  bestD2 = d2;
+                  P0 = hits[a];
+                  P1 = hits[b];
+                }
+              }
+            }
+          }
+          const segLen = Math.hypot(P1.x - P0.x, P1.y - P0.y);
+          if (segLen < 1e-6) continue;
+          if (P1.x < P0.x) {
+            const tmp = P0;
+            P0 = P1;
+            P1 = tmp;
+          }
+          let list = capRowSegments.get(rz);
+          if (!list) {
+            list = [];
+            capRowSegments.set(rz, list);
+          }
+          list.push({ p0: P0, p1: P1, len: segLen });
+        }
+        continue;
+      }
+
+      const minY = Math.min(A.y, B.y, C.y);
+      const maxY = Math.max(A.y, B.y, C.y);
+      const rMin = Math.ceil(minY / stepRow);
+      const rMax = Math.floor(maxY / stepRow);
+
+      for (let r = rMin; r <= rMax; r++) {
+        const planeY = r * stepRow;
+        const hits = [];
+        const hAB = intersectEdgeAxis(A, B, planeY, "y");
+        const hBC = intersectEdgeAxis(B, C, planeY, "y");
+        const hCA = intersectEdgeAxis(C, A, planeY, "y");
+        if (hAB) hits.push(hAB);
+        if (hBC) hits.push(hBC);
+        if (hCA) hits.push(hCA);
+        if (hits.length < 2) continue;
+
+        let P0 = hits[0];
+        let P1 = hits[1];
+        if (hits.length > 2) {
+          let bestD2 = -1;
+          for (let a = 0; a < hits.length; a++) {
+            for (let b = a + 1; b < hits.length; b++) {
+              const d2 = (hits[a].x - hits[b].x) ** 2 + (hits[a].z - hits[b].z) ** 2;
+              if (d2 > bestD2) {
+                bestD2 = d2;
+                P0 = hits[a];
+                P1 = hits[b];
+              }
+            }
+          }
+        }
+
+        const segLen = Math.hypot(P1.x - P0.x, P1.z - P0.z);
+        if (segLen < 1e-6) continue;
+
+        const avgNx = (P0.nx + P1.nx) * 0.5;
+        const avgNz = (P0.nz + P1.nz) * 0.5;
+        const dotRight = (P1.x - P0.x) * avgNz + (P1.z - P0.z) * -avgNx;
+        if (dotRight < 0) {
+          const tmp = P0;
+          P0 = P1;
+          P1 = tmp;
+        }
+
+        let list = rowSegments.get(r);
+        if (!list) {
+          list = [];
+          rowSegments.set(r, list);
+        }
+        list.push({ p0: P0, p1: P1, len: segLen });
+      }
+    }
+
+    const occupiedGrid = new Map();
+    const points = [];
+
+    const hasNearbyPoint = (gridMap, ox, oy, oz, gapSize, gapSq) => {
+      const gx = Math.round(ox / gapSize);
+      const gy = Math.round(oy / gapSize);
+      const gz = Math.round(oz / gapSize);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            const bucket = gridMap.get(`${gx + dx}|${gy + dy}|${gz + dz}`);
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const qx = bucket[k][0] - ox;
+              const qy = bucket[k][1] - oy;
+              const qz = bucket[k][2] - oz;
+              if (qx * qx + qy * qy + qz * qz < gapSq) return true;
+            }
+          }
+        }
+      }
+      return false;
+    };
+
+    const insertIntoGrid = (gridMap, ox, oy, oz, gapSize) => {
+      const gx = Math.round(ox / gapSize);
+      const gy = Math.round(oy / gapSize);
+      const gz = Math.round(oz / gapSize);
+      const centerKey = `${gx}|${gy}|${gz}`;
+      let centerBucket = gridMap.get(centerKey);
+      if (!centerBucket) {
+        centerBucket = [];
+        gridMap.set(centerKey, centerBucket);
+      }
+      centerBucket.push([ox, oy, oz]);
+    };
+
+    const pushPoint = (p) => {
+      const nl = Math.hypot(p.nx, p.ny, p.nz);
+      if (nl < 1e-6) return false;
+      const ux = p.nx / nl;
+      const uy = p.ny / nl;
+      const uz = p.nz / nl;
+      const ox = p.x + ux * normalOffset;
+      const oy = p.y + uy * normalOffset;
+      const oz = p.z + uz * normalOffset;
+
+      if (hasNearbyPoint(occupiedGrid, ox, oy, oz, minGap, minGapSq)) return false;
+      if (isBone && globalGrid && hasNearbyPoint(globalGrid, ox, oy, oz, globalGap, globalGapSq)) {
+        return false;
+      }
+
+      insertIntoGrid(occupiedGrid, ox, oy, oz, minGap);
+      if (globalGrid) {
+        insertIntoGrid(globalGrid, ox, oy, oz, globalGap);
+      }
+
+      const rgb = sampleTexColor(texSampler, p.u, p.v, origColor);
+      points.push({
+        x: ox,
+        y: oy,
+        z: oz,
+        nx: ux,
+        ny: uy,
+        nz: uz,
+        r: rgb[0],
+        g: rgb[1],
+        b: rgb[2],
+      });
+      return true;
+    };
+
+    const stitchAndSampleRows = (segMap, keyFn, sortDesc = true) => {
+      const sortedKeys = Array.from(segMap.keys()).sort((a, b) => (sortDesc ? b - a : a - b));
+      for (const r of sortedKeys) {
+        const segs = segMap.get(r);
+        const nSeg = segs.length;
+        if (nSeg === 0) continue;
+
+        const outAdj = new Map();
+        const inSet = new Set();
+        for (let i = 0; i < nSeg; i++) {
+          const sk = keyFn(segs[i].p0);
+          const ek = keyFn(segs[i].p1);
+          let arr = outAdj.get(sk);
+          if (!arr) {
+            arr = [];
+            outAdj.set(sk, arr);
+          }
+          arr.push(i);
+          inSet.add(ek);
+        }
+
+        const used = new Uint8Array(nSeg);
+        const chains = [];
+
+        const traceFrom = (startIdx) => {
+          const chain = [];
+          let cur = startIdx;
+          while (cur !== -1 && !used[cur]) {
+            used[cur] = 1;
+            chain.push(segs[cur]);
+            const ek = keyFn(segs[cur].p1);
+            const nextList = outAdj.get(ek);
+            let nextIdx = -1;
+            if (nextList) {
+              for (let j = 0; j < nextList.length; j++) {
+                if (!used[nextList[j]]) {
+                  nextIdx = nextList[j];
+                  break;
+                }
+              }
+            }
+            cur = nextIdx;
+          }
+          if (chain.length > 0) chains.push(chain);
+        };
+
+        for (let i = 0; i < nSeg; i++) {
+          if (!used[i] && !inSet.has(keyFn(segs[i].p0))) traceFrom(i);
+        }
+        for (let i = 0; i < nSeg; i++) {
+          if (!used[i]) traceFrom(i);
+        }
+
+        for (const chain of chains) {
+          let totalLen = 0;
+          for (const s of chain) totalLen += s.len;
+          if (totalLen < stepCol * 0.45) continue;
+
+          let segIdx = 0;
+          let segStartDist = 0;
+
+          for (let d = 0; d <= totalLen + 1e-6; d += stepCol) {
+            const targetD = Math.min(d, totalLen);
+            while (segIdx < chain.length - 1 && segStartDist + chain[segIdx].len < targetD) {
+              segStartDist += chain[segIdx].len;
+              segIdx++;
+            }
+            const seg = chain[segIdx];
+            const tLocal = seg.len > 1e-7 ? Math.max(0, Math.min(1, (targetD - segStartDist) / seg.len)) : 0;
+            const a = seg.p0;
+            const b = seg.p1;
+            pushPoint({
+              x: a.x + (b.x - a.x) * tLocal,
+              y: a.y + (b.y - a.y) * tLocal,
+              z: a.z + (b.z - a.z) * tLocal,
+              nx: a.nx + (b.nx - a.nx) * tLocal,
+              ny: a.ny + (b.ny - a.ny) * tLocal,
+              nz: a.nz + (b.nz - a.nz) * tLocal,
+              u: a.u + (b.u - a.u) * tLocal,
+              v: a.v + (b.v - a.v) * tLocal,
+            });
+          }
+        }
+      }
+    };
+
+    const ptKeyXZ = (p) => `${Math.round(p.x * 2000)},${Math.round(p.z * 2000)}`;
+    const ptKeyXY = (p) => `${Math.round(p.x * 2000)},${Math.round(p.y * 2000)}`;
+
+    stitchAndSampleRows(rowSegments, ptKeyXZ, true);
+    stitchAndSampleRows(capRowSegments, ptKeyXY, false);
+
+    if (points.length < 8) {
+      const fallbackPts = [];
+      for (let i = 0; i < vertCount; i++) {
+        fallbackPts.push(getVert(i));
+      }
+      fallbackPts.sort((a, b) => (Math.abs(b.y - a.y) > stepRow ? b.y - a.y : a.x - b.x));
+      for (let i = 0; i < fallbackPts.length; i++) {
+        pushPoint(fallbackPts[i]);
+      }
+    }
+
+    return points;
+  }
+
+  function ensurePointCloudBuilt() {
+    if (state.pointCloudReady || !state.meshes.length || !state.atlasInfo || !state.meshStateTex) return;
+
+    const meshes = state.meshes;
+    const atlas = state.atlasInfo;
+    const stateTex = state.meshStateTex;
+    const mobile = state.isMobile;
+    const globalGrid = new Map();
+
+    let totalTris = 0;
+    let totalPoints = 0;
+
+    const sampleOrder = [...meshes].sort((a, b) => Number(a.userData.isBone) - Number(b.userData.isBone));
+    for (const mesh of sampleOrder) {
+      const sd = mesh.userData.surfData;
+      if (!sd) continue;
+      totalTris += sd.triCount;
+      const pts = sampleMeshContourRows(
+        mesh,
+        sd,
+        mesh.userData.isBone,
+        mobile,
+        mesh.userData.texSampler || null,
+        mesh.userData.origColor || new THREE.Color(0xc2483f),
+        {
+          suppressGlyphs: mesh.userData.suppressGlyphs,
+          sizeScale: mesh.userData.sizeScale,
+          globalGrid,
+        }
+      );
+      mesh.userData.sampledPoints = pts;
+      totalPoints += pts.length;
+    }
+
+    // 1. Merged Depth-Occlusion Geometry for Point Cloud
+    const occPositions = new Float32Array(Math.max(3, totalTris * 9));
+    const occMeshIds = new Float32Array(Math.max(3, totalTris * 3));
+    let occTriCursor = 0;
+
+    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+      const mesh = meshes[mIdx];
+      const sd = mesh.userData.surfData;
+      if (!sd || !sd.worldPos || sd.triCount === 0) continue;
+      const { worldPos, indexAttr, triCount } = sd;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+        const pBase = occTriCursor * 9;
+        occPositions[pBase] = worldPos[i0 * 3];
+        occPositions[pBase + 1] = worldPos[i0 * 3 + 1];
+        occPositions[pBase + 2] = worldPos[i0 * 3 + 2];
+        occPositions[pBase + 3] = worldPos[i1 * 3];
+        occPositions[pBase + 4] = worldPos[i1 * 3 + 1];
+        occPositions[pBase + 5] = worldPos[i1 * 3 + 2];
+        occPositions[pBase + 6] = worldPos[i2 * 3];
+        occPositions[pBase + 7] = worldPos[i2 * 3 + 1];
+        occPositions[pBase + 8] = worldPos[i2 * 3 + 2];
+
+        const idBase = occTriCursor * 3;
+        occMeshIds[idBase] = mIdx;
+        occMeshIds[idBase + 1] = mIdx;
+        occMeshIds[idBase + 2] = mIdx;
+        occTriCursor++;
+      }
+      mesh.userData.surfData = null;
+      mesh.userData.texSampler = null;
+    }
+
+    const occGeom = new THREE.BufferGeometry();
+    occGeom.setAttribute("position", new THREE.BufferAttribute(occPositions.subarray(0, occTriCursor * 9), 3));
+    occGeom.setAttribute("aMeshId", new THREE.BufferAttribute(occMeshIds.subarray(0, occTriCursor * 3), 1));
+
+    const occVertexShader = `
+      attribute float aMeshId;
+      uniform sampler2D uMeshStateTex;
+      void main() {
+        float vis = texture2D(uMeshStateTex, vec2((aMeshId + 0.5) / 256.0, 0.5)).r;
+        if (vis < 0.5) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        mvPos.z -= 0.0038;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `;
+
+    const occMatSolid = new THREE.ShaderMaterial({
+      uniforms: { uMeshStateTex: { value: stateTex } },
+      vertexShader: occVertexShader,
+      fragmentShader: `void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }`,
+      colorWrite: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1.5,
+      polygonOffsetUnits: 2.0,
+    });
+
+    const occMatWire = new THREE.ShaderMaterial({
+      uniforms: { uMeshStateTex: { value: stateTex } },
+      vertexShader: occVertexShader,
+      fragmentShader: `void main() { gl_FragColor = vec4(0.16, 0.16, 0.19, 1.0); }`,
+      wireframe: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+
+    const mergedOccMesh = new THREE.Mesh(occGeom, state.wireframe ? occMatWire : occMatSolid);
+    mergedOccMesh.name = "ANATOMY_MERGED_OCCLUDER";
+    mergedOccMesh.renderOrder = 1;
+    mergedOccMesh.frustumCulled = false;
+    mergedOccMesh.userData.occMatSolid = occMatSolid;
+    mergedOccMesh.userData.occMatWire = occMatWire;
+    state.mergedOccMesh = mergedOccMesh;
+    pointsRoot.add(mergedOccMesh);
+
+    // 2. Merged Point-Cloud Geometry for [ASCII] & [NUM] (Ryoji Ikeda)
+    const safePts = Math.max(1, totalPoints);
+    const positions = new Float32Array(safePts * 3);
+    const normals = new Float32Array(safePts * 3);
+    const colors = new Float32Array(safePts * 3);
+    const meshMeta = new Float32Array(safePts * 4);
+
+    let ptCursor = 0;
+    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+      const mesh = meshes[mIdx];
+      const pts = mesh.userData.sampledPoints || [];
+      const isBoneFlag = mesh.userData.isBone ? 1.0 : 0.0;
+      const toneScale = mesh.userData.toneScale !== undefined ? mesh.userData.toneScale : 1.0;
+      const sizeScale = mesh.userData.sizeScale !== undefined ? mesh.userData.sizeScale : 1.0;
+
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const i3 = (ptCursor + i) * 3;
+        positions[i3] = p.x;
+        positions[i3 + 1] = p.y;
+        positions[i3 + 2] = p.z;
+        normals[i3] = p.nx;
+        normals[i3 + 1] = p.ny;
+        normals[i3 + 2] = p.nz;
+        colors[i3] = p.r;
+        colors[i3 + 1] = p.g;
+        colors[i3 + 2] = p.b;
+
+        const i4 = (ptCursor + i) * 4;
+        meshMeta[i4] = mIdx;
+        meshMeta[i4 + 1] = isBoneFlag;
+        meshMeta[i4 + 2] = toneScale;
+        meshMeta[i4 + 3] = sizeScale;
+      }
+      ptCursor += pts.length;
+      mesh.userData.sampledPoints = null;
+    }
+
+    const ptGeom = new THREE.BufferGeometry();
+    ptGeom.setAttribute("position", new THREE.BufferAttribute(positions.subarray(0, ptCursor * 3), 3));
+    ptGeom.setAttribute("aNormal", new THREE.BufferAttribute(normals.subarray(0, ptCursor * 3), 3));
+    ptGeom.setAttribute("aColor", new THREE.BufferAttribute(colors.subarray(0, ptCursor * 3), 3));
+    ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(meshMeta.subarray(0, ptCursor * 4), 4));
+
+    const worldSize = mobile ? 0.0050 : 0.0039;
+    const h = hostEl.clientHeight || 700;
+    const fovRad = (camera.fov * Math.PI) / 180;
+    const projScale = h / (2 * Math.tan(fovRad / 2));
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const scriptNum = state.scriptMode === "num" ? 4.0 : 3.0;
+
+    const ptMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uAtlas: { value: atlas.texture },
+        uGridSize: { value: atlas.gridSize },
+        uMeshStateTex: { value: stateTex },
+        uWorldSize: { value: worldSize },
+        uProjectionScale: { value: projScale },
+        uDpr: { value: dpr },
+        uScriptMode: { value: scriptNum },
+        uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
+        uDigitBase: { value: atlas.digitBase || 34 },
+        uTick: { value: 0.0 },
+      },
+      vertexShader: `
+        attribute vec3 aNormal;
+        attribute vec3 aColor;
+        attribute vec4 aMeshMeta;
+
+        uniform sampler2D uMeshStateTex;
+        uniform float uWorldSize;
+        uniform float uProjectionScale;
+        uniform float uDpr;
+        uniform float uDigitBase;
+        uniform float uTick;
+
+        varying vec3 vColor;
+        varying vec4 vMeshState;
+        varying float vToneScale;
+        varying float vOverdrawAtten;
+        varying float vCloseBoost;
+        varying float vShade;
+        varying float vRim;
+        varying float vFacing;
+        varying float vDigitIdx;
+        varying float vBandTone;
+
+        void main() {
+          vec4 mState = texture2D(uMeshStateTex, vec2((aMeshMeta.x + 0.5) / 256.0, 0.5));
+          vMeshState = mState;
+          if (mState.r < 0.5) {
+            gl_PointSize = 0.0;
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+          }
+
+          vec3 N = normalize(normalMatrix * aNormal);
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+
+          vec3 V = normalize(-mvPosition.xyz);
+          float ndotv = dot(N, V);
+          vFacing = ndotv;
+          vColor = aColor;
+          vToneScale = aMeshMeta.z;
+
+          float dist = max(0.06, -mvPosition.z);
+          float angleShrink = mix(0.84, 1.0, smoothstep(0.05, 0.45, ndotv));
+          float rawPx = (uWorldSize * aMeshMeta.w * angleShrink * uProjectionScale * uDpr) / dist;
+          float ptSize = clamp(rawPx, 1.45 * uDpr, 48.0 * uDpr);
+          gl_PointSize = (ndotv < 0.02) ? 0.0 : ptSize;
+
+          vOverdrawAtten = clamp(rawPx / max(ptSize, 0.001), 0.28, 1.0);
+          vCloseBoost = mix(1.0, 1.24, smoothstep(6.0 * uDpr, 24.0 * uDpr, rawPx));
+
+          // Dramatic 3/4 Rembrandt Chiaroscuro
+          vec3 keyDir = normalize(vec3(-0.56, 0.50, 0.66));
+          vec3 fillDir = normalize(vec3(0.68, -0.08, 0.42));
+          vec3 H = normalize(keyDir + V);
+
+          float keyDot = dot(N, keyDir);
+          float lambert = max(keyDot, 0.0);
+          float wrapSoft = pow(clamp((keyDot + 0.16) / 1.16, 0.0, 1.0), 1.75);
+          float diff = mix(lambert, wrapSoft, 0.40);
+          float spec = pow(max(dot(N, H), 0.0), 22.0) * 0.24;
+          float fill = max(dot(N, fillDir), 0.0) * 0.11;
+          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.0) * 0.26;
+          float hemi = mix(0.88, 1.06, smoothstep(0.05, 1.60, position.y));
+
+          float rawShade = clamp((0.03 + diff * 0.86 + fill + spec + rim) * hemi, 0.0, 1.0);
+          vRim = rim;
+          vShade = pow(rawShade, 1.26);
+
+          // Ryoji Ikeda horizontal telemetry bands & binary/decimal numeric stream
+          float band = floor(position.y * 64.0);
+          float colCell = floor(position.x * 260.0 + position.z * 260.0);
+          float cellHash = fract(sin(dot(vec2(colCell, band), vec2(12.9898, 78.233))) * 43758.5453);
+          float bandHash = fract(sin(band * 91.37) * 43758.5453);
+          float isLiveBand = step(0.76, bandHash);
+          float isBinaryBand = step(0.52, fract(sin(band * 43.17) * 19371.13));
+          float rawDigit = isBinaryBand > 0.5
+            ? mod(floor(cellHash * 17.0 + isLiveBand * uTick), 2.0)
+            : mod(floor(cellHash * 97.0 + isLiveBand * uTick), 10.0);
+          vDigitIdx = uDigitBase + rawDigit;
+          vBandTone = mix(0.86, 1.08, step(0.48, fract(band * 0.25)));
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uAtlas;
+        uniform float uGridSize;
+        uniform float uScriptMode;
+        uniform float uColorEnabled;
+
+        varying vec3 vColor;
+        varying vec4 vMeshState;
+        varying float vToneScale;
+        varying float vOverdrawAtten;
+        varying float vCloseBoost;
+        varying float vShade;
+        varying float vRim;
+        varying float vFacing;
+        varying float vDigitIdx;
+        varying float vBandTone;
+
+        void main() {
+          float edgeFade = smoothstep(0.02, 0.24, vFacing);
+          if (edgeFade <= 0.005) discard;
+
+          float isIkedaNum = step(3.5, uScriptMode);
+          float charIdx = isIkedaNum > 0.5
+            ? vDigitIdx
+            : (1.0 + clamp(floor(vShade * 6.99), 0.0, 6.0));
+
+          if (charIdx < 0.5) discard;
+
+          float col = mod(charIdx, uGridSize);
+          float row = floor(charIdx / uGridSize);
+          vec2 localCoord = mix(vec2(0.04), vec2(0.96), gl_PointCoord);
+          vec2 uv = vec2(
+            (col + localCoord.x) / uGridSize,
+            (row + localCoord.y) / uGridSize
+          );
+
+          float rawGlyph = texture2D(uAtlas, uv).a;
+          float glyph = isIkedaNum > 0.5 ? pow(rawGlyph, 0.85) : rawGlyph;
+          if (glyph < 0.03) discard;
+
+          float isSelected = step(0.5, vMeshState.g);
+          float isHovered = step(0.5, vMeshState.b);
+          float isDimmed = step(0.5, vMeshState.a);
+          float distAlpha = mix(0.36, 1.0, pow(vOverdrawAtten, 0.72));
+          float toneScale = max(0.25, vToneScale);
+          float shadeEff = isIkedaNum > 0.5 ? pow(vShade, 1.15) : vShade;
+
+          vec3 outCol;
+          float alpha;
+
+          if (uColorEnabled > 0.5) {
+            float gray = dot(vColor, vec3(0.299, 0.587, 0.114));
+            vec3 mutedRgb = mix(vec3(gray), vColor, 0.66);
+            vec3 shadedCol = mutedRgb * mix(0.06, 1.00, shadeEff) * toneScale * vCloseBoost + vec3(vRim * 0.12 * toneScale);
+            if (isIkedaNum > 0.5) shadedCol *= vBandTone;
+
+            if (isSelected > 0.5) {
+              outCol = mix(shadedCol * 1.18, vec3(0.98), 0.16 + vRim * 0.28);
+              alpha = glyph * edgeFade * distAlpha * mix(0.72, 1.0, shadeEff);
+            } else if (isDimmed > 0.5) {
+              outCol = shadedCol * 0.28;
+              alpha = glyph * edgeFade * distAlpha * mix(0.14, 0.46, shadeEff);
+            } else if (isHovered > 0.5) {
+              outCol = shadedCol * 1.12 + vec3(vRim * 0.16);
+              alpha = glyph * edgeFade * distAlpha * mix(0.52, 0.98, shadeEff);
+            } else {
+              outCol = shadedCol;
+              alpha = glyph * edgeFade * distAlpha * mix(0.18, 0.98, smoothstep(0.0, 0.82, shadeEff)) * mix(0.45, 1.0, toneScale);
+            }
+          } else {
+            vec3 monoTone = isIkedaNum > 0.5 ? vec3(1.0) : vec3(0.97, 0.98, 1.0);
+            float cadence = isIkedaNum > 0.5 ? vBandTone : 1.0;
+
+            if (isSelected > 0.5) {
+              float selLum = mix(0.32, 1.00, clamp(shadeEff * 1.18 + vRim * 0.38, 0.0, 1.0)) * vCloseBoost;
+              outCol = monoTone * selLum;
+              alpha = glyph * edgeFade * distAlpha * mix(0.72, 1.0, shadeEff);
+            } else if (isHovered > 0.5) {
+              float hovLum = mix(0.14, 0.98, clamp(shadeEff * 1.10 + vRim * 0.24, 0.0, 1.0)) * toneScale * vCloseBoost * cadence;
+              outCol = monoTone * hovLum;
+              alpha = glyph * edgeFade * distAlpha * mix(0.44, 0.98, shadeEff);
+            } else if (isDimmed > 0.5) {
+              outCol = monoTone * (mix(0.03, 0.22, shadeEff) * toneScale);
+              alpha = glyph * edgeFade * distAlpha * mix(0.14, 0.46, shadeEff);
+            } else {
+              outCol = monoTone * (mix(0.04, 1.00, shadeEff) * toneScale * vCloseBoost * cadence);
+              alpha = glyph * edgeFade * distAlpha * mix(0.16, 0.98, smoothstep(0.0, 0.82, shadeEff)) * mix(0.45, 1.0, toneScale);
+            }
+          }
+
+          if (alpha < 0.015) discard;
+          gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+    });
+
+    const mergedPoints = new THREE.Points(ptGeom, ptMat);
+    mergedPoints.name = "ANATOMY_MERGED_GLYPHS";
+    mergedPoints.renderOrder = 2;
+    mergedPoints.frustumCulled = false;
+    state.mergedPoints = mergedPoints;
+    pointsRoot.add(mergedPoints);
+
+    state.totalPointCount = ptCursor;
+    state.pointCloudReady = true;
+    resizeRenderer();
   }
 
   // Fallback clean solid material for [ MESH ] inspection mode
@@ -1275,6 +2002,19 @@ if (hostEl) {
       if (state.mergedTypoMesh.material) state.mergedTypoMesh.material.dispose();
       state.mergedTypoMesh = null;
     }
+    if (state.mergedOccMesh) {
+      const m = state.mergedOccMesh;
+      if (m.userData.occMatSolid) m.userData.occMatSolid.dispose();
+      if (m.userData.occMatWire) m.userData.occMatWire.dispose();
+      if (m.geometry) m.geometry.dispose();
+      state.mergedOccMesh = null;
+    }
+    if (state.mergedPoints) {
+      if (state.mergedPoints.geometry) state.mergedPoints.geometry.dispose();
+      if (state.mergedPoints.material) state.mergedPoints.material.dispose();
+      state.mergedPoints = null;
+    }
+    state.pointCloudReady = false;
     state.totalPointCount = 0;
 
     while (pointsRoot.children.length > 0) {
@@ -1303,6 +2043,13 @@ if (hostEl) {
     u.uAtlas.value = atlas.texture;
     u.uGridSize.value = atlas.gridSize;
     u.uPhraseTex.value = phraseTex;
+
+    if (state.mergedPoints && state.mergedPoints.material && state.mergedPoints.material.uniforms) {
+      const pu = state.mergedPoints.material.uniforms;
+      pu.uAtlas.value = atlas.texture;
+      pu.uGridSize.value = atlas.gridSize;
+      pu.uDigitBase.value = atlas.digitBase || 34;
+    }
   }
 
   // =========================================================
@@ -1419,7 +2166,8 @@ if (hostEl) {
       child.userData.isFacialMuscle = isFacialMuscle;
       child.userData.suppressGlyphs = suppressGlyphs;
       child.userData.toneScale = toneScale;
-      child.userData.densityScale = isHead ? 1.18 : 1.0;
+      child.userData.densityScale = isHead ? 1.14 : 1.0;
+      child.userData.sizeScale = isHead ? 0.84 : 1.0;
       child.userData.origMat = origMat;
       child.userData.meshViewMat = createSolidMeshViewMaterial(child, origMat);
       child.material = child.userData.meshViewMat;
@@ -1448,6 +2196,7 @@ if (hostEl) {
     state.phraseTex = phraseTex;
 
     const mobile = isMobileViewport();
+    state.isMobile = mobile;
     let totalTris = 0;
 
     for (const mesh of rawMeshes) {
@@ -1652,16 +2401,23 @@ if (hostEl) {
     hanja: "한자어",
     eng: "ENG",
     ascii: "ASCII",
+    num: "NUM (IKEDA)",
   };
 
   function applyVisualState() {
     const hasSel = Boolean(state.selectedMesh);
     const isTypo = state.renderMode === "typo";
     const isColor = state.colorEnabled;
+    const usePoints = isTypo && isPointCloudScript(state.scriptMode);
     const scriptNum =
       state.scriptMode === "hanja" ? 1.0 :
       state.scriptMode === "eng" ? 2.0 :
-      state.scriptMode === "ascii" ? 3.0 : 0.0;
+      state.scriptMode === "ascii" ? 3.0 :
+      state.scriptMode === "num" ? 4.0 : 0.0;
+
+    if (usePoints && !state.pointCloudReady && state.meshes.length > 0) {
+      ensurePointCloudBuilt();
+    }
 
     if (layoutEl) {
       layoutEl.classList.toggle("has-selection", hasSel);
@@ -1711,11 +2467,31 @@ if (hostEl) {
     }
 
     if (state.mergedTypoMesh) {
-      state.mergedTypoMesh.visible = isTypo;
+      state.mergedTypoMesh.visible = isTypo && !usePoints;
       state.mergedTypoMesh.material.wireframe = state.wireframe;
       const u = state.mergedTypoMesh.material.uniforms;
       u.uScriptMode.value = scriptNum;
       u.uColorEnabled.value = isColor ? 1.0 : 0.0;
+    }
+
+    if (state.mergedOccMesh) {
+      state.mergedOccMesh.visible = usePoints;
+      state.mergedOccMesh.material = state.wireframe
+        ? state.mergedOccMesh.userData.occMatWire
+        : state.mergedOccMesh.userData.occMatSolid;
+    }
+
+    if (state.mergedPoints) {
+      state.mergedPoints.visible = usePoints;
+      const pu = state.mergedPoints.material.uniforms;
+      pu.uScriptMode.value = scriptNum;
+      pu.uColorEnabled.value = isColor ? 1.0 : 0.0;
+    }
+
+    if (meshCounterEl && state.meshes.length > 0) {
+      meshCounterEl.textContent = usePoints
+        ? `${state.meshes.length} MESH · ${Math.round(state.totalPointCount / 1000)}K PT`
+        : `${state.meshes.length} MESH · GPU MICRO`;
     }
 
     if (btnModeTypo) btnModeTypo.classList.toggle("active", isTypo);
@@ -2187,6 +2963,13 @@ if (hostEl) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+
+    if (state.mergedPoints && state.mergedPoints.material && state.mergedPoints.material.uniforms) {
+      const fovRad = (camera.fov * Math.PI) / 180;
+      const projScale = h / (2 * Math.tan(fovRad / 2));
+      state.mergedPoints.material.uniforms.uProjectionScale.value = projScale;
+      state.mergedPoints.material.uniforms.uDpr.value = dpr;
+    }
   }
 
   window.resizeAnatomy3dViewer = resizeRenderer;
@@ -2218,6 +3001,10 @@ if (hostEl) {
       }
     }
 
+    if (state.mergedPoints && state.mergedPoints.visible && state.scriptMode === "num") {
+      state.mergedPoints.material.uniforms.uTick.value = Math.floor(performance.now() / 220) % 1000;
+    }
+
     controls.update();
     renderer.render(scene, camera);
 
@@ -2241,6 +3028,15 @@ if (hostEl) {
   animate();
 
   (async () => {
+    if (document.fonts && document.fonts.load) {
+      await Promise.race([
+        Promise.allSettled([
+          document.fonts.load('300 48px "IBM Plex Sans KR"', "큰가슴근복장뼈머리뼈어깨세모근등세모근배곧은근"),
+          document.fonts.load('400 48px "IBM Plex Mono"', "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-=+*#%@"),
+        ]),
+        new Promise((r) => setTimeout(r, 1200)),
+      ]);
+    }
     if (document.fonts && document.fonts.ready) {
       await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 900))]);
     }
