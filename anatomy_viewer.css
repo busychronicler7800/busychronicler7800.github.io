@@ -24,36 +24,43 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   background: var(--panel);
+}
+
+.av-status-left {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .av-status-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .av-top-controls {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+  gap: 3px;
+  flex-wrap: nowrap;
 }
 
 .av-top-btn {
-  padding: 4px 9px;
-  font-size: 0.68rem;
+  padding: 3px 7px;
+  font-size: 0.65rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--muted);
   border-radius: 0;
+  white-space: nowrap;
 }
 
 .av-top-btn:hover {
@@ -71,16 +78,17 @@
 .av-top-sep {
   display: inline-block;
   width: 1px;
-  height: 16px;
+  height: 15px;
   background: var(--line);
-  margin: 0 3px;
+  margin: 0 2px;
+  flex-shrink: 0;
 }
 
 .av-script-controls {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .av-script-controls.is-disabled {
@@ -89,19 +97,36 @@
 }
 
 .av-script-btn {
-  padding: 4px 8px;
+  padding: 3px 7px;
   letter-spacing: 0.04em;
 }
 
 .av-status-chip {
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
+  font-size: 0.65rem;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 3px 8px;
+  padding: 3px 7px;
   border: 1px solid var(--line);
   color: var(--muted);
   background: var(--bg);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.av-status-wrap .btn-sm {
+  font-size: 0.65rem;
+  padding: 3px 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1120px) {
+  .av-status-bar,
+  .av-status-wrap,
+  .av-top-controls,
+  .av-script-controls {
+    flex-wrap: wrap;
+  }
 }
 
 .av-status-chip.is-live {

@@ -235,7 +235,7 @@ if (hostEl) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.07;
-  controls.minDistance = 0.32;
+  controls.minDistance = 0.24;
   controls.maxDistance = 10;
   controls.target.copy(state.defaultTarget);
   controls.update();
@@ -244,7 +244,7 @@ if (hostEl) {
     state.camAnim = null;
   });
 
-  const gridHelper = new THREE.GridHelper(4, 16, 0x1e1e24, 0x0e0e12);
+  const gridHelper = new THREE.GridHelper(4, 16, 0x16161a, 0x0b0b0e);
   gridHelper.position.y = 0;
   scene.add(gridHelper);
 
@@ -255,14 +255,14 @@ if (hostEl) {
   const pointsRoot = new THREE.Group();
   scene.add(pointsRoot);
 
-  // Shared invisible Z-buffer occlusion material (identical principle to js/sculpture.js)
+  // Shared invisible Z-buffer occlusion material (blocks rear glyphs cleanly)
   const occlusionMatSolid = new THREE.MeshBasicMaterial({
     colorWrite: false,
     depthWrite: true,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: 3,
-    polygonOffsetUnits: 3,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
   });
 
   const occlusionMatWire = new THREE.MeshBasicMaterial({
@@ -443,9 +443,9 @@ if (hostEl) {
 
       const isHangul = /[\uAC00-\uD7A3]/.test(ch);
       if (isHangul) {
-        ctx.font = `700 ${Math.floor(cellSize * 0.72)}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
+        ctx.font = `600 ${Math.floor(cellSize * 0.60)}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
       } else {
-        ctx.font = `700 ${Math.floor(cellSize * 0.76)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
+        ctx.font = `600 ${Math.floor(cellSize * 0.64)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
       }
       ctx.fillText(ch, cx, cy);
     }
@@ -512,11 +512,13 @@ if (hostEl) {
   }
 
   // =========================================================
-  // SURFACE SLICING POINT SAMPLER + GLYPH POINT SHADER
+  // AREA-WEIGHTED UNIFORM SURFACE SAMPLER + CHIAROSCURO SHADER
   // =========================================================
-  function sampleMeshSurfacePoints(mesh, isBone, mobile, texSampler, origColor) {
+  function computeMeshSurfaceData(mesh) {
     const geom = mesh.geometry;
-    if (!geom || !geom.attributes.position) return [];
+    if (!geom || !geom.attributes.position) {
+      return { worldPos: null, worldNorm: null, uvAttr: null, indexAttr: null, triCdf: null, totalArea: 0, vertCount: 0, triCount: 0 };
+    }
 
     const posAttr = geom.attributes.position;
     let normAttr = geom.attributes.normal;
@@ -526,11 +528,6 @@ if (hostEl) {
     }
     const uvAttr = geom.attributes.uv;
     const indexAttr = geom.index;
-
-    const stepRow = isBone ? (mobile ? 0.0145 : 0.0115) : (mobile ? 0.0108 : 0.0080);
-    const stepCol = stepRow * 0.94;
-    const cellStep = stepCol * 0.70;
-    const normalOffset = 0.0024;
 
     const matW = mesh.matrixWorld;
     const normMat = new THREE.Matrix3().getNormalMatrix(matW);
@@ -557,32 +554,102 @@ if (hostEl) {
       worldNorm[i * 3 + 2] = nTmp.z;
     }
 
+    const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(vertCount / 3);
+    const triCdf = new Float64Array(triCount);
+    let totalArea = 0;
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+      const ax = worldPos[i0 * 3], ay = worldPos[i0 * 3 + 1], az = worldPos[i0 * 3 + 2];
+      const e1x = worldPos[i1 * 3] - ax, e1y = worldPos[i1 * 3 + 1] - ay, e1z = worldPos[i1 * 3 + 2] - az;
+      const e2x = worldPos[i2 * 3] - ax, e2y = worldPos[i2 * 3 + 1] - ay, e2z = worldPos[i2 * 3 + 2] - az;
+
+      const cx = e1y * e2z - e1z * e2y;
+      const cy = e1z * e2x - e1x * e2z;
+      const cz = e1x * e2y - e1y * e2x;
+      totalArea += 0.5 * Math.hypot(cx, cy, cz);
+      triCdf[t] = totalArea;
+    }
+
+    return { worldPos, worldNorm, uvAttr, indexAttr, triCdf, totalArea, vertCount, triCount };
+  }
+
+  function sampleMeshUniformPoints(mesh, surfData, targetCount, texSampler, origColor, isBone) {
+    const { worldPos, worldNorm, uvAttr, indexAttr, triCdf, totalArea, vertCount, triCount } = surfData;
+    if (!worldPos || vertCount === 0 || triCount === 0 || totalArea <= 1e-8) return [];
+
+    const budget = Math.max(24, targetCount);
+    const avgDist = Math.sqrt(totalArea / budget);
+    const cellStep = Math.max(0.0022, avgDist * 0.78);
+    const bandHeight = Math.max(0.0032, avgDist * 1.15);
+    const normalOffset = isBone ? 0.0014 : 0.0019;
+
     const occupied = new Set();
     const points = [];
 
-    const tryPushPoint = (px, py, pz, nx, ny, nz, u, v) => {
-      const nl = Math.hypot(nx, ny, nz);
-      if (nl < 1e-6) return;
-      const ux = nx / nl;
-      const uy = ny / nl;
-      const uz = nz / nl;
+    // Deterministic 3-channel low-discrepancy quasi-random sequence
+    const phi1 = 0.6180339887498949;
+    const phi2 = 0.7548776662466927;
+    const phi3 = 0.5698402909980532;
+    const maxAttempts = Math.min(budget * 3 + 48, 28000);
 
-      const ox = px + ux * normalOffset;
-      const oy = py + uy * normalOffset;
-      const oz = pz + uz * normalOffset;
+    for (let attempt = 0; attempt < maxAttempts && points.length < budget; attempt++) {
+      const sArea = ((attempt * phi1 + 0.137) % 1) * totalArea;
 
-      const gx = Math.round(ox / cellStep);
-      const gy = Math.round(oy / cellStep);
-      const gz = Math.round(oz / cellStep);
+      let lo = 0;
+      let hi = triCount - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (triCdf[mid] < sArea) lo = mid + 1;
+        else hi = mid;
+      }
+      const t = lo;
+
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+      let u1 = (attempt * phi2 + t * 0.3183) % 1;
+      let u2 = (attempt * phi3 + t * 0.2113) % 1;
+      if (u1 + u2 > 1.0) {
+        u1 = 1.0 - u1;
+        u2 = 1.0 - u2;
+      }
+      const w0 = 1.0 - u1 - u2;
+      const w1 = u1;
+      const w2 = u2;
+
+      const nxRaw = worldNorm[i0 * 3] * w0 + worldNorm[i1 * 3] * w1 + worldNorm[i2 * 3] * w2;
+      const nyRaw = worldNorm[i0 * 3 + 1] * w0 + worldNorm[i1 * 3 + 1] * w1 + worldNorm[i2 * 3 + 1] * w2;
+      const nzRaw = worldNorm[i0 * 3 + 2] * w0 + worldNorm[i1 * 3 + 2] * w1 + worldNorm[i2 * 3 + 2] * w2;
+      const nl = Math.hypot(nxRaw, nyRaw, nzRaw);
+      if (nl < 1e-6) continue;
+      const ux = nxRaw / nl;
+      const uy = nyRaw / nl;
+      const uz = nzRaw / nl;
+
+      const px = worldPos[i0 * 3] * w0 + worldPos[i1 * 3] * w1 + worldPos[i2 * 3] * w2 + ux * normalOffset;
+      const py = worldPos[i0 * 3 + 1] * w0 + worldPos[i1 * 3 + 1] * w1 + worldPos[i2 * 3 + 1] * w2 + uy * normalOffset;
+      const pz = worldPos[i0 * 3 + 2] * w0 + worldPos[i1 * 3 + 2] * w1 + worldPos[i2 * 3 + 2] * w2 + uz * normalOffset;
+
+      const gx = Math.round(px / cellStep);
+      const gy = Math.round(py / cellStep);
+      const gz = Math.round(pz / cellStep);
       const key = `${gx}|${gy}|${gz}`;
-      if (occupied.has(key)) return;
+      if (occupied.has(key)) continue;
       occupied.add(key);
 
+      const u = uvAttr ? uvAttr.getX(i0) * w0 + uvAttr.getX(i1) * w1 + uvAttr.getX(i2) * w2 : 0.5;
+      const v = uvAttr ? uvAttr.getY(i0) * w0 + uvAttr.getY(i1) * w1 + uvAttr.getY(i2) * w2 : 0.5;
       const rgb = sampleTexColor(texSampler, u, v, origColor);
+
       points.push({
-        x: ox,
-        y: oy,
-        z: oz,
+        x: px,
+        y: py,
+        z: pz,
         nx: ux,
         ny: uy,
         nz: uz,
@@ -590,132 +657,8 @@ if (hostEl) {
         g: rgb[1],
         b: rgb[2],
       });
-    };
-
-    const getVert = (idx) => ({
-      x: worldPos[idx * 3],
-      y: worldPos[idx * 3 + 1],
-      z: worldPos[idx * 3 + 2],
-      nx: worldNorm[idx * 3],
-      ny: worldNorm[idx * 3 + 1],
-      nz: worldNorm[idx * 3 + 2],
-      u: uvAttr ? uvAttr.getX(idx) : 0.5,
-      v: uvAttr ? uvAttr.getY(idx) : 0.5,
-    });
-
-    const sliceTriangleAxis = (A, B, C, axisKey) => {
-      const vals = [A[axisKey], B[axisKey], C[axisKey]];
-      const minV = Math.min(vals[0], vals[1], vals[2]);
-      const maxV = Math.max(vals[0], vals[1], vals[2]);
-      const kMin = Math.ceil(minV / stepRow);
-      const kMax = Math.floor(maxV / stepRow);
-      if (kMax < kMin) return;
-
-      const edges = [
-        [A, B],
-        [B, C],
-        [C, A],
-      ];
-
-      for (let k = kMin; k <= kMax; k++) {
-        const plane = k * stepRow;
-        const hits = [];
-        for (let e = 0; e < 3; e++) {
-          const p0 = edges[e][0];
-          const p1 = edges[e][1];
-          const v0 = p0[axisKey];
-          const v1 = p1[axisKey];
-          if ((v0 <= plane && v1 >= plane) || (v1 <= plane && v0 >= plane)) {
-            const denom = v1 - v0;
-            if (Math.abs(denom) < 1e-8) continue;
-            const t = (plane - v0) / denom;
-            if (t < -1e-4 || t > 1 + 1e-4) continue;
-            const tc = Math.max(0, Math.min(1, t));
-            hits.push({
-              x: p0.x + (p1.x - p0.x) * tc,
-              y: p0.y + (p1.y - p0.y) * tc,
-              z: p0.z + (p1.z - p0.z) * tc,
-              nx: p0.nx + (p1.nx - p0.nx) * tc,
-              ny: p0.ny + (p1.ny - p0.ny) * tc,
-              nz: p0.nz + (p1.nz - p0.nz) * tc,
-              u: p0.u + (p1.u - p0.u) * tc,
-              v: p0.v + (p1.v - p0.v) * tc,
-            });
-          }
-        }
-        if (hits.length < 2) continue;
-
-        let H0 = hits[0];
-        let H1 = hits[1];
-        // Pick the farthest pair if a vertex was hit twice
-        if (hits.length > 2) {
-          let bestD2 = -1;
-          for (let a = 0; a < hits.length; a++) {
-            for (let b = a + 1; b < hits.length; b++) {
-              const d2 =
-                (hits[a].x - hits[b].x) ** 2 +
-                (hits[a].y - hits[b].y) ** 2 +
-                (hits[a].z - hits[b].z) ** 2;
-              if (d2 > bestD2) {
-                bestD2 = d2;
-                H0 = hits[a];
-                H1 = hits[b];
-              }
-            }
-          }
-        }
-
-        const segLen = Math.hypot(H1.x - H0.x, H1.y - H0.y, H1.z - H0.z);
-        const steps = Math.max(1, Math.round(segLen / stepCol));
-        for (let s = 0; s <= steps; s++) {
-          const ts = s / steps;
-          tryPushPoint(
-            H0.x + (H1.x - H0.x) * ts,
-            H0.y + (H1.y - H0.y) * ts,
-            H0.z + (H1.z - H0.z) * ts,
-            H0.nx + (H1.nx - H0.nx) * ts,
-            H0.ny + (H1.ny - H0.ny) * ts,
-            H0.nz + (H1.nz - H0.nz) * ts,
-            H0.u + (H1.u - H0.u) * ts,
-            H0.v + (H1.v - H0.v) * ts
-          );
-        }
-      }
-    };
-
-    const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(vertCount / 3);
-    for (let t = 0; t < triCount; t++) {
-      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
-      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
-      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
-      const A = getVert(i0);
-      const B = getVert(i1);
-      const C = getVert(i2);
-
-      // Slice horizontally by Y-bands for neat readable rows of glyphs
-      sliceTriangleAxis(A, B, C, "y");
-
-      // Also fill mostly horizontal surfaces (clavicles, top of shoulders, crown) along Z
-      const e1x = B.x - A.x, e1y = B.y - A.y, e1z = B.z - A.z;
-      const e2x = C.x - A.x, e2y = C.y - A.y, e2z = C.z - A.z;
-      const cx = e1y * e2z - e1z * e2y;
-      const cy = e1z * e2x - e1x * e2z;
-      const cz = e1x * e2y - e1y * e2x;
-      const area2 = Math.hypot(cx, cy, cz);
-      if (area2 > 1e-8 && Math.abs(cy) / area2 > 0.72) {
-        sliceTriangleAxis(A, B, C, "z");
-      }
     }
 
-    // Fallback for tiny meshes (e.g. eyeballs, small ligaments, tiny dummy primitives)
-    if (points.length < 16) {
-      for (let i = 0; i < vertCount; i++) {
-        const v = getVert(i);
-        tryPushPoint(v.x, v.y, v.z, v.nx, v.ny, v.nz, v.u, v.v);
-      }
-    }
-
-    // Order points by horizontal row & angle around centroid so muscle words spell cleanly left-to-right
     if (points.length > 0) {
       let cx = 0;
       let cz = 0;
@@ -727,7 +670,7 @@ if (hostEl) {
       cz /= points.length;
 
       for (const p of points) {
-        p.row = Math.round(p.y / stepRow);
+        p.row = Math.round(p.y / bandHeight);
         p.ang = Math.atan2(p.x - cx, p.z - cz);
       }
       points.sort((a, b) => {
@@ -768,7 +711,7 @@ if (hostEl) {
       const p = points[i];
       if (p.row !== lastRow) {
         lastRow = p.row;
-        colInRow = Math.abs(p.row) * 2; // gentle brick stagger per row
+        colInRow = Math.abs(p.row) * 2;
       } else {
         colInRow++;
       }
@@ -810,6 +753,7 @@ if (hostEl) {
     const ptGeom = new THREE.BufferGeometry();
     ptGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     ptGeom.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    ptGeom.setAttribute("aNormal", new THREE.BufferAttribute(normals, 3));
     ptGeom.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
     ptGeom.setAttribute("aCharIdx", new THREE.BufferAttribute(charIdx, 3));
     mesh.userData.pointsGeom = ptGeom;
@@ -817,7 +761,8 @@ if (hostEl) {
     assignPointCharIndices(mesh, points, atlas);
 
     const isBone = Boolean(mesh.userData.isBone);
-    const baseWorldSize = mobile ? 0.0148 : 0.0122;
+    // Micro-typography: ~2.5-3.8px at full-body view, razor sharp 11-18px characters on zoom-in
+    const baseWorldSize = mobile ? 0.0112 : 0.0088;
     const worldSize = isBone ? baseWorldSize * 0.72 : baseWorldSize;
 
     const h = hostEl.clientHeight || 700;
@@ -845,6 +790,7 @@ if (hostEl) {
         uDimmed: { value: 0.0 },
       },
       vertexShader: `
+        attribute vec3 aNormal;
         attribute vec3 aCharIdx;
         attribute vec3 aColor;
 
@@ -856,33 +802,38 @@ if (hostEl) {
 
         varying vec3 vCharIdx;
         varying vec3 vColor;
-        varying float vLum;
+        varying float vDiff;
+        varying float vRim;
         varying float vFacing;
 
         void main() {
-          vec3 n = normalize(normalMatrix * normal);
-          vFacing = n.z;
-          vCharIdx = aCharIdx;
-          vColor = aColor;
-
+          vec3 N = normalize(normalMatrix * aNormal);
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mvPosition;
 
-          float dist = max(0.14, -mvPosition.z);
-          float sizeMul = uSelected > 0.5 ? 1.12 : (uHovered > 0.5 ? 1.06 : 1.0);
-          float ptSize = clamp((uWorldSize * sizeMul * uProjectionScale * uDpr) / dist, 2.6 * uDpr, 52.0 * uDpr);
-          gl_PointSize = (vFacing < -0.18) ? 0.0 : ptSize;
+          vec3 V = normalize(-mvPosition.xyz);
+          float ndotv = dot(N, V);
+          vFacing = ndotv;
+          vCharIdx = aCharIdx;
+          vColor = aColor;
 
-          // Exact 3-point + Fresnel shading from 02. SCULPTURE (js/sculpture.js)
-          vec3 keyDir = normalize(vec3(0.42, 0.65, 0.85));
-          vec3 fillDir = normalize(vec3(-0.75, -0.15, 0.65));
+          float dist = max(0.10, -mvPosition.z);
+          float sizeMul = uSelected > 0.5 ? 1.04 : (uHovered > 0.5 ? 1.02 : 1.0);
+          float ptSize = clamp((uWorldSize * sizeMul * uProjectionScale * uDpr) / dist, 2.5 * uDpr, 38.0 * uDpr);
+          gl_PointSize = (ndotv < -0.06) ? 0.0 : ptSize;
 
-          float halfLambert = dot(n, keyDir) * 0.5 + 0.5;
-          float keyShading = pow(clamp(halfLambert, 0.0, 1.0), 1.25) * 0.68;
-          float fillShading = max(dot(n, fillDir), 0.0) * 0.30;
-          float fresnelRim = pow(1.0 - clamp(max(n.z, 0.0), 0.0, 1.0), 2.0) * 0.36;
+          // True Lambertian Key Light (upper-left front 45 deg) + subtle fill + specular + Fresnel Rim
+          vec3 keyDir = normalize(vec3(-0.56, 0.66, 0.50));
+          vec3 fillDir = normalize(vec3(0.68, -0.22, 0.28));
 
-          vLum = clamp(0.18 + keyShading + fillShading + fresnelRim, 0.16, 1.0);
+          float keyDiff = pow(max(dot(N, keyDir), 0.0), 1.15);
+          float fillDiff = max(dot(N, fillDir), 0.0) * 0.09;
+
+          vec3 H = normalize(keyDir + V);
+          float spec = pow(max(dot(N, H), 0.0), 22.0) * 0.20;
+
+          vDiff = clamp(keyDiff * 0.90 + fillDiff + spec, 0.0, 1.0);
+          vRim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.0);
         }
       `,
       fragmentShader: `
@@ -897,67 +848,86 @@ if (hostEl) {
 
         varying vec3 vCharIdx;
         varying vec3 vColor;
-        varying float vLum;
+        varying float vDiff;
+        varying float vRim;
         varying float vFacing;
 
         void main() {
-          float edgeFade = smoothstep(-0.16, 0.18, vFacing);
-          if (edgeFade <= 0.01) discard;
+          float edgeFade = smoothstep(-0.04, 0.22, vFacing);
+          if (edgeFade <= 0.005) discard;
+
+          float baseShade = clamp(vDiff + vRim * 0.34, 0.0, 1.0);
 
           float charIdx = vCharIdx.x;
           if (uIsBone > 0.5) {
-            charIdx = vLum > 0.56 ? 1.0 : 0.0; // subtle . and : on bone structures
+            charIdx = baseShade > 0.45 ? 1.0 : 0.0;
           } else if (uScriptMode > 2.5) {
-            charIdx = clamp(floor(vLum * 8.99), 0.0, 8.0); // ASCII ramp .:-=+*#%@
+            charIdx = clamp(floor(baseShade * 8.99), 0.0, 8.0);
           } else if (uScriptMode > 1.5) {
-            charIdx = vCharIdx.z; // ENG
+            charIdx = vCharIdx.z;
           } else if (uScriptMode > 0.5) {
-            charIdx = vCharIdx.y; // 한자어
+            charIdx = vCharIdx.y;
           }
 
           float col = mod(charIdx, uGridSize);
           float row = floor(charIdx / uGridSize);
-          vec2 localCoord = mix(vec2(0.03), vec2(0.97), gl_PointCoord);
+          vec2 localCoord = mix(vec2(0.04), vec2(0.96), gl_PointCoord);
           vec2 uv = vec2(
             (col + localCoord.x) / uGridSize,
             (row + localCoord.y) / uGridSize
           );
 
-          vec4 texColor = texture2D(uAtlas, uv);
-          float alpha = texColor.a * edgeFade;
-          if (alpha < 0.10) discard;
+          float glyph = texture2D(uAtlas, uv).a;
+          float shadowFade = smoothstep(0.015, 0.38, baseShade);
 
           vec3 outCol;
+          float alpha;
+
           if (uColorEnabled > 0.5) {
-            vec3 baseCol = vColor * (0.44 + vLum * 0.96);
+            float gray = dot(vColor, vec3(0.299, 0.587, 0.114));
+            vec3 refinedRgb = mix(vec3(gray), vColor, 0.78);
+            vec3 shadedCol = refinedRgb * (0.04 + vDiff * 1.12) + vec3(vRim * 0.24);
+
             if (uSelected > 0.5) {
-              outCol = mix(baseCol * 1.35, vec3(1.0), 0.24);
+              outCol = shadedCol * 1.14 + vec3(vRim * 0.46);
+              alpha = glyph * edgeFade * mix(0.20, 1.0, smoothstep(0.01, 0.30, baseShade));
             } else if (uDimmed > 0.5) {
-              outCol = baseCol * 0.28;
+              outCol = shadedCol * 0.32;
+              alpha = glyph * edgeFade * mix(0.22, 0.82, shadowFade);
             } else if (uIsBone > 0.5) {
-              outCol = baseCol * 0.36;
+              outCol = shadedCol * 0.36;
+              alpha = glyph * edgeFade * shadowFade * 0.48;
             } else if (uHovered > 0.5) {
-              outCol = mix(baseCol * 1.18, vec3(1.0), 0.14);
+              outCol = shadedCol * 1.12 + vec3(vRim * 0.28);
+              alpha = glyph * edgeFade * mix(0.16, 1.0, shadowFade);
             } else {
-              outCol = baseCol;
+              outCol = shadedCol;
+              alpha = glyph * edgeFade * mix(0.12, 1.0, shadowFade);
             }
           } else {
-            // Strict monochrome (COLOR : OFF) — zero color tint
+            // Strict monochrome engraving chiaroscuro (#FFFFFF peaks -> #000000 valleys)
             if (uSelected > 0.5) {
-              outCol = vec3(mix(0.90, 1.0, vLum));
+              float selLum = clamp(vDiff * 1.06 + vRim * 0.62, 0.0, 1.0);
+              outCol = vec3(selLum);
+              alpha = glyph * edgeFade * mix(0.20, 1.0, smoothstep(0.01, 0.28, selLum));
             } else if (uHovered > 0.5) {
-              outCol = vec3(mix(0.64, 0.97, vLum));
+              float hovLum = clamp(baseShade * 1.12 + vRim * 0.22, 0.0, 1.0);
+              outCol = vec3(hovLum);
+              alpha = glyph * edgeFade * mix(0.16, 1.0, shadowFade);
             } else if (uIsBone > 0.5) {
-              float bMax = uDimmed > 0.5 ? 0.17 : 0.34;
-              outCol = vec3(mix(0.09, bMax, vLum));
+              outCol = vec3(baseShade * (uDimmed > 0.5 ? 0.16 : 0.34));
+              alpha = glyph * edgeFade * shadowFade * (uDimmed > 0.5 ? 0.42 : 0.48);
             } else if (uDimmed > 0.5) {
-              outCol = vec3(mix(0.08, 0.25, vLum));
+              outCol = vec3(baseShade * 0.30);
+              alpha = glyph * edgeFade * mix(0.22, 0.80, shadowFade);
             } else {
-              outCol = vec3(mix(0.28, 0.94, vLum));
+              outCol = vec3(baseShade);
+              alpha = glyph * edgeFade * mix(0.12, 1.0, shadowFade);
             }
           }
 
-          gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), alpha);
+          if (alpha < 0.015) discard;
+          gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
         }
       `,
       transparent: true,
@@ -1199,15 +1169,35 @@ if (hostEl) {
     state.atlasInfo = atlas;
 
     const mobile = isMobileViewport();
-    let totalPoints = 0;
+    const totalTargetPts = mobile ? 65000 : 120000;
 
+    let totalWeightedArea = 0;
+    for (const mesh of rawMeshes) {
+      const surf = computeMeshSurfaceData(mesh);
+      mesh.userData.surfData = surf;
+      mesh.userData.weightedArea = surf.totalArea * (mesh.userData.isBone ? 0.24 : 1.0);
+      totalWeightedArea += mesh.userData.weightedArea;
+    }
+
+    let totalPoints = 0;
     for (const mesh of rawMeshes) {
       const origMat = mesh.userData.origMat;
       const origMap = origMat && origMat.map ? origMat.map : null;
       const origColor = origMat && origMat.color ? origMat.color : new THREE.Color(0xc2483f);
       const sampler = origMap ? getTextureSampler(origMap) : null;
 
-      const pts = sampleMeshSurfacePoints(mesh, mesh.userData.isBone, mobile, sampler, origColor);
+      const share = totalWeightedArea > 1e-8 ? mesh.userData.weightedArea / totalWeightedArea : 1 / Math.max(1, rawMeshes.length);
+      const meshBudget = Math.max(24, Math.round(totalTargetPts * share));
+
+      const pts = sampleMeshUniformPoints(
+        mesh,
+        mesh.userData.surfData,
+        meshBudget,
+        sampler,
+        origColor,
+        mesh.userData.isBone
+      );
+      mesh.userData.surfData = null;
       mesh.userData.sampledPoints = pts;
       totalPoints += pts.length;
 
@@ -1226,7 +1216,7 @@ if (hostEl) {
       modelStatusEl.classList.toggle("is-live", isLiveModel);
     }
     if (meshCounterEl) {
-      meshCounterEl.textContent = `MESHES : ${state.meshes.length} (${Math.round(totalPoints / 1000)}K PTS)`;
+      meshCounterEl.textContent = `${state.meshes.length} MESH · ${Math.round(totalPoints / 1000)}K`;
     }
 
     resizeRenderer();
@@ -1243,8 +1233,8 @@ if (hostEl) {
     box.getCenter(center);
     box.getSize(size);
     const maxDim = Math.max(size.x, size.y, size.z, 1.5);
-    state.defaultTarget.copy(center);
-    state.defaultCamPos.set(center.x, center.y + maxDim * 0.12, center.z + maxDim * 1.9);
+    state.defaultTarget.set(center.x, center.y - maxDim * 0.02, center.z);
+    state.defaultCamPos.set(center.x, center.y + maxDim * 0.06, center.z + maxDim * 2.25);
     if (smooth) {
       state.camAnim = {
         pos: state.defaultCamPos.clone(),
@@ -1263,8 +1253,19 @@ if (hostEl) {
     const box = new THREE.Box3().setFromObject(mesh);
     if (box.isEmpty()) return;
     const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
     box.getCenter(center);
+    box.getSize(size);
+    const maxDim = Math.max(size.x, size.y, size.z, 0.25);
+
     const offset = camera.position.clone().sub(controls.target);
+    const curDist = offset.length();
+    const targetDist = Math.min(curDist, Math.max(1.15, maxDim * 3.0));
+    if (curDist > 0.001) {
+      offset.multiplyScalar(targetDist / curDist);
+    } else {
+      offset.set(0, 0.08, targetDist);
+    }
     state.camAnim = {
       target: center,
       pos: center.clone().add(offset),
@@ -1364,7 +1365,7 @@ if (hostEl) {
           .createSignedUrl(STORAGE_MODEL_PATH, SIGNED_URL_TTL_SEC);
 
         if (!error && data && data.signedUrl) {
-          loadGlbFromUrl(data.signedUrl, "MODEL: ANATOMY 3D (LIVE)", true);
+          loadGlbFromUrl(data.signedUrl, "MODEL: LIVE", true);
           return;
         }
         console.warn("[ANATOMY 3D] Signed URL unavailable:", error ? error.message : "empty response");
