@@ -1128,17 +1128,18 @@ if (hostEl) {
           float ptSize = clamp((uWorldSize * boneScale * uProjectionScale * uDpr) / dist, 1.3 * uDpr, 21.0 * uDpr);
           gl_PointSize = (ndotv < -0.06) ? 0.0 : ptSize;
 
-          // Silky Half-Lambert wrap lighting (soft muscle gradation, zero blown-out glare)
-          vec3 keyDir = normalize(vec3(-0.46, 0.60, 0.65));
-          vec3 fillDir = normalize(vec3(0.65, -0.15, 0.45));
+          // Raking studio key light + deep sculptural shading (rich shadows, zero harsh glare)
+          vec3 keyDir = normalize(vec3(-0.68, 0.58, 0.44));
+          vec3 fillDir = normalize(vec3(0.72, -0.25, 0.25));
 
-          float halfL = clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0);
-          float diff = pow(halfL, 1.45);
-          float fill = clamp(dot(N, fillDir) * 0.5 + 0.5, 0.0, 1.0) * 0.16;
-          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.8);
+          float lambert = max(dot(N, keyDir), 0.0);
+          float tightWrap = pow(clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0), 2.4);
+          float diff = lambert * 0.80 + tightWrap * 0.20;
+          float fill = max(dot(N, fillDir), 0.0) * 0.07;
+          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.0);
 
           vRim = rim;
-          vShade = pow(clamp(diff * 0.80 + fill + rim * 0.18, 0.0, 1.0), 0.92);
+          vShade = pow(clamp(diff * 0.92 + fill + rim * 0.14, 0.0, 1.0), 1.42);
         }
       `,
       fragmentShader: `
@@ -1192,44 +1193,44 @@ if (hostEl) {
 
           if (uColorEnabled > 0.5) {
             float gray = dot(vColor, vec3(0.299, 0.587, 0.114));
-            vec3 refinedRgb = mix(vec3(gray), vColor, 0.78);
-            vec3 shadedCol = refinedRgb * mix(0.20, 1.02, vShade) + vec3(vRim * 0.14);
+            vec3 mutedRgb = mix(vec3(gray), vColor, 0.64);
+            vec3 shadedCol = mutedRgb * mix(0.05, 0.84, vShade) + vec3(vRim * 0.10);
 
             if (isSelected > 0.5) {
-              outCol = mix(shadedCol * 1.18, vec3(1.0), 0.18 + vRim * 0.28);
-              alpha = glyph * edgeFade * mix(0.65, 1.0, vShade);
+              outCol = mix(shadedCol * 1.18, vec3(0.92), 0.10 + vRim * 0.22);
+              alpha = glyph * edgeFade * mix(0.36, 0.96, vShade);
             } else if (isDimmed > 0.5) {
-              outCol = shadedCol * 0.28;
-              alpha = glyph * edgeFade * mix(0.25, 0.75, vShade);
+              outCol = shadedCol * 0.24;
+              alpha = glyph * edgeFade * mix(0.14, 0.56, vShade);
             } else if (vIsBone > 0.5) {
-              outCol = shadedCol * 0.34;
-              alpha = glyph * edgeFade * mix(0.22, 0.55, vShade);
+              outCol = shadedCol * 0.28;
+              alpha = glyph * edgeFade * mix(0.14, 0.42, vShade);
             } else if (isHovered > 0.5) {
-              outCol = shadedCol * 1.10 + vec3(vRim * 0.18);
-              alpha = glyph * edgeFade * mix(0.55, 0.98, vShade);
+              outCol = shadedCol * 1.12 + vec3(vRim * 0.14);
+              alpha = glyph * edgeFade * mix(0.28, 0.92, vShade);
             } else {
               outCol = shadedCol;
-              alpha = glyph * edgeFade * mix(0.48, 0.96, vShade);
+              alpha = glyph * edgeFade * mix(0.22, 0.88, smoothstep(0.02, 0.70, vShade));
             }
           } else {
-            // Soft silky monochrome (unselected max 0.76, pure 1.0 ONLY when selected)
+            // Muted matte monochrome (deep sculptural grooves + restrained matte silver highlights)
             if (isSelected > 0.5) {
-              float selLum = mix(0.28, 1.0, clamp(vShade * 1.12 + vRim * 0.40, 0.0, 1.0));
+              float selLum = mix(0.10, 0.88, clamp(vShade * 1.15 + vRim * 0.34, 0.0, 1.0));
               outCol = vec3(selLum);
-              alpha = glyph * edgeFade * mix(0.65, 1.0, vShade);
+              alpha = glyph * edgeFade * mix(0.34, 0.96, vShade);
             } else if (isHovered > 0.5) {
-              outCol = vec3(mix(0.20, 0.86, vShade));
-              alpha = glyph * edgeFade * mix(0.55, 0.98, vShade);
+              outCol = vec3(mix(0.08, 0.74, vShade));
+              alpha = glyph * edgeFade * mix(0.28, 0.92, vShade);
             } else if (vIsBone > 0.5) {
-              float bMax = isDimmed > 0.5 ? 0.14 : 0.26;
-              outCol = vec3(mix(0.08, bMax, vShade));
-              alpha = glyph * edgeFade * mix(0.22, 0.55, vShade);
+              float bMax = isDimmed > 0.5 ? 0.10 : 0.18;
+              outCol = vec3(mix(0.03, bMax, vShade));
+              alpha = glyph * edgeFade * mix(0.14, 0.42, vShade);
             } else if (isDimmed > 0.5) {
-              outCol = vec3(mix(0.06, 0.24, vShade));
-              alpha = glyph * edgeFade * mix(0.25, 0.72, vShade);
+              outCol = vec3(mix(0.03, 0.18, vShade));
+              alpha = glyph * edgeFade * mix(0.14, 0.56, vShade);
             } else {
-              outCol = vec3(mix(0.15, 0.76, vShade));
-              alpha = glyph * edgeFade * mix(0.46, 0.96, vShade);
+              outCol = vec3(mix(0.05, 0.64, vShade));
+              alpha = glyph * edgeFade * mix(0.22, 0.88, smoothstep(0.02, 0.70, vShade));
             }
           }
 
@@ -1297,31 +1298,35 @@ if (hostEl) {
         void main() {
           vec3 N = normalize(vWorldNormal);
           vec3 V = normalize(cameraPosition - vWorldPos);
-          vec3 keyDir = normalize(vec3(0.48, 0.72, 0.86));
-          vec3 fillDir = normalize(vec3(-0.72, 0.12, 0.56));
-          vec3 backDir = normalize(vec3(-0.25, 0.55, -0.82));
+          vec3 keyDir = normalize(vec3(-0.68, 0.58, 0.44));
+          vec3 fillDir = normalize(vec3(0.72, -0.25, 0.25));
+          vec3 backDir = normalize(vec3(0.25, 0.45, -0.82));
 
-          float keyDiff = pow(dot(N, keyDir) * 0.5 + 0.5, 1.35);
-          float fillDiff = max(dot(N, fillDir), 0.0) * 0.34;
-          float backDiff = max(dot(N, backDir), 0.0) * 0.26;
+          float lambert = max(dot(N, keyDir), 0.0);
+          float wrap = pow(clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0), 2.4);
+          float keyDiff = lambert * 0.80 + wrap * 0.20;
+          float fillDiff = max(dot(N, fillDir), 0.0) * 0.08;
+          float backDiff = max(dot(N, backDir), 0.0) * 0.10;
           vec3 H = normalize(keyDir + V);
-          float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.24;
-          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4);
-          float lightScalar = 0.26 + keyDiff * 0.74 + fillDiff + backDiff;
+          float spec = pow(max(dot(N, H), 0.0), 26.0) * 0.12;
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+          float lightScalar = pow(clamp(0.06 + keyDiff * 0.86 + fillDiff + backDiff, 0.0, 1.0), 1.32);
 
           vec3 col;
           if (uColorEnabled > 0.5) {
             vec3 texRgb = uHasOrigTex > 0.5 ? texture2D(uOrigTex, vUv).rgb : uOrigColor;
-            col = texRgb * lightScalar + vec3(spec);
-            if (uSelected > 0.5) col = col * 1.24 + vec3(0.28 * fresnel);
-            else if (uDimmed > 0.5) col *= 0.38;
-            else if (uHovered > 0.5) col = col * 1.14 + vec3(0.14 * fresnel);
+            float g = dot(texRgb, vec3(0.299, 0.587, 0.114));
+            vec3 mutedRgb = mix(vec3(g), texRgb, 0.68);
+            col = mutedRgb * lightScalar + vec3(spec * 0.7);
+            if (uSelected > 0.5) col = col * 1.18 + vec3(0.22 * fresnel);
+            else if (uDimmed > 0.5) col *= 0.26;
+            else if (uHovered > 0.5) col = col * 1.10 + vec3(0.12 * fresnel);
           } else {
-            float baseTone = uIsBone > 0.5 ? 0.22 : 0.42;
-            if (uSelected > 0.5) baseTone = 0.82;
-            else if (uHovered > 0.5) baseTone = 0.62;
-            else if (uDimmed > 0.5) baseTone *= 0.35;
-            float v = baseTone * lightScalar + spec * (uSelected > 0.5 ? 1.2 : 0.6) + (uSelected > 0.5 ? 0.38 : 0.14) * fresnel;
+            float baseTone = uIsBone > 0.5 ? 0.18 : 0.64;
+            if (uSelected > 0.5) baseTone = 0.86;
+            else if (uHovered > 0.5) baseTone = 0.74;
+            else if (uDimmed > 0.5) baseTone *= 0.26;
+            float v = 0.04 + baseTone * lightScalar + spec * (uSelected > 0.5 ? 0.9 : 0.4) + (uSelected > 0.5 ? 0.24 : 0.09) * fresnel;
             col = vec3(v);
           }
           gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
