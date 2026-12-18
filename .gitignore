@@ -1,0 +1,22 @@
+# 3D 원본 및 고용량 에셋 (공개 저장소 유출 방지)
+*.blend
+*.blend1
+*.fbx
+*.obj
+*.mtl
+*.dae
+*.max
+*.c4d
+*.ztl
+assets/models/raw/
+assets/models/*.glb
+assets/models/*.gltf
+assets/models/*.bin
+
+# 환경변수 및 로컬 임시 파일
+.env
+.env.local
+__pycache__/
+*.pyc
+_preview*
+STOCK_UPDATE_REPORT.md

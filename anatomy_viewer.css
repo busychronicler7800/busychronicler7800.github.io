@@ -1,0 +1,473 @@
+/* =========================================================
+   3D ANATOMY VIEWER — UNIFIED WITH styles.css MONOCHROME GRID
+   ========================================================= */
+.av-body {
+  background: var(--bg);
+  color: var(--fg);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.av-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px 32px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.av-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.av-status-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.av-status-chip {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+
+.av-status-chip.is-live {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.av-embedded-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.av-layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  min-height: calc(100vh - 220px);
+}
+
+.av-layout-embedded {
+  min-height: 68vh;
+  height: 70vh;
+}
+
+@media (max-width: 860px) {
+  .av-layout-embedded {
+    height: auto;
+    min-height: auto;
+  }
+}
+
+.av-stage-shell {
+  position: relative;
+  background: radial-gradient(circle at 50% 42%, #111113 0%, #050506 65%, #000000 100%);
+  border-right: 1px solid var(--line);
+  min-height: 560px;
+  overflow: hidden;
+}
+
+.av-canvas-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.av-canvas-host canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.av-meta-top {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  pointer-events: none;
+  text-transform: uppercase;
+}
+
+.av-telemetry {
+  position: absolute;
+  top: 38px;
+  left: 16px;
+  right: 16px;
+  font-size: 0.69rem;
+  letter-spacing: 0.08em;
+  color: #a1a1aa;
+  pointer-events: none;
+  text-transform: uppercase;
+}
+
+.av-hud {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.av-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.av-controls .btn-outline {
+  background: rgba(0, 0, 0, 0.86);
+  backdrop-filter: blur(4px);
+  font-size: 0.72rem;
+  padding: 6px 11px;
+}
+
+.av-controls .btn-outline.active,
+.av-panel-actions .btn-outline.active {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+  font-weight: 700;
+}
+
+.av-controls .btn-outline:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.av-hint {
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+/* ACCESS LOCK OVERLAY */
+.av-lock-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.92);
+  backdrop-filter: blur(6px);
+}
+
+.av-lock-overlay[hidden] {
+  display: none;
+}
+
+.av-lock-card {
+  width: 100%;
+  max-width: 440px;
+  border: 1px solid var(--fg);
+  background: var(--panel);
+  padding: 26px 24px;
+}
+
+.av-lock-kicker {
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.av-lock-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.av-lock-desc {
+  font-size: 0.82rem;
+  color: #cccccc;
+  line-height: 1.65;
+  margin-bottom: 18px;
+}
+
+.av-lock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* SIDE INFO PANEL */
+.av-panel {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  min-width: 0;
+}
+
+.av-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.av-kicker {
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  color: #a1a1aa;
+  text-transform: uppercase;
+}
+
+.av-hidden-badge {
+  font-size: 0.67rem;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.av-picker {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.av-search-input {
+  margin-bottom: 10px;
+  font-size: 0.78rem;
+  padding: 8px 10px;
+}
+
+.av-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.av-chip {
+  font-family: inherit;
+  font-size: 0.71rem;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: #cccccc;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.av-chip:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.av-chip.active {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+  font-weight: 700;
+}
+
+.av-chip.is-hidden {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+
+.av-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.av-empty-state {
+  border: 1px dashed var(--line);
+  background: var(--bg);
+  padding: 20px 16px;
+  color: #a1a1aa;
+  font-size: 0.81rem;
+  line-height: 1.65;
+}
+
+.av-empty-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--fg);
+  margin-bottom: 8px;
+}
+
+.av-detail-top {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.av-region-tag {
+  display: inline-block;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  color: #d4d4d8;
+  background: var(--bg);
+  margin-bottom: 8px;
+}
+
+.av-name-ko {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.av-name-en {
+  font-size: 0.84rem;
+  color: #a1a1aa;
+  margin-top: 2px;
+}
+
+.av-mesh-tag {
+  margin-top: 6px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.av-panel-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.av-panel-actions .btn-outline {
+  font-size: 0.71rem;
+  padding: 5px 10px;
+}
+
+.av-spec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.av-spec-item {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 10px 12px;
+}
+
+.av-spec-item.clinical {
+  border-left: 2px solid var(--fg);
+}
+
+.av-spec-label {
+  font-size: 0.67rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 4px;
+  text-transform: uppercase;
+}
+
+.av-spec-val {
+  font-size: 0.82rem;
+  color: #e4e4e7;
+  line-height: 1.6;
+}
+
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.modal-head h2 {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+/* RESPONSIVE (MOBILE) */
+@media (max-width: 860px) {
+  .av-body header {
+    padding: 14px 16px;
+    gap: 10px;
+  }
+
+  .av-body header nav {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    overflow-x: visible;
+  }
+
+  .av-main {
+    padding: 14px 12px 24px;
+  }
+
+  .av-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: 56vh auto;
+    min-height: auto;
+  }
+
+  .av-stage-shell {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    min-height: 360px;
+  }
+
+  .av-meta-top {
+    font-size: 0.60rem;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .av-telemetry {
+    top: 46px;
+    font-size: 0.63rem;
+  }
+
+  .av-hint {
+    display: none;
+  }
+}

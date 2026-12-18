@@ -6,6 +6,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_A3BcYO4bYJZGBbKmFivEaw_vTQqYIae";
 const ADMIN_EMAIL = "kangsihoo0530@gmail.com";
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+window.__bcSupabase = sb;
 let currentUser = null;
 let currentUserProfile = null;
 let currentReportSubTab = "morningbrief";
@@ -180,7 +181,7 @@ async function trackAndRenderSiteVisits() {
 // =========================================================
 function switchTab(tabName) {
   if ((tabName === "report" || tabName === "footprints") && (!currentUser || currentUser.email !== ADMIN_EMAIL)) {
-    tabName = "anatomy";
+    tabName = "anatomy3d";
   }
 
   document.querySelectorAll(".section").forEach(sec => sec.classList.remove("active"));
@@ -188,6 +189,9 @@ function switchTab(tabName) {
   document.getElementById("sec-" + tabName).classList.add("active");
   document.getElementById("nav-" + tabName).classList.add("active");
 
+  if (tabName === "anatomy3d" && typeof window.resizeAnatomy3dViewer === "function") {
+    window.resizeAnatomy3dViewer();
+  }
   if (tabName === "anatomy") resizeAnatomyViewport();
   if (tabName === "archive") loadArchives();
   if (tabName === "bio") updateBioTelemetry();
@@ -1690,6 +1694,16 @@ window.addEventListener("DOMContentLoaded", async () => {
   await updateAuthUI(data?.session?.user || null);
   loadArchives();
   loadGuestbook();
+
+  const rawHash = (window.location.hash || "").replace(/^#/, "").toLowerCase();
+  if (rawHash === "report-stocks") {
+    currentReportSubTab = "stocks";
+    switchTab("report");
+  } else if (rawHash === "sculpture") {
+    switchTab("anatomy");
+  } else if (["anatomy3d", "anatomy", "archive", "bio", "guestbook", "report", "footprints"].includes(rawHash)) {
+    switchTab(rawHash);
+  }
 });
 
 let viewportRecoverTimer = null;
