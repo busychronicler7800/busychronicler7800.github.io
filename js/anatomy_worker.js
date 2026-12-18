@@ -1,6 +1,6 @@
 // =========================================================
-// <anatomical boy> WEB WORKER — OFF-THREAD 4-CHANNEL SDF ATLAS
-// + TAUBIN / LAPLACIAN SCULPTURAL SMOOTHING + MERGED MESH
+// <anatomical boy> WEB WORKER — OFF-THREAD SDF ATLAS +
+// TAUBIN/LAPLACIAN SMOOTHING + CONTOUR-ROW POINT SAMPLER
 // =========================================================
 "use strict";
 
@@ -120,11 +120,11 @@ function buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize) {
 
     edt2d(outerGrid, cellSize, edtF, edtD1, edtV, edtZ);
     edt2d(innerGrid, cellSize, edtF, edtD1, edtV, edtZ);
-    gaussianBlur2d(alphaBuf, softInk, blurTmp, cellSize, 3, 1.6);
-    gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, 7, 3.5);
+    gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, 6, 3.2);
 
     const avgInk = sumAlpha / cellPx;
-    const avgInkByte = Math.round(Math.max(0.25, Math.min(1.0, avgInk * 3.2)) * 255);
+    const inkComp = Math.max(0.84, Math.min(1.22, Math.sqrt(0.18 / Math.max(avgInk, 0.045))));
+    const inkByte = Math.round(Math.max(0, Math.min(1, inkComp / 1.5)) * 255);
 
     const col = i % gridSize;
     const row = Math.floor(i / gridSize);
@@ -142,9 +142,9 @@ function buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize) {
 
         const outIdx = (atlasRowOff + x) * 4;
         atlasData[outIdx] = Math.round(sdfNorm * 255);
-        atlasData[outIdx + 1] = Math.round(Math.min(1, softInk[k] * 1.18) * 255);
+        atlasData[outIdx + 1] = glyphAlphas[glyphOff + k];
         atlasData[outIdx + 2] = Math.round(Math.min(1, farMass[k] * 1.55) * 255);
-        atlasData[outIdx + 3] = avgInkByte;
+        atlasData[outIdx + 3] = inkByte;
       }
     }
   }
@@ -230,7 +230,7 @@ function extractMeshWorldDataRaw(rawMesh, headCenter) {
     uPos.set(uPosNext);
   };
 
-  const taubinPasses = rawMesh.isHead ? 4 : 2;
+  const taubinPasses = 0;
   for (let pass = 0; pass < taubinPasses; pass++) {
     runPosStep(0.34);
     runPosStep(-0.32);
@@ -265,7 +265,7 @@ function extractMeshWorldDataRaw(rawMesh, headCenter) {
     for (let u = 0; u < uCount; u++) {
       const b = u * 3;
       const fwd = Math.max(0, uNorm[b + 2]);
-      uPos[b + 2] -= 0.0018 * fwd;
+      uPos[b + 2] -= 0.0008 * fwd;
     }
   }
 
@@ -277,7 +277,7 @@ function extractMeshWorldDataRaw(rawMesh, headCenter) {
   }
 
   const uNormNext = new Float32Array(uCount * 3);
-  const normPasses = rawMesh.isHead ? 8 : 3;
+  const normPasses = rawMesh.isHead ? 6 : 3;
   for (let pass = 0; pass < normPasses; pass++) {
     for (let u = 0; u < uCount; u++) {
       const nb = adj[u];
@@ -309,7 +309,7 @@ function extractMeshWorldDataRaw(rawMesh, headCenter) {
     const cx = headCenter[0];
     const cy = headCenter[1];
     const cz = headCenter[2];
-    const blend = rawMesh.isFacialMuscle ? 0.48 : 0.28;
+    const blend = rawMesh.isFacialMuscle ? 0.28 : 0.16;
     for (let u = 0; u < uCount; u++) {
       const b = u * 3;
       const rx = (uPos[b] - cx) / 0.88;
@@ -371,122 +371,558 @@ function extractMeshWorldDataRaw(rawMesh, headCenter) {
   return { worldPos, worldNorm, worldAo, indices, vertCount, triCount };
 }
 
-self.onmessage = function (ev) {
-  const data = ev.data || {};
-  const { jobId, headCenter, cellSize, gridSize, charsCount, glyphAlphas, meshes } = data;
+function sampleMeshContourRowsRaw(rawMesh, surfData, mobile, globalGrid) {
+  const { worldPos, worldNorm, worldAo, indices, vertCount, triCount } = surfData;
+  if (!worldPos || vertCount === 0 || triCount === 0) return [];
+  if (rawMesh.suppressGlyphs) return [];
 
-  try {
-    // 1. Off-thread 4-channel Multi-Scale SDF + Optical Ink Mass Atlas
-    const { atlasData, atlasDim } = buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize);
+  const sizeScale = rawMesh.sizeScale || 1.0;
+  const stepRow = (mobile ? 0.0048 : 0.0036) * sizeScale;
+  const stepCol = (mobile ? 0.00435 : 0.00325) * sizeScale;
+  const normalOffset = 0.00018;
+  const minGap = stepCol * 0.86;
+  const minGapSq = minGap * minGap;
+  const effectiveGlobalGrid = rawMesh.isBone ? null : globalGrid;
+  const globalGap = stepCol * 0.36;
+  const globalGapSq = globalGap * globalGap;
 
-    // 2. Smooth each visible anatomical mesh with Taubin/Laplacian/AO & count triangles
-    const surfList = new Array(meshes.length);
-    let totalTris = 0;
+  const vertColors = rawMesh.vertColorsU8;
+  const fallbackRgb = rawMesh.fallbackRgb || [194, 72, 63];
 
-    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
-      const m = meshes[mIdx];
-      if (m.suppressGlyphs) {
-        surfList[mIdx] = null;
-        continue;
+  const getVert = (idx) => {
+    const c3 = idx * 3;
+    return {
+      x: worldPos[c3],
+      y: worldPos[c3 + 1],
+      z: worldPos[c3 + 2],
+      nx: worldNorm[c3],
+      ny: worldNorm[c3 + 1],
+      nz: worldNorm[c3 + 2],
+      ao: worldAo ? worldAo[idx] : 1.0,
+      r: vertColors ? vertColors[c3] / 255 : fallbackRgb[0] / 255,
+      g: vertColors ? vertColors[c3 + 1] / 255 : fallbackRgb[1] / 255,
+      b: vertColors ? vertColors[c3 + 2] / 255 : fallbackRgb[2] / 255,
+    };
+  };
+
+  const intersectEdgeAxis = (pA, pB, planeVal, axis) => {
+    const a = pA[axis] <= pB[axis] ? pA : pB;
+    const b = pA[axis] <= pB[axis] ? pB : pA;
+    const d = b[axis] - a[axis];
+    if (d < 1e-8) return null;
+    if (planeVal < a[axis] - 1e-7 || planeVal > b[axis] + 1e-7) return null;
+    const t = Math.max(0, Math.min(1, (planeVal - a[axis]) / d));
+    return {
+      x: axis === "x" ? planeVal : a.x + (b.x - a.x) * t,
+      y: axis === "y" ? planeVal : a.y + (b.y - a.y) * t,
+      z: axis === "z" ? planeVal : a.z + (b.z - a.z) * t,
+      nx: a.nx + (b.nx - a.nx) * t,
+      ny: a.ny + (b.ny - a.ny) * t,
+      nz: a.nz + (b.nz - a.nz) * t,
+      ao: a.ao + (b.ao - a.ao) * t,
+      r: a.r + (b.r - a.r) * t,
+      g: a.g + (b.g - a.g) * t,
+      b: a.b + (b.b - a.b) * t,
+    };
+  };
+
+  const rowSegments = new Map();
+  const capRowSegments = new Map();
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indices ? indices[t * 3] : t * 3;
+    const i1 = indices ? indices[t * 3 + 1] : t * 3 + 1;
+    const i2 = indices ? indices[t * 3 + 2] : t * 3 + 2;
+    const A = getVert(i0);
+    const B = getVert(i1);
+    const C = getVert(i2);
+
+    const e1x = B.x - A.x, e1y = B.y - A.y, e1z = B.z - A.z;
+    const e2x = C.x - A.x, e2y = C.y - A.y, e2z = C.z - A.z;
+    const cx = e1y * e2z - e1z * e2y;
+    const cy = e1z * e2x - e1x * e2z;
+    const cz = e1x * e2y - e1y * e2x;
+    const area2 = Math.hypot(cx, cy, cz);
+    const triNy = area2 > 1e-8 ? Math.abs(cy) / area2 : 0;
+
+    if (triNy > 0.72) {
+      const minZ = Math.min(A.z, B.z, C.z);
+      const maxZ = Math.max(A.z, B.z, C.z);
+      const rzMin = Math.ceil(minZ / stepRow);
+      const rzMax = Math.floor(maxZ / stepRow);
+      for (let rz = rzMin; rz <= rzMax; rz++) {
+        const planeZ = rz * stepRow;
+        const hits = [];
+        const hAB = intersectEdgeAxis(A, B, planeZ, "z");
+        const hBC = intersectEdgeAxis(B, C, planeZ, "z");
+        const hCA = intersectEdgeAxis(C, A, planeZ, "z");
+        if (hAB) hits.push(hAB);
+        if (hBC) hits.push(hBC);
+        if (hCA) hits.push(hCA);
+        if (hits.length < 2) continue;
+
+        let P0 = hits[0];
+        let P1 = hits[1];
+        if (hits.length > 2) {
+          let bestD2 = -1;
+          for (let a = 0; a < hits.length; a++) {
+            for (let b = a + 1; b < hits.length; b++) {
+              const d2 = (hits[a].x - hits[b].x) ** 2 + (hits[a].y - hits[b].y) ** 2;
+              if (d2 > bestD2) {
+                bestD2 = d2;
+                P0 = hits[a];
+                P1 = hits[b];
+              }
+            }
+          }
+        }
+        const segLen = Math.hypot(P1.x - P0.x, P1.y - P0.y);
+        if (segLen < 1e-6) continue;
+        if (P1.x < P0.x) {
+          const tmp = P0;
+          P0 = P1;
+          P1 = tmp;
+        }
+        let list = capRowSegments.get(rz);
+        if (!list) {
+          list = [];
+          capRowSegments.set(rz, list);
+        }
+        list.push({ p0: P0, p1: P1, len: segLen });
       }
-      const surf = extractMeshWorldDataRaw(m, headCenter);
-      surfList[mIdx] = surf;
-      totalTris += surf.triCount;
+      continue;
     }
 
-    // 3. Pack single merged solid-surface triangle geometry with compact attributes
-    const safeTris = Math.max(1, totalTris);
-    const positions = new Float32Array(safeTris * 9);
-    const normalsI8 = new Int8Array(safeTris * 9);
-    const colorsU8 = new Uint8Array(safeTris * 9);
-    const meshMetaU8 = new Uint8Array(safeTris * 12);
-    const aoU8 = new Uint8Array(safeTris * 3);
+    const minY = Math.min(A.y, B.y, C.y);
+    const maxY = Math.max(A.y, B.y, C.y);
+    const rMin = Math.ceil(minY / stepRow);
+    const rMax = Math.floor(maxY / stepRow);
 
-    let triCursor = 0;
+    for (let r = rMin; r <= rMax; r++) {
+      const planeY = r * stepRow;
+      const hits = [];
+      const hAB = intersectEdgeAxis(A, B, planeY, "y");
+      const hBC = intersectEdgeAxis(B, C, planeY, "y");
+      const hCA = intersectEdgeAxis(C, A, planeY, "y");
+      if (hAB) hits.push(hAB);
+      if (hBC) hits.push(hBC);
+      if (hCA) hits.push(hCA);
+      if (hits.length < 2) continue;
+
+      let P0 = hits[0];
+      let P1 = hits[1];
+      if (hits.length > 2) {
+        let bestD2 = -1;
+        for (let a = 0; a < hits.length; a++) {
+          for (let b = a + 1; b < hits.length; b++) {
+            const d2 = (hits[a].x - hits[b].x) ** 2 + (hits[a].z - hits[b].z) ** 2;
+            if (d2 > bestD2) {
+              bestD2 = d2;
+              P0 = hits[a];
+              P1 = hits[b];
+            }
+          }
+        }
+      }
+
+      const segLen = Math.hypot(P1.x - P0.x, P1.z - P0.z);
+      if (segLen < 1e-6) continue;
+
+      const avgNx = (P0.nx + P1.nx) * 0.5;
+      const avgNz = (P0.nz + P1.nz) * 0.5;
+      const dotRight = (P1.x - P0.x) * avgNz + (P1.z - P0.z) * -avgNx;
+      if (dotRight < 0) {
+        const tmp = P0;
+        P0 = P1;
+        P1 = tmp;
+      }
+
+      let list = rowSegments.get(r);
+      if (!list) {
+        list = [];
+        rowSegments.set(r, list);
+      }
+      list.push({ p0: P0, p1: P1, len: segLen });
+    }
+  }
+
+  const occupiedGrid = new Map();
+  const points = [];
+
+  const hasNearbyPoint = (gridMap, ox, oy, oz, gapSize, gapSq) => {
+    const gx = Math.round(ox / gapSize);
+    const gy = Math.round(oy / gapSize);
+    const gz = Math.round(oz / gapSize);
+    for (let dx = -1; dx <= 1; dx++) {
+      const kx = (gx + dx + 4096) * 67108864;
+      for (let dy = -1; dy <= 1; dy++) {
+        const kxy = kx + (gy + dy + 4096) * 8192;
+        for (let dz = -1; dz <= 1; dz++) {
+          const bucket = gridMap.get(kxy + (gz + dz + 4096));
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k += 3) {
+            const qx = bucket[k] - ox;
+            const qy = bucket[k + 1] - oy;
+            const qz = bucket[k + 2] - oz;
+            if (qx * qx + qy * qy + qz * qz < gapSq) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  const insertIntoGrid = (gridMap, ox, oy, oz, gapSize) => {
+    const gx = Math.round(ox / gapSize);
+    const gy = Math.round(oy / gapSize);
+    const gz = Math.round(oz / gapSize);
+    const centerKey = (gx + 4096) * 67108864 + (gy + 4096) * 8192 + (gz + 4096);
+    let centerBucket = gridMap.get(centerKey);
+    if (!centerBucket) {
+      centerBucket = [];
+      gridMap.set(centerKey, centerBucket);
+    }
+    centerBucket.push(ox, oy, oz);
+  };
+
+  const pushPoint = (p, colIdx) => {
+    const nl = Math.hypot(p.nx, p.ny, p.nz);
+    if (nl < 1e-6) return false;
+    const ux = p.nx / nl;
+    const uy = p.ny / nl;
+    const uz = p.nz / nl;
+    const ox = p.x + ux * normalOffset;
+    const oy = p.y + uy * normalOffset;
+    const oz = p.z + uz * normalOffset;
+
+    if (hasNearbyPoint(occupiedGrid, ox, oy, oz, minGap, minGapSq)) return false;
+    if (effectiveGlobalGrid && hasNearbyPoint(effectiveGlobalGrid, ox, oy, oz, globalGap, globalGapSq)) {
+      return false;
+    }
+
+    insertIntoGrid(occupiedGrid, ox, oy, oz, minGap);
+    if (effectiveGlobalGrid) {
+      insertIntoGrid(effectiveGlobalGrid, ox, oy, oz, globalGap);
+    }
+
+    points.push(
+      ox,
+      oy,
+      oz,
+      ux,
+      uy,
+      uz,
+      p.ao !== undefined ? p.ao : 1.0,
+      p.r,
+      p.g,
+      p.b,
+      colIdx || 0
+    );
+    return true;
+  };
+
+  const stitchAndSampleRows = (segMap, keyFn, sortDesc = true) => {
+    const sortedKeys = Array.from(segMap.keys()).sort((a, b) => (sortDesc ? b - a : a - b));
+    for (let sIdx = 0; sIdx < sortedKeys.length; sIdx++) {
+      const r = sortedKeys[sIdx];
+      const segs = segMap.get(r);
+      const nSeg = segs.length;
+      if (nSeg === 0) continue;
+
+      const outAdj = new Map();
+      const inSet = new Set();
+      for (let i = 0; i < nSeg; i++) {
+        const sk = keyFn(segs[i].p0);
+        const ek = keyFn(segs[i].p1);
+        let arr = outAdj.get(sk);
+        if (!arr) {
+          arr = [];
+          outAdj.set(sk, arr);
+        }
+        arr.push(i);
+        inSet.add(ek);
+      }
+
+      const used = new Uint8Array(nSeg);
+      const chains = [];
+
+      const traceFrom = (startIdx) => {
+        const chain = [];
+        let cur = startIdx;
+        while (cur !== -1 && !used[cur]) {
+          used[cur] = 1;
+          chain.push(segs[cur]);
+          const ek = keyFn(segs[cur].p1);
+          const nextList = outAdj.get(ek);
+          let nextIdx = -1;
+          if (nextList) {
+            for (let j = 0; j < nextList.length; j++) {
+              if (!used[nextList[j]]) {
+                nextIdx = nextList[j];
+                break;
+              }
+            }
+          }
+          cur = nextIdx;
+        }
+        if (chain.length > 0) chains.push(chain);
+      };
+
+      for (let i = 0; i < nSeg; i++) {
+        if (!used[i] && !inSet.has(keyFn(segs[i].p0))) traceFrom(i);
+      }
+      for (let i = 0; i < nSeg; i++) {
+        if (!used[i]) traceFrom(i);
+      }
+
+      let colCursor = (((r * 3) % 19) + 19) % 19;
+      const rowPhase = ((((r * 0.381966011) % 1) + 1) % 1) * stepCol;
+      for (let c = 0; c < chains.length; c++) {
+        const chain = chains[c];
+        let totalLen = 0;
+        for (let k = 0; k < chain.length; k++) totalLen += chain[k].len;
+        if (totalLen < stepCol * 0.45) continue;
+
+        let segIdx = 0;
+        let segStartDist = 0;
+        const startD = rowPhase <= totalLen ? rowPhase : totalLen * 0.5;
+
+        for (let d = startD; d <= totalLen + 1e-6; d += stepCol) {
+          const targetD = Math.min(d, totalLen);
+          while (segIdx < chain.length - 1 && segStartDist + chain[segIdx].len < targetD) {
+            segStartDist += chain[segIdx].len;
+            segIdx++;
+          }
+          const seg = chain[segIdx];
+          const tLocal = seg.len > 1e-7 ? Math.max(0, Math.min(1, (targetD - segStartDist) / seg.len)) : 0;
+          const a = seg.p0;
+          const b = seg.p1;
+          pushPoint(
+            {
+              x: a.x + (b.x - a.x) * tLocal,
+              y: a.y + (b.y - a.y) * tLocal,
+              z: a.z + (b.z - a.z) * tLocal,
+              nx: a.nx + (b.nx - a.nx) * tLocal,
+              ny: a.ny + (b.ny - a.ny) * tLocal,
+              nz: a.nz + (b.nz - a.nz) * tLocal,
+              ao: a.ao + (b.ao - a.ao) * tLocal,
+              r: a.r + (b.r - a.r) * tLocal,
+              g: a.g + (b.g - a.g) * tLocal,
+              b: a.b + (b.b - a.b) * tLocal,
+            },
+            colCursor++
+          );
+        }
+      }
+    }
+  };
+
+  const ptKeyXZ = (p) => (Math.round(p.x * 2000) + 16384) * 32768 + (Math.round(p.z * 2000) + 16384);
+  const ptKeyXY = (p) => (Math.round(p.x * 2000) + 16384) * 32768 + (Math.round(p.y * 2000) + 16384);
+
+  stitchAndSampleRows(rowSegments, ptKeyXZ, true);
+  stitchAndSampleRows(capRowSegments, ptKeyXY, false);
+
+  if (points.length < 8 * 11) {
+    const fallbackPts = [];
+    for (let i = 0; i < vertCount; i++) {
+      fallbackPts.push(getVert(i));
+    }
+    fallbackPts.sort((a, b) => (Math.abs(b.y - a.y) > stepRow ? b.y - a.y : a.x - b.x));
+    for (let i = 0; i < fallbackPts.length; i++) {
+      pushPoint(fallbackPts[i], i);
+    }
+  }
+
+  return points;
+}
+
+self.onmessage = function (ev) {
+  const data = ev.data || {};
+  const { jobId, mobile, headCenter, cellSize, gridSize, charsCount, glyphAlphas, meshes } = data;
+
+  try {
+    // 1. Off-thread 4-channel Multi-Scale SDF + Gaussian LOD Atlas
+    const { atlasData, atlasDim } = buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize);
+
+    // 2. Priority-ordered geometry smoothing + contour-row sampling
+    const globalGrid = new Map();
+    const sortedOrder = meshes
+      .map((m, idx) => ({ m, idx }))
+      .sort((a, b) => a.m.priority - b.m.priority);
+
+    const surfList = new Array(meshes.length);
+    const sampledFlat = new Array(meshes.length);
+    let totalTris = 0;
+    let totalPoints = 0;
+
+    for (let s = 0; s < sortedOrder.length; s++) {
+      const { m, idx } = sortedOrder[s];
+      const surf = extractMeshWorldDataRaw(m, headCenter);
+      surfList[idx] = surf;
+      totalTris += surf.triCount;
+
+      const pts = sampleMeshContourRowsRaw(m, surf, mobile, m.isBone ? null : globalGrid);
+      sampledFlat[idx] = pts;
+      totalPoints += Math.floor(pts.length / 11);
+    }
+
+    // 3. Compact Typed-Array Packing (VRAM + IndexedDB friendly)
+    const safePts = Math.max(1, totalPoints);
+    const safeTris = Math.max(1, totalTris);
+
+    const positions = new Float32Array(safePts * 3);
+    const normalsI8 = new Int8Array(safePts * 3);
+    const colorsU8 = new Uint8Array(safePts * 3);
+    const charIdxU16 = new Uint16Array(safePts * 3);
+    const meshMetaU8 = new Uint8Array(safePts * 4);
+    const aoU8 = new Uint8Array(safePts);
+
+    const occPositions = new Float32Array(safeTris * 9);
+    const occNormalsI8 = new Int8Array(safeTris * 9);
+    const occMeshIdsU16 = new Uint16Array(safeTris * 3);
+
+    const pointOffsets = new Uint32Array(meshes.length);
+    const pointCounts = new Uint32Array(meshes.length);
+
+    let ptCursor = 0;
+    let occTriCursor = 0;
 
     for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
       const m = meshes[mIdx];
       const sd = surfList[mIdx];
-      if (!sd || !sd.worldPos || sd.triCount === 0) continue;
+      if (sd && sd.worldPos && sd.triCount > 0) {
+        const { worldPos, worldNorm, indices, triCount } = sd;
+        for (let t = 0; t < triCount; t++) {
+          const i0 = indices ? indices[t * 3] : t * 3;
+          const i1 = indices ? indices[t * 3 + 1] : t * 3 + 1;
+          const i2 = indices ? indices[t * 3 + 2] : t * 3 + 2;
 
-      const { worldPos, worldNorm, worldAo, indices, triCount } = sd;
-      const vertColors = m.vertColorsU8;
-      const fallbackRgb = m.fallbackRgb || [194, 72, 63];
-      const isBoneByte = m.isBone ? 255 : 0;
-      const toneByte = Math.round(Math.max(0, Math.min(1, m.toneScale !== undefined ? m.toneScale : 1.0)) * 255);
-      const isHeadByte = m.isHead ? 255 : 0;
-
-      for (let t = 0; t < triCount; t++) {
-        const i0 = indices ? indices[t * 3] : t * 3;
-        const i1 = indices ? indices[t * 3 + 1] : t * 3 + 1;
-        const i2 = indices ? indices[t * 3 + 2] : t * 3 + 2;
-
-        const vIdx = [i0, i1, i2];
-        const pBase = triCursor * 9;
-        const mBase = triCursor * 12;
-        const aBase = triCursor * 3;
-
-        for (let k = 0; k < 3; k++) {
-          const vi = vIdx[k];
-          const v3 = vi * 3;
-          const p3 = pBase + k * 3;
-          const m4 = mBase + k * 4;
-
-          positions[p3] = worldPos[v3];
-          positions[p3 + 1] = worldPos[v3 + 1];
-          positions[p3 + 2] = worldPos[v3 + 2];
+          const pBase = occTriCursor * 9;
+          occPositions[pBase] = worldPos[i0 * 3];
+          occPositions[pBase + 1] = worldPos[i0 * 3 + 1];
+          occPositions[pBase + 2] = worldPos[i0 * 3 + 2];
+          occPositions[pBase + 3] = worldPos[i1 * 3];
+          occPositions[pBase + 4] = worldPos[i1 * 3 + 1];
+          occPositions[pBase + 5] = worldPos[i1 * 3 + 2];
+          occPositions[pBase + 6] = worldPos[i2 * 3];
+          occPositions[pBase + 7] = worldPos[i2 * 3 + 1];
+          occPositions[pBase + 8] = worldPos[i2 * 3 + 2];
 
           if (worldNorm) {
-            normalsI8[p3] = Math.round(Math.max(-1, Math.min(1, worldNorm[v3])) * 127);
-            normalsI8[p3 + 1] = Math.round(Math.max(-1, Math.min(1, worldNorm[v3 + 1])) * 127);
-            normalsI8[p3 + 2] = Math.round(Math.max(-1, Math.min(1, worldNorm[v3 + 2])) * 127);
+            occNormalsI8[pBase] = Math.round(Math.max(-1, Math.min(1, worldNorm[i0 * 3])) * 127);
+            occNormalsI8[pBase + 1] = Math.round(Math.max(-1, Math.min(1, worldNorm[i0 * 3 + 1])) * 127);
+            occNormalsI8[pBase + 2] = Math.round(Math.max(-1, Math.min(1, worldNorm[i0 * 3 + 2])) * 127);
+            occNormalsI8[pBase + 3] = Math.round(Math.max(-1, Math.min(1, worldNorm[i1 * 3])) * 127);
+            occNormalsI8[pBase + 4] = Math.round(Math.max(-1, Math.min(1, worldNorm[i1 * 3 + 1])) * 127);
+            occNormalsI8[pBase + 5] = Math.round(Math.max(-1, Math.min(1, worldNorm[i1 * 3 + 2])) * 127);
+            occNormalsI8[pBase + 6] = Math.round(Math.max(-1, Math.min(1, worldNorm[i2 * 3])) * 127);
+            occNormalsI8[pBase + 7] = Math.round(Math.max(-1, Math.min(1, worldNorm[i2 * 3 + 1])) * 127);
+            occNormalsI8[pBase + 8] = Math.round(Math.max(-1, Math.min(1, worldNorm[i2 * 3 + 2])) * 127);
           } else {
-            normalsI8[p3 + 1] = 127;
+            occNormalsI8[pBase + 1] = 127;
+            occNormalsI8[pBase + 4] = 127;
+            occNormalsI8[pBase + 7] = 127;
           }
 
-          colorsU8[p3] = vertColors ? vertColors[v3] : fallbackRgb[0];
-          colorsU8[p3 + 1] = vertColors ? vertColors[v3 + 1] : fallbackRgb[1];
-          colorsU8[p3 + 2] = vertColors ? vertColors[v3 + 2] : fallbackRgb[2];
-
-          meshMetaU8[m4] = mIdx & 255;
-          meshMetaU8[m4 + 1] = isBoneByte;
-          meshMetaU8[m4 + 2] = toneByte;
-          meshMetaU8[m4 + 3] = isHeadByte;
-
-          const aoVal = worldAo ? worldAo[vi] : 1.0;
-          aoU8[aBase + k] = Math.round(Math.max(0, Math.min(1, aoVal / 1.5)) * 255);
+          const idBase = occTriCursor * 3;
+          occMeshIdsU16[idBase] = mIdx;
+          occMeshIdsU16[idBase + 1] = mIdx;
+          occMeshIdsU16[idBase + 2] = mIdx;
+          occTriCursor++;
         }
-
-        triCursor++;
       }
       surfList[mIdx] = null;
+
+      const pts = sampledFlat[mIdx] || [];
+      const ptCount = Math.floor(pts.length / 11);
+      pointOffsets[mIdx] = ptCursor;
+      pointCounts[mIdx] = ptCount;
+
+      const isBoneByte = m.isBone ? 255 : 0;
+      const toneByte = Math.round(Math.max(0, Math.min(1, m.toneScale !== undefined ? m.toneScale : 1.0)) * 255);
+      const sizeByte = Math.round(Math.max(0, Math.min(1, m.sizeScale !== undefined ? m.sizeScale : 1.0)) * 255);
+      const koArr = m.koIdx && m.koIdx.length ? m.koIdx : [0];
+      const hanjaArr = m.hanjaIdx && m.hanjaIdx.length ? m.hanjaIdx : [0];
+      const engArr = m.engIdx && m.engIdx.length ? m.engIdx : [0];
+
+      for (let i = 0; i < ptCount; i++) {
+        const sOff = i * 11;
+        const gIdx = ptCursor + i;
+        const i3 = gIdx * 3;
+
+        positions[i3] = pts[sOff];
+        positions[i3 + 1] = pts[sOff + 1];
+        positions[i3 + 2] = pts[sOff + 2];
+
+        normalsI8[i3] = Math.round(Math.max(-1, Math.min(1, pts[sOff + 3])) * 127);
+        normalsI8[i3 + 1] = Math.round(Math.max(-1, Math.min(1, pts[sOff + 4])) * 127);
+        normalsI8[i3 + 2] = Math.round(Math.max(-1, Math.min(1, pts[sOff + 5])) * 127);
+
+        aoU8[gIdx] = Math.round(Math.max(0, Math.min(1, pts[sOff + 6] / 1.5)) * 255);
+
+        colorsU8[i3] = Math.round(Math.max(0, Math.min(1, pts[sOff + 7])) * 255);
+        colorsU8[i3 + 1] = Math.round(Math.max(0, Math.min(1, pts[sOff + 8])) * 255);
+        colorsU8[i3 + 2] = Math.round(Math.max(0, Math.min(1, pts[sOff + 9])) * 255);
+
+        const colIdx = pts[sOff + 10] | 0;
+        charIdxU16[i3] = koArr[colIdx % koArr.length];
+        charIdxU16[i3 + 1] = hanjaArr[colIdx % hanjaArr.length];
+        charIdxU16[i3 + 2] = engArr[colIdx % engArr.length];
+
+        const i4 = gIdx * 4;
+        meshMetaU8[i4] = mIdx & 255;
+        meshMetaU8[i4 + 1] = isBoneByte;
+        meshMetaU8[i4 + 2] = toneByte;
+        meshMetaU8[i4 + 3] = sizeByte;
+      }
+      ptCursor += ptCount;
+      sampledFlat[mIdx] = null;
     }
 
-    const finalPos = triCursor === safeTris ? positions : positions.slice(0, triCursor * 9);
-    const finalNorm = triCursor === safeTris ? normalsI8 : normalsI8.slice(0, triCursor * 9);
-    const finalCol = triCursor === safeTris ? colorsU8 : colorsU8.slice(0, triCursor * 9);
-    const finalMeta = triCursor === safeTris ? meshMetaU8 : meshMetaU8.slice(0, triCursor * 12);
-    const finalAo = triCursor === safeTris ? aoU8 : aoU8.slice(0, triCursor * 3);
+    const finalPositions = ptCursor === safePts ? positions : positions.slice(0, ptCursor * 3);
+    const finalNormalsI8 = ptCursor === safePts ? normalsI8 : normalsI8.slice(0, ptCursor * 3);
+    const finalColorsU8 = ptCursor === safePts ? colorsU8 : colorsU8.slice(0, ptCursor * 3);
+    const finalCharIdxU16 = ptCursor === safePts ? charIdxU16 : charIdxU16.slice(0, ptCursor * 3);
+    const finalMeshMetaU8 = ptCursor === safePts ? meshMetaU8 : meshMetaU8.slice(0, ptCursor * 4);
+    const finalAoU8 = ptCursor === safePts ? aoU8 : aoU8.slice(0, ptCursor);
+
+    const finalOccPos = occTriCursor === safeTris ? occPositions : occPositions.slice(0, occTriCursor * 9);
+    const finalOccNorm = occTriCursor === safeTris ? occNormalsI8 : occNormalsI8.slice(0, occTriCursor * 9);
+    const finalOccIds = occTriCursor === safeTris ? occMeshIdsU16 : occMeshIdsU16.slice(0, occTriCursor * 3);
 
     self.postMessage(
       {
         jobId,
         atlasDim,
         atlasData,
-        totalTris: triCursor,
-        positions: finalPos,
-        normalsI8: finalNorm,
-        colorsU8: finalCol,
-        meshMetaU8: finalMeta,
-        aoU8: finalAo,
+        totalPoints: ptCursor,
+        totalTris: occTriCursor,
+        positions: finalPositions,
+        normalsI8: finalNormalsI8,
+        colorsU8: finalColorsU8,
+        charIdxU16: finalCharIdxU16,
+        meshMetaU8: finalMeshMetaU8,
+        aoU8: finalAoU8,
+        occPositions: finalOccPos,
+        occNormalsI8: finalOccNorm,
+        occMeshIdsU16: finalOccIds,
+        pointOffsets,
+        pointCounts,
       },
       [
         atlasData.buffer,
-        finalPos.buffer,
-        finalNorm.buffer,
-        finalCol.buffer,
-        finalMeta.buffer,
-        finalAo.buffer,
+        finalPositions.buffer,
+        finalNormalsI8.buffer,
+        finalColorsU8.buffer,
+        finalCharIdxU16.buffer,
+        finalMeshMetaU8.buffer,
+        finalAoU8.buffer,
+        finalOccPos.buffer,
+        finalOccNorm.buffer,
+        finalOccIds.buffer,
+        pointOffsets.buffer,
+        pointCounts.buffer,
       ]
     );
   } catch (err) {
