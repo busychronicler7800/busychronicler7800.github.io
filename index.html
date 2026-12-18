@@ -33,7 +33,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="styles.css?v=2v" />
   <link rel="stylesheet" href="anatomy_panel.css?v=1" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=10" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=11" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -75,7 +75,6 @@
         <div class="av-status-bar">
           <div class="av-status-left">
             <span class="av-work-title">&lt;anatomical boy&gt;</span>
-            <span class="av-work-sub">3D TYPOGRAPHY SCULPTURE</span>
           </div>
           <div class="av-status-wrap">
             <div class="av-top-controls" role="group" aria-label="렌더링 모드, 표기 방식 및 컬러 제어">
@@ -89,14 +88,11 @@
                 <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-ascii" data-script="ascii">ASCII</button>
               </div>
               <span class="av-top-sep" aria-hidden="true"></span>
-              <button type="button" class="btn-outline av-top-btn" id="btn-av-color">COLOR : OFF</button>
+              <button type="button" class="btn-outline av-top-btn" id="btn-av-color">COLOR</button>
               <span class="av-top-sep" aria-hidden="true"></span>
               <button type="button" class="btn-outline av-top-btn" id="btn-av-panel-toggle" aria-expanded="false">INDEX</button>
             </div>
-            <span class="av-status-chip is-quiet" id="av-model-status">INITIALIZING...</span>
-            <span class="av-status-chip is-quiet" id="av-db-status">DB: CHECKING</span>
-            <span class="av-status-chip is-quiet" id="av-mesh-counter">MESHES : 0</span>
-            <a class="btn-sm" href="anatomy.html" style="text-decoration:none;">FULLSCREEN ↗</a>
+            <a class="btn-sm av-fs-link" href="anatomy.html" style="text-decoration:none;">FULLSCREEN ↗</a>
           </div>
         </div>
 
@@ -106,8 +102,16 @@
 
             <div class="av-hud-top" aria-hidden="true">
               <div class="av-meta-top">
-                <span>&lt;anatomical boy&gt; // INTERACTIVE STUDY</span>
-                <span id="av-tone-badge">TYPO (한글) · MONO</span>
+                <span>&lt;anatomical boy&gt; // 3D TYPOGRAPHY SCULPTURE</span>
+                <div class="av-meta-right">
+                  <span id="av-tone-badge">TYPO (한글) · MONO</span>
+                  <span class="av-meta-dot">·</span>
+                  <span class="av-hud-chip" id="av-model-status">INITIALIZING...</span>
+                  <span class="av-meta-dot">·</span>
+                  <span class="av-hud-chip" id="av-db-status">DB: CHECKING</span>
+                  <span class="av-meta-dot">·</span>
+                  <span class="av-hud-chip" id="av-mesh-counter">MESHES : 0</span>
+                </div>
               </div>
 
               <div class="av-telemetry" id="av-telemetry">
@@ -1002,6 +1006,6 @@
   <script src="js/footprints.js?v=2k"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=16"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=17"></script>
 </body>
 </html>

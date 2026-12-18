@@ -87,10 +87,25 @@ const MUSCLE_TERMS_MAP = {
   brachialis: { ko: "위팔근", hanja: "상완근", en: "BRACHIALIS" },
   coracobrachialis: { ko: "부리위팔근", hanja: "오훼완근", en: "CORACOBRACHIALIS" },
   temporalis: { ko: "관자근", hanja: "측두근", en: "TEMPORALIS" },
+  temporoparietalis: { ko: "관자마루근", hanja: "측두두정근", en: "TEMPOROPARIETALIS" },
   masseter: { ko: "깨물근", hanja: "교근", en: "MASSETER" },
   frontalis: { ko: "이마근", hanja: "전두근", en: "FRONTALIS" },
+  occipitofrontalis: { ko: "뒤통수이마근", hanja: "후두전두근", en: "OCCIPITOFRONTALIS" },
   orbicularis_oculi: { ko: "눈둘레근", hanja: "안륜근", en: "ORBICULARIS OCULI" },
   orbicularis_oris: { ko: "입둘레근", hanja: "구륜근", en: "ORBICULARIS ORIS" },
+  zygomaticus_major: { ko: "큰광대근", hanja: "대관골근", en: "ZYGOMATICUS MAJOR" },
+  zygomaticus_minor: { ko: "작은광대근", hanja: "소관골근", en: "ZYGOMATICUS MINOR" },
+  levator_labii_superioris: { ko: "윗입술올림근", hanja: "상순거근", en: "LEVATOR LABII" },
+  depressor_anguli_oris: { ko: "입꼬리내림근", hanja: "구각하제근", en: "DEPRESSOR ANGULI ORIS" },
+  depressor_labii_inferioris: { ko: "아랫입술내림근", hanja: "하순하제근", en: "DEPRESSOR LABII" },
+  mentalis: { ko: "턱끝근", hanja: "이근", en: "MENTALIS" },
+  nasalis: { ko: "코근", hanja: "비근", en: "NASALIS" },
+  procerus: { ko: "눈살근", hanja: "비근근", en: "PROCERUS" },
+  corrugator_supercilii: { ko: "눈썹주름근", hanja: "추미근", en: "CORRUGATOR" },
+  greater_alar_cartilage: { ko: "코방울연골", hanja: "비익연골", en: "NASAL CARTILAGE" },
+  lateral_nasal_cartilage: { ko: "코연골", hanja: "외측비연골", en: "NASAL CARTILAGE" },
+  septal_cartilage: { ko: "코사이막", hanja: "비중격연골", en: "SEPTAL CARTILAGE" },
+  auricular_cartilage: { ko: "귀바퀴연골", hanja: "이개연골", en: "AURICULAR CARTILAGE" },
   platysma: { ko: "넓은목근", hanja: "광경근", en: "PLATYSMA" },
   splenius_capitis: { ko: "머리널판근", hanja: "두판상근", en: "SPLENIUS CAPITIS" },
   rhomboid_minor: { ko: "작은마름근", hanja: "소능형근", en: "RHOMBOID MINOR" },
@@ -100,6 +115,9 @@ const BONE_TERMS_MAP = {
   skull: { ko: "머리뼈", hanja: "두개골", en: "SKULL" },
   cranium: { ko: "머리뼈", hanja: "두개골", en: "CRANIUM" },
   mandible: { ko: "아래턱뼈", hanja: "하악골", en: "MANDIBLE" },
+  nasal: { ko: "코연골", hanja: "비연골", en: "NASAL" },
+  auricular: { ko: "귀바퀴", hanja: "이개", en: "AURICLE" },
+  eyes: { ko: "안구", hanja: "안구", en: "EYE" },
   clavicle: { ko: "빗장뼈", hanja: "쇄골", en: "CLAVICLE" },
   sternum: { ko: "복장뼈", hanja: "흉골", en: "STERNUM" },
   scapula: { ko: "어깨뼈", hanja: "견갑골", en: "SCAPULA" },
@@ -257,7 +275,7 @@ if (hostEl) {
   const scene = new THREE.Scene();
   scene.background = null;
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 100);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.08, 100);
   camera.position.copy(state.defaultCamPos);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
@@ -335,6 +353,15 @@ if (hostEl) {
 
   const NON_MUSCLE_RE =
     /(cartilage|ligament|tract|eye|teeth|skull|cranium|mandible|clavicle|scapula|sternum|humerus|radius|ulna|femur|tibia|fibula|patella|pelvis|sacrum|coccyx|ischium|rib|carpal|tarsal|phalan|calcaneus|talus|cubo|navicular|cuneiform|capitate|hamate|lunate|pisiform|scaphoid|trapezium|trapezoid|triquetral|metacarpal|metatarsal|^c[1-7]$|^t\d+$|^l[1-5]$)/i;
+
+  const SUPPRESS_GLYPH_RE =
+    /^(teeth_upper|teeth_lower|genioglossus|hyoid|digastric|mylohyoid|masseter_deep|buccinator|risorius|depressor_septi_nasi|depressor_supercilii|corrugator_supercilii|auricularis_anterior|auricularis_posterior|auricularis_superior|anal_sphincter.*|coccygeus|deep_transverse_perineal|superficial_transverse_perineal|iliococygeus|pubococcygeus|puborectalis)$/i;
+
+  const HEAD_REGION_RE =
+    /(skull|cranium|mandible|eyes|occipitofrontalis|temporalis|temporoparietalis|orbicularis_oculi|orbicularis_oris|procerus|nasalis|greater_alar|lateral_nasal|septal_cartilage|auricular|levator_labii|zygomaticus|depressor_anguli|depressor_labii|mentalis|masseter)/i;
+
+  const FACIAL_MUSCLE_RE =
+    /(orbicularis_oculi|orbicularis_oris|procerus|nasalis|levator_labii|zygomaticus|depressor_anguli|depressor_labii|mentalis|masseter_superficial|greater_alar|lateral_nasal|septal_cartilage)/i;
 
   function isBoneOrNonMuscle(meshName, origMatName) {
     const matLow = String(origMatName || "").toLowerCase();
@@ -476,9 +503,9 @@ if (hostEl) {
 
       const isHangul = /[\uAC00-\uD7A3]/.test(ch);
       if (isHangul) {
-        ctx.font = `700 ${Math.floor(cellSize * 0.78)}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
+        ctx.font = `500 ${Math.floor(cellSize * 0.70)}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
       } else {
-        ctx.font = `700 ${Math.floor(cellSize * 0.78)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
+        ctx.font = `600 ${Math.floor(cellSize * 0.72)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
       }
       ctx.fillText(ch, cx, cy);
     }
@@ -546,7 +573,7 @@ if (hostEl) {
   // =========================================================
   // ROW-ORDERED CONTOUR SLICING + MERGED SINGLE-DRAW-CALL ENGINE
   // =========================================================
-  function extractMeshWorldData(mesh) {
+  function extractMeshWorldData(mesh, opts = {}) {
     const geom = mesh.geometry;
     if (!geom || !geom.attributes.position) {
       return { worldPos: null, worldNorm: null, uvAttr: null, indexAttr: null, vertCount: 0, triCount: 0 };
@@ -629,7 +656,7 @@ if (hostEl) {
         addEdge(w2, w0);
       }
 
-      // 2 passes of Taubin smoothing (shrink-free) to eliminate lumpy/bumpy high-freq artifacts
+      // Shrink-free Taubin smoothing (4 passes on head/face for classical bust calm, 2 on body)
       const runPosStep = (factor) => {
         for (let u = 0; u < uCount; u++) {
           const nb = adj[u];
@@ -655,16 +682,10 @@ if (hostEl) {
         uPos.set(uPosNext);
       };
 
-      for (let pass = 0; pass < 2; pass++) {
+      const taubinPasses = opts.isHead ? 4 : 2;
+      for (let pass = 0; pass < taubinPasses; pass++) {
         runPosStep(0.34);
         runPosStep(-0.32);
-      }
-
-      for (let i = 0; i < vertCount; i++) {
-        const b = weldId[i] * 3;
-        worldPos[i * 3] = uPos[b];
-        worldPos[i * 3 + 1] = uPos[b + 1];
-        worldPos[i * 3 + 2] = uPos[b + 2];
       }
 
       // Recompute area-weighted normals from smoothed triangles across welded vertices
@@ -692,9 +713,26 @@ if (hostEl) {
         }
       }
 
-      // 4 passes of Laplacian normal smoothing for silky sculptural contours
+      // Gently tuck protruding mouth ring for calm classical youth lip contour
+      if (opts.isMouth) {
+        for (let u = 0; u < uCount; u++) {
+          const b = u * 3;
+          const fwd = Math.max(0, uNorm[b + 2]);
+          uPos[b + 2] -= 0.0022 * fwd;
+        }
+      }
+
+      for (let i = 0; i < vertCount; i++) {
+        const b = weldId[i] * 3;
+        worldPos[i * 3] = uPos[b];
+        worldPos[i * 3 + 1] = uPos[b + 1];
+        worldPos[i * 3 + 2] = uPos[b + 2];
+      }
+
+      // Laplacian normal smoothing (8 passes on head/face, 4 on body)
       const uNormNext = new Float32Array(uCount * 3);
-      for (let pass = 0; pass < 4; pass++) {
+      const normPasses = opts.isHead ? 8 : 4;
+      for (let pass = 0; pass < normPasses; pass++) {
         for (let u = 0; u < uCount; u++) {
           const nb = adj[u];
           const b = u * 3;
@@ -721,6 +759,35 @@ if (hostEl) {
         uNorm.set(uNormNext);
       }
 
+      // Classical Bust Normal Harmonization: sweep continuous portrait chiaroscuro across facial planes
+      if (opts.isHead && opts.headCenter) {
+        const cx = opts.headCenter.x;
+        const cy = opts.headCenter.y;
+        const cz = opts.headCenter.z;
+        const blend = opts.isFacialMuscle ? 0.66 : 0.38;
+        for (let u = 0; u < uCount; u++) {
+          const b = u * 3;
+          const rx = (uPos[b] - cx) / 0.88;
+          const ry = (uPos[b + 1] - cy) / 1.18;
+          const rz = (uPos[b + 2] - cz) / 0.96;
+          const rLen = Math.hypot(rx, ry, rz);
+          if (rLen > 1e-6) {
+            const bx = rx / rLen;
+            const by = ry / rLen;
+            const bz = rz / rLen;
+            const hx = uNorm[b] * (1 - blend) + bx * blend;
+            const hy = uNorm[b + 1] * (1 - blend) + by * blend;
+            const hz = uNorm[b + 2] * (1 - blend) + bz * blend;
+            const hLen = Math.hypot(hx, hy, hz);
+            if (hLen > 1e-8) {
+              uNorm[b] = hx / hLen;
+              uNorm[b + 1] = hy / hLen;
+              uNorm[b + 2] = hz / hLen;
+            }
+          }
+        }
+      }
+
       for (let i = 0; i < vertCount; i++) {
         const b = weldId[i] * 3;
         const len = Math.hypot(uNorm[b], uNorm[b + 1], uNorm[b + 2]);
@@ -735,23 +802,21 @@ if (hostEl) {
     return { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount };
   }
 
-  function sampleMeshContourRows(mesh, surfData, isBone, mobile, texSampler, origColor) {
+  function sampleMeshContourRows(mesh, surfData, isBone, mobile, texSampler, origColor, opts = {}) {
     const { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount } = surfData;
     if (!worldPos || vertCount === 0 || triCount === 0) return [];
+    if (opts.suppressGlyphs) return [];
 
-    // Dense, uniform non-overlapping micro-typography pitch (worldSize < stepCol < stepRow)
-    const stepRow = mobile ? 0.0040 : 0.00295;
-    const stepCol = mobile ? 0.00385 : 0.00285;
-    const normalOffset = 0.0005;
+    // Breathable editorial micro-typography pitch (finer portrait detail on head/face)
+    const sizeScale = opts.sizeScale || 1.0;
+    const stepRow = (mobile ? 0.0062 : 0.0050) * sizeScale;
+    const stepCol = (mobile ? 0.0056 : 0.0046) * sizeScale;
+    const normalOffset = 0.0012;
     const minGap = stepCol * 0.88;
     const minGapSq = minGap * minGap;
-
-    let meshMinX = Infinity;
-    for (let i = 0; i < vertCount; i++) {
-      const vx = worldPos[i * 3];
-      if (vx < meshMinX) meshMinX = vx;
-    }
-    if (!Number.isFinite(meshMinX)) meshMinX = 0;
+    const globalGrid = opts.globalGrid || null;
+    const globalGap = stepCol * 0.58;
+    const globalGapSq = globalGap * globalGap;
 
     const getVert = (idx) => ({
       x: worldPos[idx * 3],
@@ -764,18 +829,18 @@ if (hostEl) {
       v: uvAttr ? uvAttr.getY(idx) : 0.5,
     });
 
-    // Canonical edge intersection guarantees identical (x, z) across shared triangle edges for polyline stitching
-    const intersectEdgeY = (pA, pB, planeY) => {
-      const a = pA.y <= pB.y ? pA : pB;
-      const b = pA.y <= pB.y ? pB : pA;
-      const dy = b.y - a.y;
-      if (dy < 1e-8) return null;
-      if (planeY < a.y - 1e-7 || planeY > b.y + 1e-7) return null;
-      const t = Math.max(0, Math.min(1, (planeY - a.y) / dy));
+    // Canonical edge intersection guarantees identical coordinates across shared triangle edges for polyline stitching
+    const intersectEdgeAxis = (pA, pB, planeVal, axis) => {
+      const a = pA[axis] <= pB[axis] ? pA : pB;
+      const b = pA[axis] <= pB[axis] ? pB : pA;
+      const d = b[axis] - a[axis];
+      if (d < 1e-8) return null;
+      if (planeVal < a[axis] - 1e-7 || planeVal > b[axis] + 1e-7) return null;
+      const t = Math.max(0, Math.min(1, (planeVal - a[axis]) / d));
       return {
-        x: a.x + (b.x - a.x) * t,
-        y: planeY,
-        z: a.z + (b.z - a.z) * t,
+        x: axis === "x" ? planeVal : a.x + (b.x - a.x) * t,
+        y: axis === "y" ? planeVal : a.y + (b.y - a.y) * t,
+        z: axis === "z" ? planeVal : a.z + (b.z - a.z) * t,
         nx: a.nx + (b.nx - a.nx) * t,
         ny: a.ny + (b.ny - a.ny) * t,
         nz: a.nz + (b.nz - a.nz) * t,
@@ -785,7 +850,7 @@ if (hostEl) {
     };
 
     const rowSegments = new Map();
-    const flatCapsPoints = [];
+    const capRowSegments = new Map();
 
     for (let t = 0; t < triCount; t++) {
       const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
@@ -795,6 +860,63 @@ if (hostEl) {
       const B = getVert(i1);
       const C = getVert(i2);
 
+      const e1x = B.x - A.x, e1y = B.y - A.y, e1z = B.z - A.z;
+      const e2x = C.x - A.x, e2y = C.y - A.y, e2z = C.z - A.z;
+      const cx = e1y * e2z - e1z * e2y;
+      const cy = e1z * e2x - e1x * e2z;
+      const cz = e1x * e2y - e1y * e2x;
+      const area2 = Math.hypot(cx, cy, cz);
+      const triNy = area2 > 1e-8 ? Math.abs(cy) / area2 : 0;
+
+      // Separate near-horizontal caps (crown, top of shoulders) into clean left-to-right Z-rows
+      if (triNy > 0.58) {
+        const minZ = Math.min(A.z, B.z, C.z);
+        const maxZ = Math.max(A.z, B.z, C.z);
+        const rzMin = Math.ceil(minZ / stepRow);
+        const rzMax = Math.floor(maxZ / stepRow);
+        for (let rz = rzMin; rz <= rzMax; rz++) {
+          const planeZ = rz * stepRow;
+          const hits = [];
+          const hAB = intersectEdgeAxis(A, B, planeZ, "z");
+          const hBC = intersectEdgeAxis(B, C, planeZ, "z");
+          const hCA = intersectEdgeAxis(C, A, planeZ, "z");
+          if (hAB) hits.push(hAB);
+          if (hBC) hits.push(hBC);
+          if (hCA) hits.push(hCA);
+          if (hits.length < 2) continue;
+
+          let P0 = hits[0];
+          let P1 = hits[1];
+          if (hits.length > 2) {
+            let bestD2 = -1;
+            for (let a = 0; a < hits.length; a++) {
+              for (let b = a + 1; b < hits.length; b++) {
+                const d2 = (hits[a].x - hits[b].x) ** 2 + (hits[a].y - hits[b].y) ** 2;
+                if (d2 > bestD2) {
+                  bestD2 = d2;
+                  P0 = hits[a];
+                  P1 = hits[b];
+                }
+              }
+            }
+          }
+          const segLen = Math.hypot(P1.x - P0.x, P1.y - P0.y);
+          if (segLen < 1e-6) continue;
+          if (P1.x < P0.x) {
+            const tmp = P0;
+            P0 = P1;
+            P1 = tmp;
+          }
+          let list = capRowSegments.get(rz);
+          if (!list) {
+            list = [];
+            capRowSegments.set(rz, list);
+          }
+          list.push({ p0: P0, p1: P1, len: segLen });
+        }
+        continue;
+      }
+
       const minY = Math.min(A.y, B.y, C.y);
       const maxY = Math.max(A.y, B.y, C.y);
       const rMin = Math.ceil(minY / stepRow);
@@ -803,9 +925,9 @@ if (hostEl) {
       for (let r = rMin; r <= rMax; r++) {
         const planeY = r * stepRow;
         const hits = [];
-        const hAB = intersectEdgeY(A, B, planeY);
-        const hBC = intersectEdgeY(B, C, planeY);
-        const hCA = intersectEdgeY(C, A, planeY);
+        const hAB = intersectEdgeAxis(A, B, planeY, "y");
+        const hBC = intersectEdgeAxis(B, C, planeY, "y");
+        const hCA = intersectEdgeAxis(C, A, planeY, "y");
         if (hAB) hits.push(hAB);
         if (hBC) hits.push(hBC);
         if (hCA) hits.push(hCA);
@@ -847,66 +969,44 @@ if (hostEl) {
         }
         list.push({ p0: P0, p1: P1, len: segLen });
       }
-
-      // Fill horizontal caps (clavicle/deltoid tops, crown) left-to-right along X
-      const e1x = B.x - A.x, e1y = B.y - A.y, e1z = B.z - A.z;
-      const e2x = C.x - A.x, e2y = C.y - A.y, e2z = C.z - A.z;
-      const cx = e1y * e2z - e1z * e2y;
-      const cy = e1z * e2x - e1x * e2z;
-      const cz = e1x * e2y - e1y * e2x;
-      const area2 = Math.hypot(cx, cy, cz);
-      if (area2 > 1e-8 && Math.abs(cy) / area2 > 0.62) {
-        const minZ = Math.min(A.z, B.z, C.z);
-        const maxZ = Math.max(A.z, B.z, C.z);
-        const rzMin = Math.ceil(minZ / stepRow);
-        const rzMax = Math.floor(maxZ / stepRow);
-        const edges = [[A, B], [B, C], [C, A]];
-        for (let rz = rzMin; rz <= rzMax; rz++) {
-          const planeZ = rz * stepRow;
-          const hits = [];
-          for (let e = 0; e < 3; e++) {
-            const eA = edges[e][0].z <= edges[e][1].z ? edges[e][0] : edges[e][1];
-            const eB = edges[e][0].z <= edges[e][1].z ? edges[e][1] : edges[e][0];
-            const dz = eB.z - eA.z;
-            if (dz < 1e-8 || planeZ < eA.z - 1e-7 || planeZ > eB.z + 1e-7) continue;
-            const tc = Math.max(0, Math.min(1, (planeZ - eA.z) / dz));
-            hits.push({
-              x: eA.x + (eB.x - eA.x) * tc,
-              y: eA.y + (eB.y - eA.y) * tc,
-              z: planeZ,
-              nx: eA.nx + (eB.nx - eA.nx) * tc,
-              ny: eA.ny + (eB.ny - eA.ny) * tc,
-              nz: eA.nz + (eB.nz - eA.nz) * tc,
-              u: eA.u + (eB.u - eA.u) * tc,
-              v: eA.v + (eB.v - eA.v) * tc,
-            });
-          }
-          if (hits.length < 2) continue;
-          let H0 = hits[0], H1 = hits[1];
-          if (H1.x < H0.x) { const tmp = H0; H0 = H1; H1 = tmp; }
-          const sl = Math.hypot(H1.x - H0.x, H1.y - H0.y);
-          const steps = Math.max(1, Math.round(sl / stepCol));
-          for (let s = 0; s <= steps; s++) {
-            const ts = s / steps;
-            const hx = H0.x + (H1.x - H0.x) * ts;
-            flatCapsPoints.push({
-              x: hx,
-              y: H0.y + (H1.y - H0.y) * ts,
-              z: planeZ,
-              nx: H0.nx + (H1.nx - H0.nx) * ts,
-              ny: H0.ny + (H1.ny - H0.ny) * ts,
-              nz: H0.nz + (H1.nz - H0.nz) * ts,
-              u: H0.u + (H1.u - H0.u) * ts,
-              v: H0.v + (H1.v - H0.v) * ts,
-              col: Math.max(0, Math.round((hx - meshMinX) / stepCol)) + Math.abs(rz * 2),
-            });
-          }
-        }
-      }
     }
 
     const occupiedGrid = new Map();
     const points = [];
+
+    const hasNearbyPoint = (gridMap, ox, oy, oz, gapSize, gapSq) => {
+      const gx = Math.round(ox / gapSize);
+      const gy = Math.round(oy / gapSize);
+      const gz = Math.round(oz / gapSize);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            const bucket = gridMap.get(`${gx + dx}|${gy + dy}|${gz + dz}`);
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const qx = bucket[k][0] - ox;
+              const qy = bucket[k][1] - oy;
+              const qz = bucket[k][2] - oz;
+              if (qx * qx + qy * qy + qz * qz < gapSq) return true;
+            }
+          }
+        }
+      }
+      return false;
+    };
+
+    const insertIntoGrid = (gridMap, ox, oy, oz, gapSize) => {
+      const gx = Math.round(ox / gapSize);
+      const gy = Math.round(oy / gapSize);
+      const gz = Math.round(oz / gapSize);
+      const centerKey = `${gx}|${gy}|${gz}`;
+      let centerBucket = gridMap.get(centerKey);
+      if (!centerBucket) {
+        centerBucket = [];
+        gridMap.set(centerKey, centerBucket);
+      }
+      centerBucket.push([ox, oy, oz]);
+    };
 
     const pushPoint = (p, colIdx) => {
       const nl = Math.hypot(p.nx, p.ny, p.nz);
@@ -918,30 +1018,16 @@ if (hostEl) {
       const oy = p.y + uy * normalOffset;
       const oz = p.z + uz * normalOffset;
 
-      const gx = Math.round(ox / minGap);
-      const gy = Math.round(oy / minGap);
-      const gz = Math.round(oz / minGap);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dz = -1; dz <= 1; dz++) {
-            const bucket = occupiedGrid.get(`${gx + dx}|${gy + dy}|${gz + dz}`);
-            if (!bucket) continue;
-            for (let k = 0; k < bucket.length; k++) {
-              const qx = bucket[k][0] - ox;
-              const qy = bucket[k][1] - oy;
-              const qz = bucket[k][2] - oz;
-              if (qx * qx + qy * qy + qz * qz < minGapSq) return false;
-            }
-          }
-        }
+      if (hasNearbyPoint(occupiedGrid, ox, oy, oz, minGap, minGapSq)) return false;
+      // Prevent bone/cartilage seams (e.g., Sternum vs Pectoralis Major) from overlapping muscle glyphs
+      if (isBone && globalGrid && hasNearbyPoint(globalGrid, ox, oy, oz, globalGap, globalGapSq)) {
+        return false;
       }
-      const centerKey = `${gx}|${gy}|${gz}`;
-      let centerBucket = occupiedGrid.get(centerKey);
-      if (!centerBucket) {
-        centerBucket = [];
-        occupiedGrid.set(centerKey, centerBucket);
+
+      insertIntoGrid(occupiedGrid, ox, oy, oz, minGap);
+      if (globalGrid) {
+        insertIntoGrid(globalGrid, ox, oy, oz, globalGap);
       }
-      centerBucket.push([ox, oy, oz]);
 
       const rgb = sampleTexColor(texSampler, p.u, p.v, origColor);
       points.push({
@@ -959,102 +1045,102 @@ if (hostEl) {
       return true;
     };
 
-    const ptKey = (p) => `${Math.round(p.x * 2000)},${Math.round(p.z * 2000)}`;
+    const stitchAndSampleRows = (segMap, keyFn, sortDesc = true) => {
+      const sortedKeys = Array.from(segMap.keys()).sort((a, b) => (sortDesc ? b - a : a - b));
+      for (const r of sortedKeys) {
+        const segs = segMap.get(r);
+        const nSeg = segs.length;
+        if (nSeg === 0) continue;
 
-    // Stitch row segments into continuous left-to-right contour chains and resample at uniform stepCol
-    const sortedRows = Array.from(rowSegments.keys()).sort((a, b) => b - a);
-    for (const r of sortedRows) {
-      const segs = rowSegments.get(r);
-      const nSeg = segs.length;
-      if (nSeg === 0) continue;
-
-      const outAdj = new Map();
-      const inSet = new Set();
-      for (let i = 0; i < nSeg; i++) {
-        const sk = ptKey(segs[i].p0);
-        const ek = ptKey(segs[i].p1);
-        let arr = outAdj.get(sk);
-        if (!arr) {
-          arr = [];
-          outAdj.set(sk, arr);
+        const outAdj = new Map();
+        const inSet = new Set();
+        for (let i = 0; i < nSeg; i++) {
+          const sk = keyFn(segs[i].p0);
+          const ek = keyFn(segs[i].p1);
+          let arr = outAdj.get(sk);
+          if (!arr) {
+            arr = [];
+            outAdj.set(sk, arr);
+          }
+          arr.push(i);
+          inSet.add(ek);
         }
-        arr.push(i);
-        inSet.add(ek);
-      }
 
-      const used = new Uint8Array(nSeg);
-      const chains = [];
+        const used = new Uint8Array(nSeg);
+        const chains = [];
 
-      const traceFrom = (startIdx) => {
-        const chain = [];
-        let cur = startIdx;
-        while (cur !== -1 && !used[cur]) {
-          used[cur] = 1;
-          chain.push(segs[cur]);
-          const ek = ptKey(segs[cur].p1);
-          const nextList = outAdj.get(ek);
-          let nextIdx = -1;
-          if (nextList) {
-            for (let j = 0; j < nextList.length; j++) {
-              if (!used[nextList[j]]) {
-                nextIdx = nextList[j];
-                break;
+        const traceFrom = (startIdx) => {
+          const chain = [];
+          let cur = startIdx;
+          while (cur !== -1 && !used[cur]) {
+            used[cur] = 1;
+            chain.push(segs[cur]);
+            const ek = keyFn(segs[cur].p1);
+            const nextList = outAdj.get(ek);
+            let nextIdx = -1;
+            if (nextList) {
+              for (let j = 0; j < nextList.length; j++) {
+                if (!used[nextList[j]]) {
+                  nextIdx = nextList[j];
+                  break;
+                }
               }
             }
+            cur = nextIdx;
           }
-          cur = nextIdx;
+          if (chain.length > 0) chains.push(chain);
+        };
+
+        // Open chains first (exact left edges), then closed loops
+        for (let i = 0; i < nSeg; i++) {
+          if (!used[i] && !inSet.has(keyFn(segs[i].p0))) traceFrom(i);
         }
-        if (chain.length > 0) chains.push(chain);
-      };
+        for (let i = 0; i < nSeg; i++) {
+          if (!used[i]) traceFrom(i);
+        }
 
-      // Open chains first (exact left edges), then closed loops
-      for (let i = 0; i < nSeg; i++) {
-        if (!used[i] && !inSet.has(ptKey(segs[i].p0))) traceFrom(i);
-      }
-      for (let i = 0; i < nSeg; i++) {
-        if (!used[i]) traceFrom(i);
-      }
+        let colCursor = ((r % 16) + 16) % 16;
+        for (const chain of chains) {
+          let totalLen = 0;
+          for (const s of chain) totalLen += s.len;
+          if (totalLen < stepCol * 0.45) continue;
 
-      for (const chain of chains) {
-        let totalLen = 0;
-        for (const s of chain) totalLen += s.len;
-        if (totalLen < stepCol * 0.45) continue;
+          let segIdx = 0;
+          let segStartDist = 0;
 
-        let segIdx = 0;
-        let segStartDist = 0;
-        let colCursor = (r + 5000) * 2;
-
-        for (let d = 0; d <= totalLen + 1e-6; d += stepCol) {
-          const targetD = Math.min(d, totalLen);
-          while (segIdx < chain.length - 1 && segStartDist + chain[segIdx].len < targetD) {
-            segStartDist += chain[segIdx].len;
-            segIdx++;
+          for (let d = 0; d <= totalLen + 1e-6; d += stepCol) {
+            const targetD = Math.min(d, totalLen);
+            while (segIdx < chain.length - 1 && segStartDist + chain[segIdx].len < targetD) {
+              segStartDist += chain[segIdx].len;
+              segIdx++;
+            }
+            const seg = chain[segIdx];
+            const tLocal = seg.len > 1e-7 ? Math.max(0, Math.min(1, (targetD - segStartDist) / seg.len)) : 0;
+            const a = seg.p0;
+            const b = seg.p1;
+            pushPoint({
+              x: a.x + (b.x - a.x) * tLocal,
+              y: a.y + (b.y - a.y) * tLocal,
+              z: a.z + (b.z - a.z) * tLocal,
+              nx: a.nx + (b.nx - a.nx) * tLocal,
+              ny: a.ny + (b.ny - a.ny) * tLocal,
+              nz: a.nz + (b.nz - a.nz) * tLocal,
+              u: a.u + (b.u - a.u) * tLocal,
+              v: a.v + (b.v - a.v) * tLocal,
+            }, colCursor++);
           }
-          const seg = chain[segIdx];
-          const tLocal = seg.len > 1e-7 ? Math.max(0, Math.min(1, (targetD - segStartDist) / seg.len)) : 0;
-          const a = seg.p0;
-          const b = seg.p1;
-          pushPoint({
-            x: a.x + (b.x - a.x) * tLocal,
-            y: a.y + (b.y - a.y) * tLocal,
-            z: a.z + (b.z - a.z) * tLocal,
-            nx: a.nx + (b.nx - a.nx) * tLocal,
-            ny: a.ny + (b.ny - a.ny) * tLocal,
-            nz: a.nz + (b.nz - a.nz) * tLocal,
-            u: a.u + (b.u - a.u) * tLocal,
-            v: a.v + (b.v - a.v) * tLocal,
-          }, colCursor++);
         }
       }
-    }
+    };
 
-    // Add horizontal cap points without overwriting already occupied cells
-    for (const cp of flatCapsPoints) {
-      pushPoint(cp, cp.col);
-    }
+    const ptKeyXZ = (p) => `${Math.round(p.x * 2000)},${Math.round(p.z * 2000)}`;
+    const ptKeyXY = (p) => `${Math.round(p.x * 2000)},${Math.round(p.y * 2000)}`;
 
-    // Fallback for tiny meshes (< 12 points)
-    if (points.length < 12) {
+    stitchAndSampleRows(rowSegments, ptKeyXZ, true);
+    stitchAndSampleRows(capRowSegments, ptKeyXY, false);
+
+    // Fallback for tiny meshes (< 8 points)
+    if (points.length < 8) {
       const fallbackPts = [];
       for (let i = 0; i < vertCount; i++) {
         fallbackPts.push(getVert(i));
@@ -1167,7 +1253,9 @@ if (hostEl) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        mvPos.z -= 0.0038;
+        gl_Position = projectionMatrix * mvPos;
       }
     `;
 
@@ -1179,8 +1267,8 @@ if (hostEl) {
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 0.5,
-      polygonOffsetUnits: 0.5,
+      polygonOffsetFactor: 1.5,
+      polygonOffsetUnits: 2.0,
     });
 
     const occMatWire = new THREE.ShaderMaterial({
@@ -1206,13 +1294,15 @@ if (hostEl) {
     const normals = new Float32Array(totalPoints * 3);
     const colors = new Float32Array(totalPoints * 3);
     const charIdx = new Float32Array(totalPoints * 3);
-    const meshMeta = new Float32Array(totalPoints * 2);
+    const meshMeta = new Float32Array(totalPoints * 4);
 
     let ptCursor = 0;
     for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
       const mesh = meshes[mIdx];
       const pts = mesh.userData.sampledPoints || [];
       const isBoneFlag = mesh.userData.isBone ? 1.0 : 0.0;
+      const toneScale = mesh.userData.toneScale !== undefined ? mesh.userData.toneScale : 1.0;
+      const sizeScale = mesh.userData.sizeScale !== undefined ? mesh.userData.sizeScale : 1.0;
       mesh.userData.pointOffset = ptCursor;
       mesh.userData.pointCount = pts.length;
 
@@ -1229,9 +1319,11 @@ if (hostEl) {
         colors[i3 + 1] = p.g;
         colors[i3 + 2] = p.b;
 
-        const i2 = (ptCursor + i) * 2;
-        meshMeta[i2] = mIdx;
-        meshMeta[i2 + 1] = isBoneFlag;
+        const i4 = (ptCursor + i) * 4;
+        meshMeta[i4] = mIdx;
+        meshMeta[i4 + 1] = isBoneFlag;
+        meshMeta[i4 + 2] = toneScale;
+        meshMeta[i4 + 3] = sizeScale;
       }
       ptCursor += pts.length;
     }
@@ -1242,12 +1334,12 @@ if (hostEl) {
     ptGeom.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
     const charIdxAttr = new THREE.BufferAttribute(charIdx, 3);
     ptGeom.setAttribute("aCharIdx", charIdxAttr);
-    ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(meshMeta, 2));
+    ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(meshMeta, 4));
 
     fillMergedPointCharIndices(meshes, charIdxAttr, atlas);
 
-    // Strictly smaller than stepCol so dense glyphs stay crisp and non-overlapping
-    const worldSize = mobile ? 0.00355 : 0.00265;
+    // Match breathable pitch so dense glyphs neither crush into a white wall nor break apart on zoom
+    const worldSize = mobile ? 0.0055 : 0.0045;
     const h = hostEl.clientHeight || 700;
     const fovRad = (camera.fov * Math.PI) / 180;
     const projScale = h / (2 * Math.tan(fovRad / 2));
@@ -1273,7 +1365,7 @@ if (hostEl) {
         attribute vec3 aNormal;
         attribute vec3 aCharIdx;
         attribute vec3 aColor;
-        attribute vec2 aMeshMeta;
+        attribute vec4 aMeshMeta;
 
         uniform sampler2D uMeshStateTex;
         uniform float uWorldSize;
@@ -1284,6 +1376,9 @@ if (hostEl) {
         varying vec3 vColor;
         varying vec4 vMeshState;
         varying float vIsBone;
+        varying float vToneScale;
+        varying float vOverdrawAtten;
+        varying float vCloseBoost;
         varying float vShade;
         varying float vRim;
         varying float vFacing;
@@ -1307,26 +1402,35 @@ if (hostEl) {
           vCharIdx = aCharIdx;
           vColor = aColor;
           vIsBone = aMeshMeta.y;
+          vToneScale = aMeshMeta.z;
 
           float dist = max(0.08, -mvPosition.z);
-          float angleShrink = mix(0.76, 1.0, smoothstep(0.04, 0.42, ndotv));
-          float ptSize = clamp((uWorldSize * angleShrink * uProjectionScale * uDpr) / dist, 1.35 * uDpr, 20.0 * uDpr);
-          gl_PointSize = (ndotv < 0.015) ? 0.0 : ptSize;
+          float angleShrink = mix(0.84, 1.0, smoothstep(0.05, 0.45, ndotv));
+          float rawPx = (uWorldSize * aMeshMeta.w * angleShrink * uProjectionScale * uDpr) / dist;
+          float ptSize = clamp(rawPx, 1.55 * uDpr, 48.0 * uDpr);
+          gl_PointSize = (ndotv < 0.02) ? 0.0 : ptSize;
 
-          // Museum overhead spotlight + softbox fill + silky rim halo
-          vec3 keyDir = normalize(vec3(-0.28, 0.60, 0.75));
-          vec3 fillDir = normalize(vec3(0.60, 0.12, 0.60));
+          // Distance-consistent luminance & crispness compensation
+          vOverdrawAtten = clamp(rawPx / max(ptSize, 0.001), 0.28, 1.0);
+          vCloseBoost = mix(1.0, 1.22, smoothstep(6.0 * uDpr, 24.0 * uDpr, rawPx));
 
-          float lambert = max(dot(N, keyDir), 0.0);
-          float wrapKey = clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0);
-          float diff = mix(lambert, wrapKey * wrapKey, 0.62);
-          float fill = max(dot(N, fillDir), 0.0) * 0.30;
-          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.3);
-          float hemi = mix(0.86, 1.08, smoothstep(0.05, 1.55, position.y));
+          // Dramatic Rembrandt / Museum 3/4 Raking Chiaroscuro
+          vec3 keyDir = normalize(vec3(-0.56, 0.50, 0.66));
+          vec3 fillDir = normalize(vec3(0.68, -0.08, 0.42));
+          vec3 H = normalize(keyDir + V);
 
-          float rawShade = clamp((0.18 + diff * 0.62 + fill + rim * 0.18) * hemi, 0.0, 1.0);
+          float keyDot = dot(N, keyDir);
+          float lambert = max(keyDot, 0.0);
+          float wrapSoft = pow(clamp((keyDot + 0.18) / 1.18, 0.0, 1.0), 1.65);
+          float diff = mix(lambert, wrapSoft, 0.44);
+          float spec = pow(max(dot(N, H), 0.0), 20.0) * 0.22;
+          float fill = max(dot(N, fillDir), 0.0) * 0.13;
+          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.0) * 0.24;
+          float hemi = mix(0.88, 1.06, smoothstep(0.05, 1.60, position.y));
+
+          float rawShade = clamp((0.04 + diff * 0.84 + fill + spec + rim) * hemi, 0.0, 1.0);
           vRim = rim;
-          vShade = mix(rawShade, smoothstep(0.0, 1.0, rawShade), 0.42);
+          vShade = pow(rawShade, 1.24);
         }
       `,
       fragmentShader: `
@@ -1339,6 +1443,9 @@ if (hostEl) {
         varying vec3 vColor;
         varying vec4 vMeshState;
         varying float vIsBone;
+        varying float vToneScale;
+        varying float vOverdrawAtten;
+        varying float vCloseBoost;
         varying float vShade;
         varying float vRim;
         varying float vFacing;
@@ -1374,6 +1481,8 @@ if (hostEl) {
           float isSelected = step(0.5, vMeshState.g);
           float isHovered = step(0.5, vMeshState.b);
           float isDimmed = step(0.5, vMeshState.a);
+          float distAlpha = mix(0.36, 1.0, pow(vOverdrawAtten, 0.72));
+          float toneScale = vToneScale;
 
           vec3 outCol;
           float alpha;
@@ -1381,45 +1490,38 @@ if (hostEl) {
           if (uColorEnabled > 0.5) {
             float gray = dot(vColor, vec3(0.299, 0.587, 0.114));
             vec3 mutedRgb = mix(vec3(gray), vColor, 0.64);
-            vec3 shadedCol = mutedRgb * mix(0.22, 0.92, vShade) + vec3(vRim * 0.10);
+            vec3 shadedCol = mutedRgb * mix(0.08, 1.00, vShade) * toneScale * vCloseBoost + vec3(vRim * 0.10 * toneScale);
 
             if (isSelected > 0.5) {
-              outCol = mix(shadedCol * 1.15, vec3(0.96), 0.12 + vRim * 0.22);
-              alpha = glyph * edgeFade * mix(0.76, 1.0, vShade);
+              outCol = mix(shadedCol * 1.18, vec3(0.98), 0.14 + vRim * 0.24);
+              alpha = glyph * edgeFade * distAlpha * mix(0.70, 1.0, vShade);
             } else if (isDimmed > 0.5) {
-              outCol = shadedCol * 0.34;
-              alpha = glyph * edgeFade * mix(0.30, 0.64, vShade);
-            } else if (vIsBone > 0.5) {
-              outCol = shadedCol * 0.82;
-              alpha = glyph * edgeFade * mix(0.56, 0.90, smoothstep(0.0, 0.72, vShade));
+              outCol = shadedCol * 0.28;
+              alpha = glyph * edgeFade * distAlpha * mix(0.14, 0.46, vShade);
             } else if (isHovered > 0.5) {
-              outCol = shadedCol * 1.10 + vec3(vRim * 0.12);
-              alpha = glyph * edgeFade * mix(0.72, 0.98, vShade);
+              outCol = shadedCol * 1.12 + vec3(vRim * 0.14);
+              alpha = glyph * edgeFade * distAlpha * mix(0.52, 0.98, vShade);
             } else {
               outCol = shadedCol;
-              alpha = glyph * edgeFade * mix(0.62, 0.96, smoothstep(0.0, 0.72, vShade));
+              alpha = glyph * edgeFade * distAlpha * mix(0.18, 0.98, smoothstep(0.0, 0.82, vShade)) * mix(0.45, 1.0, toneScale);
             }
           } else {
-            // Refined alabaster-silver gallery monochrome
+            // Refined alabaster-silver gallery chiaroscuro monochrome
             vec3 galleryTone = vec3(0.97, 0.98, 1.0);
             if (isSelected > 0.5) {
-              float selLum = mix(0.38, 0.98, clamp(vShade * 1.06 + vRim * 0.24, 0.0, 1.0));
+              float selLum = mix(0.32, 1.00, clamp(vShade * 1.15 + vRim * 0.35, 0.0, 1.0)) * vCloseBoost;
               outCol = galleryTone * selLum;
-              alpha = glyph * edgeFade * mix(0.78, 1.0, vShade);
+              alpha = glyph * edgeFade * distAlpha * mix(0.70, 1.0, vShade);
             } else if (isHovered > 0.5) {
-              outCol = galleryTone * mix(0.34, 0.90, vShade);
-              alpha = glyph * edgeFade * mix(0.72, 0.98, vShade);
-            } else if (vIsBone > 0.5) {
-              float bMin = isDimmed > 0.5 ? 0.10 : 0.26;
-              float bMax = isDimmed > 0.5 ? 0.28 : 0.76;
-              outCol = galleryTone * mix(bMin, bMax, vShade);
-              alpha = glyph * edgeFade * mix(isDimmed > 0.5 ? 0.28 : 0.60, isDimmed > 0.5 ? 0.60 : 0.94, smoothstep(0.0, 0.72, vShade));
+              float hovLum = mix(0.14, 0.96, clamp(vShade * 1.08 + vRim * 0.22, 0.0, 1.0)) * toneScale * vCloseBoost;
+              outCol = galleryTone * hovLum;
+              alpha = glyph * edgeFade * distAlpha * mix(0.44, 0.98, vShade);
             } else if (isDimmed > 0.5) {
-              outCol = galleryTone * mix(0.11, 0.32, vShade);
-              alpha = glyph * edgeFade * mix(0.30, 0.64, vShade);
+              outCol = galleryTone * (mix(0.04, 0.24, vShade) * toneScale);
+              alpha = glyph * edgeFade * distAlpha * mix(0.14, 0.46, vShade);
             } else {
-              outCol = galleryTone * mix(0.28, 0.84, vShade);
-              alpha = glyph * edgeFade * mix(0.62, 0.96, smoothstep(0.0, 0.72, vShade));
+              outCol = galleryTone * (mix(0.05, 1.00, vShade) * toneScale * vCloseBoost);
+              alpha = glyph * edgeFade * distAlpha * mix(0.16, 0.98, smoothstep(0.0, 0.82, vShade)) * mix(0.45, 1.0, toneScale);
             }
           }
 
@@ -1665,30 +1767,67 @@ if (hostEl) {
     rootObj.updateMatrixWorld(true);
 
     const rawMeshes = [];
+    let skullMesh = null;
     rootObj.traverse((child) => {
       if (!child.isMesh || child.userData.nonInteractive) return;
       if (!child.name) child.name = `Mesh_${rawMeshes.length + 1}`;
       const origMat = Array.isArray(child.material) ? child.material[0] : child.material;
       const isBone = isBoneOrNonMuscle(child.name, origMat ? origMat.name : "");
+      const isHead = HEAD_REGION_RE.test(child.name);
+      const isFacialMuscle = FACIAL_MUSCLE_RE.test(child.name);
+      const suppressGlyphs = SUPPRESS_GLYPH_RE.test(child.name);
+
+      let toneScale = isBone ? 0.84 : 1.0;
+      if (/^eyes$/i.test(child.name)) toneScale = 0.44;
+      else if (/^orbicularis_oris$/i.test(child.name)) toneScale = 0.64;
+      else if (/^orbicularis_oculi$/i.test(child.name)) toneScale = 0.82;
+
       child.userData.isBone = isBone;
+      child.userData.isHead = isHead;
+      child.userData.isFacialMuscle = isFacialMuscle;
+      child.userData.suppressGlyphs = suppressGlyphs;
+      child.userData.toneScale = toneScale;
+      child.userData.sizeScale = isHead ? 0.84 : 1.0;
       child.userData.origMat = origMat;
       child.userData.meshViewMat = createSolidMeshViewMaterial(child, origMat);
       child.material = child.userData.meshViewMat;
       child.userData.meshIndex = rawMeshes.length;
       child.layers.set(1);
+      if (/^skull$/i.test(child.name)) skullMesh = child;
       rawMeshes.push(child);
     });
+
+    let headCenter = null;
+    if (skullMesh) {
+      const skullBox = new THREE.Box3().setFromObject(skullMesh);
+      if (!skullBox.isEmpty()) {
+        const sc = new THREE.Vector3();
+        const ss = new THREE.Vector3();
+        skullBox.getCenter(sc);
+        skullBox.getSize(ss);
+        headCenter = new THREE.Vector3(sc.x, sc.y - ss.y * 0.06, sc.z + ss.z * 0.06);
+      }
+    }
 
     state.meshes = rawMeshes;
     const atlas = buildGlyphAtlas(rawMeshes);
     state.atlasInfo = atlas;
 
     const mobile = isMobileViewport();
+    const globalGrid = new Map();
     let totalPoints = 0;
     let totalTris = 0;
 
-    for (const mesh of rawMeshes) {
-      const surf = extractMeshWorldData(mesh);
+    // Sample superficial muscles before bones/cartilage so globalGrid deduplicates border overlap (e.g. Sternum vs Pectoralis Major)
+    const sampleOrder = [...rawMeshes].sort((a, b) => Number(a.userData.isBone) - Number(b.userData.isBone));
+
+    for (const mesh of sampleOrder) {
+      const surf = extractMeshWorldData(mesh, {
+        isHead: mesh.userData.isHead,
+        isFacialMuscle: mesh.userData.isFacialMuscle,
+        isMouth: /^orbicularis_oris$/i.test(mesh.name),
+        headCenter,
+      });
       mesh.userData.surfData = surf;
       totalTris += surf.triCount;
 
@@ -1697,7 +1836,11 @@ if (hostEl) {
       const origColor = origMat && origMat.color ? origMat.color : new THREE.Color(0xc2483f);
       const sampler = origMap ? getTextureSampler(origMap) : null;
 
-      const pts = sampleMeshContourRows(mesh, surf, mesh.userData.isBone, mobile, sampler, origColor);
+      const pts = sampleMeshContourRows(mesh, surf, mesh.userData.isBone, mobile, sampler, origColor, {
+        suppressGlyphs: mesh.userData.suppressGlyphs,
+        sizeScale: mesh.userData.sizeScale,
+        globalGrid,
+      });
       mesh.userData.sampledPoints = pts;
       totalPoints += pts.length;
     }
@@ -1972,7 +2115,7 @@ if (hostEl) {
 
     if (btnColor) {
       btnColor.classList.toggle("active", isColor);
-      btnColor.textContent = isColor ? "COLOR : ON" : "COLOR : OFF";
+      btnColor.textContent = "COLOR";
     }
     if (toneBadgeEl) {
       const modeDesc = isTypo ? `TYPO (${SCRIPT_LABEL_MAP[state.scriptMode] || "한글"})` : "MESH";

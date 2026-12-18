@@ -24,9 +24,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: nowrap;
-  padding: 8px 12px;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 9px 14px;
   border: 1px solid var(--line);
   background: var(--panel);
 }
@@ -57,16 +60,18 @@
 .av-status-wrap {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: nowrap;
+  gap: 6px;
+  flex-wrap: wrap;
   min-width: 0;
+  max-width: 100%;
 }
 
 .av-top-controls {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  flex-wrap: nowrap;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .av-top-btn {
@@ -155,6 +160,30 @@
 
 .av-status-chip.is-live {
   border-color: #2a2a30;
+  color: #a1a1aa;
+}
+
+.av-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  color: #6f6f79;
+}
+
+.av-meta-dot {
+  opacity: 0.45;
+}
+
+.av-hud-chip {
+  font-size: 0.64rem;
+  letter-spacing: 0.07em;
+  font-variant-numeric: tabular-nums;
+  color: #71717a;
+}
+
+.av-hud-chip.is-live {
   color: #a1a1aa;
 }
 
@@ -692,7 +721,9 @@
   }
 
   .av-work-sub,
-  .av-status-chip.is-quiet {
+  .av-status-chip.is-quiet,
+  .av-hud-chip,
+  .av-meta-dot {
     display: none;
   }
 
