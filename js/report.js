@@ -985,13 +985,21 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
   let hasAnyLegacyApprox = false;
 
   const rowsHtml = [];
+  const mobileCardsHtml = [];
   holdings.forEach(h => {
     const m = normalizeHoldingMetrics(h, snap);
     const acctTag = h.account_type === "US" ? "US" : (h.account_type === "KR_ISA" ? "ISA" : "");
-    const weightSub = m.weightPct !== null ? `<div class="delta-sub delta-unit-meta">비중 ${m.weightPct.toFixed(1)}%</div>` : "";
+    const statusBadgeInline = (h.status && h.status !== "UNCHANGED") ? renderDeltaStatusBadge(h.status) : "";
+    const barPct = m.weightPct !== null ? Math.min(100, Math.max(0, m.weightPct)) : 0;
+    const weightSub = m.weightPct !== null
+      ? `<div class="delta-weight-row"><span class="delta-weight-txt">비중 ${m.weightPct.toFixed(1)}%</span><span class="delta-weight-bar"><span class="delta-weight-fill" style="width:${barPct.toFixed(1)}%"></span></span></div>`
+      : "";
 
+    const qtyDeltaSub = (h.qty_delta !== null && h.qty_delta !== undefined && Math.abs(h.qty_delta) > 1e-6)
+      ? `<div class="delta-sub ${getKrChangeClass(h.qty_delta)}">${escapeHtml(formatSignedQtyText(h.qty_delta))}</div>`
+      : "";
     const qtyCell = m.quantity !== null
-      ? `${formatStockQty(m.quantity)}주${(h.qty_delta !== null && h.qty_delta !== undefined && Math.abs(h.qty_delta) > 1e-6) ? `<div class="delta-sub ${getKrChangeClass(h.qty_delta)}">${escapeHtml(formatSignedQtyText(h.qty_delta))}</div>` : ""}`
+      ? `<span class="delta-v">${formatStockQty(m.quantity)}주</span>${qtyDeltaSub}`
       : `<span class="rf-flat">-</span>`;
 
     const isUs = h.currency === "USD" || h.account_type === "US";
@@ -999,17 +1007,25 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
       ? ` ($${Number(h.close_price).toFixed(2)})`
       : "";
     let unitAvgCell = `<span class="rf-flat">-</span>`;
+    let mobileUnitVal = `<span class="rf-flat">-</span>`;
+    let mobileAvgVal = `<span class="rf-flat">-</span>`;
     if (m.unitPriceKrw !== null || m.avgPriceKrw !== null) {
       const unitLine = m.unitPriceKrw !== null
-        ? `현재 ${m.unitPriceKrw.toLocaleString("ko-KR")}원<span class="delta-unit-meta">${escapeHtml(usdNote)}</span>`
+        ? `<span class="delta-k">현재</span> <span class="delta-v">${m.unitPriceKrw.toLocaleString("ko-KR")}원</span><span class="delta-unit-meta">${escapeHtml(usdNote)}</span>`
         : `<span class="rf-flat">-</span>`;
       const avgDeltaTxt = (h.avg_price_delta_krw !== null && h.avg_price_delta_krw !== undefined && h.avg_price_delta_krw !== 0)
         ? ` (${formatSignedKrw(h.avg_price_delta_krw)})`
         : "";
       const avgLine = m.avgPriceKrw !== null
-        ? `<div class="delta-sub delta-unit-meta">평단 ${m.avgPriceKrw.toLocaleString("ko-KR")}원${escapeHtml(avgDeltaTxt)}</div>`
+        ? `<div class="delta-sub"><span class="delta-k">평단</span> <span class="delta-v">${m.avgPriceKrw.toLocaleString("ko-KR")}원</span><span class="delta-unit-meta">${escapeHtml(avgDeltaTxt)}</span></div>`
         : "";
       unitAvgCell = `${unitLine}${avgLine}`;
+      mobileUnitVal = m.unitPriceKrw !== null
+        ? `<span class="delta-v">${m.unitPriceKrw.toLocaleString("ko-KR")}원</span><span class="delta-unit-meta">${escapeHtml(usdNote)}</span>`
+        : `<span class="rf-flat">-</span>`;
+      mobileAvgVal = m.avgPriceKrw !== null
+        ? `<span class="delta-v">${m.avgPriceKrw.toLocaleString("ko-KR")}원</span><span class="delta-unit-meta">${escapeHtml(avgDeltaTxt)}</span>`
+        : `<span class="rf-flat">-</span>`;
     }
 
     const evalDelta = h.eval_delta_krw !== undefined && h.eval_delta_krw !== null && Number.isFinite(Number(h.eval_delta_krw))
@@ -1036,11 +1052,11 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
       const prefix = m.isLegacyApprox ? "약 " : "";
       const subParts = [];
       if (evalDelta !== null) {
-        subParts.push(`<div class="delta-sub ${getKrChangeClass(evalDelta)}">전일비 ${escapeHtml(formatSignedKrw(evalDelta))}</div>`);
+        subParts.push(`<div class="delta-sub"><span class="delta-k">전일비</span> <span class="${getKrChangeClass(evalDelta)}">${escapeHtml(formatSignedKrw(evalDelta))}</span></div>`);
       } else if (m.isLegacyApprox) {
         subParts.push(`<div class="delta-sub delta-unit-meta">만원 단위 스냅샷</div>`);
       } else if (m.buyKrw !== null) {
-        subParts.push(`<div class="delta-sub delta-unit-meta">매입 ${m.buyKrw.toLocaleString("ko-KR")}원</div>`);
+        subParts.push(`<div class="delta-sub"><span class="delta-k">매입</span> <span class="delta-unit-meta">${m.buyKrw.toLocaleString("ko-KR")}원</span></div>`);
       }
       evalCell = `<span class="delta-eval-primary">${prefix}${m.evalKrw.toLocaleString("ko-KR")}원</span>${subParts.join("")}`;
     }
@@ -1051,8 +1067,8 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
     let pnlCell = `<span class="rf-flat">-</span>`;
     if (m.pnlKrw !== null) {
       const pnlSub = pnlDelta !== null
-        ? `<div class="delta-sub ${getKrChangeClass(pnlDelta)}">전일비 ${escapeHtml(formatSignedKrw(pnlDelta))}</div>`
-        : (m.buyKrw !== null ? `<div class="delta-sub delta-unit-meta">매입 ${m.buyKrw.toLocaleString("ko-KR")}원</div>` : "");
+        ? `<div class="delta-sub"><span class="delta-k">전일비</span> <span class="${getKrChangeClass(pnlDelta)}">${escapeHtml(formatSignedKrw(pnlDelta))}</span></div>`
+        : (m.buyKrw !== null ? `<div class="delta-sub"><span class="delta-k">매입</span> <span class="delta-unit-meta">${m.buyKrw.toLocaleString("ko-KR")}원</span></div>` : "");
       pnlCell = `<span class="${getKrChangeClass(m.pnlKrw)}">${escapeHtml(formatSignedKrw(m.pnlKrw))}</span>${pnlSub}`;
     } else if (evalDelta !== null) {
       pnlCell = `<span class="${getKrChangeClass(evalDelta)}">평가 ${escapeHtml(formatSignedKrw(evalDelta))}</span>`;
@@ -1073,16 +1089,59 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
           <div class="delta-ticker-cell">
             <span class="delta-ticker-name">${escapeHtml(h.ticker || "")}</span>
             ${acctTag ? `<span class="delta-acct-tag">${acctTag}</span>` : ""}
+            ${statusBadgeInline}
           </div>
           ${weightSub}
         </td>
-        <td>${renderDeltaStatusBadge(h.status)}</td>
         <td class="delta-num-cell">${qtyCell}</td>
         <td class="delta-num-cell">${unitAvgCell}</td>
         <td class="delta-num-cell">${evalCell}</td>
         <td class="delta-num-cell">${pnlCell}</td>
         <td class="delta-num-cell">${retCell}</td>
       </tr>
+    `);
+
+    const mobilePnlRet = m.pnlKrw !== null
+      ? `<span class="${getKrChangeClass(m.pnlKrw)}">${escapeHtml(formatSignedKrw(m.pnlKrw))}</span> <span style="color:${retColor};">(${retVal > 0 ? "+" : ""}${retVal.toFixed(2)}%)</span>`
+      : `<span style="color:${retColor};">${retVal > 0 ? "+" : ""}${retVal.toFixed(2)}%</span>`;
+    const mobileBuySub = m.buyKrw !== null
+      ? `<div class="delta-sub"><span class="delta-k">총 매입</span> <span class="delta-unit-meta">${m.buyKrw.toLocaleString("ko-KR")}원</span></div>`
+      : (retDelta !== null ? `<div class="delta-sub" style="color:${retDeltaColor};">수익률 ${escapeHtml(formatSignedPp(retDelta))}</div>` : "");
+
+    mobileCardsHtml.push(`
+      <div class="delta-m-card">
+        <div class="delta-m-head">
+          <div class="delta-m-title-col">
+            <div class="delta-ticker-cell">
+              <span class="delta-ticker-name">${escapeHtml(h.ticker || "")}</span>
+              ${acctTag ? `<span class="delta-acct-tag">${acctTag}</span>` : ""}
+              ${statusBadgeInline}
+            </div>
+            ${weightSub}
+          </div>
+          <div class="delta-m-eval-col">
+            ${evalCell}
+          </div>
+        </div>
+        <div class="delta-m-grid">
+          <div class="delta-m-kv">
+            <span class="delta-m-k">보유수량</span>
+            <div class="delta-m-v">${qtyCell}</div>
+          </div>
+          <div class="delta-m-kv">
+            <span class="delta-m-k">1주당 현재가</span>
+            <div class="delta-m-v">${mobileUnitVal}</div>
+          </div>
+          <div class="delta-m-kv">
+            <span class="delta-m-k">1주당 평단가</span>
+            <div class="delta-m-v">${mobileAvgVal}</div>
+          </div>
+          <div class="delta-m-kv">
+            <span class="delta-m-k">평가손익 · 수익률</span>
+            <div class="delta-m-v">${mobilePnlRet}${mobileBuySub}</div>
+          </div>
+        </div>
+      </div>
     `);
   });
 
@@ -1098,15 +1157,33 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
           <div class="delta-ticker-cell">
             <span class="delta-ticker-name">${escapeHtml(s.ticker || "")}</span>
             ${s.account_type ? `<span class="delta-acct-tag">${s.account_type === "US" ? "US" : "ISA"}</span>` : ""}
+            ${renderDeltaStatusBadge("SOLD")}
           </div>
         </td>
-        <td>${renderDeltaStatusBadge("SOLD")}</td>
         <td class="delta-num-cell">${prevQtyStr}</td>
         <td class="delta-num-cell">${prevAvgStr}</td>
         <td class="delta-num-cell">${prevEvalStr}</td>
         <td class="delta-num-cell">${prevPnlStr}</td>
         <td class="delta-num-cell">${prevRetStr}</td>
       </tr>
+    `);
+    mobileCardsHtml.push(`
+      <div class="delta-m-card is-sold-card">
+        <div class="delta-m-head">
+          <div class="delta-m-title-col">
+            <div class="delta-ticker-cell">
+              <span class="delta-ticker-name">${escapeHtml(s.ticker || "")}</span>
+              ${s.account_type ? `<span class="delta-acct-tag">${s.account_type === "US" ? "US" : "ISA"}</span>` : ""}
+              ${renderDeltaStatusBadge("SOLD")}
+            </div>
+          </div>
+          <div class="delta-m-eval-col">${prevEvalStr}</div>
+        </div>
+        <div class="delta-m-grid">
+          <div class="delta-m-kv"><span class="delta-m-k">변동 수량</span><div class="delta-m-v">${prevQtyStr}</div></div>
+          <div class="delta-m-kv"><span class="delta-m-k">직전 평단 · 손익</span><div class="delta-m-v">${prevAvgStr} · ${prevPnlStr}</div></div>
+        </div>
+      </div>
     `);
   });
 
@@ -1122,7 +1199,7 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
     : (hasAnyEval ? holdingsEvalSum : snapTotalEval);
   const footEvalSub = hasAnyLegacyApprox && hasAnyEval && snapTotalEval !== null && holdingsEvalSum !== snapTotalEval
     ? `<div class="delta-sub delta-unit-meta">종목 만원합계 ${holdingsEvalSum.toLocaleString("ko-KR")}원</div>`
-    : (snapTotalBuy !== null ? `<div class="delta-sub delta-unit-meta">총 매입 ${(hasAnyBuy ? holdingsBuySum : snapTotalBuy).toLocaleString("ko-KR")}원</div>` : "");
+    : (snapTotalBuy !== null ? `<div class="delta-sub"><span class="delta-k">총 매입</span> <span class="delta-unit-meta">${(hasAnyBuy ? holdingsBuySum : snapTotalBuy).toLocaleString("ko-KR")}원</span></div>` : "");
   const footEvalCell = footEvalVal !== null
     ? `<span class="delta-eval-primary">${footEvalVal.toLocaleString("ko-KR")}원</span>${footEvalSub}`
     : `<span class="rf-flat">-</span>`;
@@ -1139,12 +1216,30 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
     ? `
       <tfoot>
         <tr class="stock-delta-total-row">
-          <td colspan="4">합계 (${holdings.length}종목 · 총 평가금액 기준)</td>
+          <td colspan="3">합계 (${holdings.length}종목 · 총 평가금액 기준)</td>
           <td class="delta-num-cell">${footEvalCell}</td>
           <td class="delta-num-cell">${footPnlCell}</td>
           <td class="delta-num-cell">${footRetCell}</td>
         </tr>
       </tfoot>
+    `
+    : "";
+
+  const mobileTotalHtml = holdings.length > 0
+    ? `
+      <div class="delta-m-total">
+        <div class="delta-m-head">
+          <div class="delta-m-title-col">
+            <span class="delta-ticker-name">합계 (${holdings.length}종목)</span>
+            <div class="delta-sub delta-unit-meta">총 평가금액 기준</div>
+          </div>
+          <div class="delta-m-eval-col">${footEvalCell}</div>
+        </div>
+        <div class="delta-m-total-foot">
+          <span>총 손익 ${footPnlCell}</span>
+          <span>총 수익률 ${footRetCell}</span>
+        </div>
+      </div>
     `
     : "";
 
@@ -1159,17 +1254,20 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
         <thead>
           <tr>
             <th>종목</th>
-            <th>상태</th>
             <th class="delta-num-cell">보유수량</th>
             <th class="delta-num-cell">1주당 현재가 / 평단</th>
-            <th class="delta-num-cell">총 평가금액 (전일비)</th>
-            <th class="delta-num-cell">평가손익 (전일비)</th>
-            <th class="delta-num-cell">수익률 (전일비 %p)</th>
+            <th class="delta-num-cell">총 평가금액</th>
+            <th class="delta-num-cell">평가손익</th>
+            <th class="delta-num-cell">수익률</th>
           </tr>
         </thead>
         <tbody>${rowsHtml.join("")}</tbody>
         ${footerHtml}
       </table>
+    </div>
+    <div class="stock-delta-mobile-list">
+      ${mobileCardsHtml.join("")}
+      ${mobileTotalHtml}
     </div>
   `;
 }
