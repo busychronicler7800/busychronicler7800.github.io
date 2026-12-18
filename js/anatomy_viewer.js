@@ -16,6 +16,9 @@ const SIGNED_URL_TTL_SEC = 300;
 const LOCAL_DEV_MODEL_URL = "assets/models/anatomy.glb";
 const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/gltf/";
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
+const CACHE_STORE_NAME = "bundles";
+const CACHE_SCHEMA_VERSION = "v23";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -202,13 +205,19 @@ const state = {
   scriptMode: "ko",      // "ko" (한글) | "hanja" (한자어) | "eng" (ENG) | "ascii" (ASCII) | "num" (NUM/IKEDA)
   colorEnabled: false,   // false (default strict monochrome) | true
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
-  atlasInfo: null,       // { tex, gridSize, charMap, digitBase }
+  atlasInfo: null,       // { tex, gridSize, charMap, digitBase, chars }
   mergedPoints: null,    // single draw-call THREE.Points
   mergedOccMesh: null,   // single draw-call depth occlusion mesh
   meshStateData: null,   // Uint8Array(256 * 4)
   meshStateTex: null,    // THREE.DataTexture(256 x 1)
   totalPointCount: 0,
   loadedSourceKey: null,
+  mountedFromCache: false,
+  mountedDbSig: null,
+  hasMountedPointCloud: false,
+  activeCacheKey: null,
+  activeWorker: null,
+  activeWorkerJobId: 0,
   camAnim: null,
   defaultCamPos: new THREE.Vector3(0, 1.35, 3.2),
   defaultTarget: new THREE.Vector3(0, 1.05, 0),
@@ -538,7 +547,93 @@ if (hostEl) {
     }
   }
 
-  function buildMultiScaleSdfAtlas(meshes, mobile) {
+  function idbOpen() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("IndexedDB unavailable"));
+        return;
+      }
+      const req = indexedDB.open(CACHE_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CACHE_STORE_NAME)) {
+          db.createObjectStore(CACHE_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("IDB open failed"));
+    });
+  }
+
+  async function idbGetBundle(key) {
+    if (!key) return null;
+    try {
+      const db = await Promise.race([
+        idbOpen(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("IDB open timeout")), 1000)),
+      ]);
+      return await Promise.race([
+        new Promise((resolve) => {
+          const tx = db.transaction(CACHE_STORE_NAME, "readonly");
+          const req = tx.objectStore(CACHE_STORE_NAME).get(key);
+          req.onsuccess = () => {
+            const val = req.result;
+            resolve(val && val.schema === CACHE_SCHEMA_VERSION ? val : null);
+          };
+          req.onerror = () => resolve(null);
+        }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 1200)),
+      ]);
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  async function idbPutBundle(key, record) {
+    if (!key || !record) return;
+    try {
+      const db = await idbOpen();
+      await new Promise((resolve) => {
+        const tx = db.transaction(CACHE_STORE_NAME, "readwrite");
+        tx.objectStore(CACHE_STORE_NAME).put(record, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      });
+    } catch (_err) {
+      // Ignore quota / incognito storage blocks cleanly
+    }
+  }
+
+  function computeDbSig() {
+    if (!Array.isArray(state.musclesData) || state.musclesData.length === 0) return "0";
+    return `${state.musclesData.length}:${state.musclesData
+      .map((m) => `${m.mesh_key || ""}=${m.name_ko || ""}`)
+      .join("|")}`;
+  }
+
+  function buildCharMapFromArray(chars) {
+    const charMap = new Map();
+    for (let i = 0; i < chars.length; i++) {
+      charMap.set(chars[i], i);
+    }
+    return charMap;
+  }
+
+  function makeAtlasDataTexture(atlasData, atlasDim) {
+    const tex = new THREE.DataTexture(atlasData, atlasDim, atlasDim, THREE.RGBAFormat, THREE.UnsignedByteType);
+    tex.flipY = false;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function rasterizeGlyphSheet(meshes, mobile) {
     const chars = [];
     const charMap = new Map();
 
@@ -552,16 +647,9 @@ if (hostEl) {
 
     // Index 0 MUST remain blank transparent space (clean word gap, no dots)
     addChar(" ");
-
-    // Indices 1..7 are clean non-dot ASCII density symbols
     for (const ch of ASCII_RAMP) addChar(ch);
+    for (const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") addChar(ch);
 
-    // Latin uppercase + digits (no '.' or '·')
-    for (const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
-      addChar(ch);
-    }
-
-    // Collect every unique Korean / Hanja character used across loaded meshes
     for (const mesh of meshes) {
       const terms = getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
       mesh.userData.terms = terms;
@@ -573,8 +661,10 @@ if (hostEl) {
     const total = chars.length;
     const gridSize = total <= 256 ? 16 : Math.ceil(Math.sqrt(total));
     const cellSize = mobile ? 64 : 80;
+    const cellPx = cellSize * cellSize;
     const atlasDim = gridSize * cellSize;
-    const atlasData = new Uint8Array(atlasDim * atlasDim * 4);
+    const glyphAlphas = new Uint8Array(total * cellPx);
+    const previewAtlasData = new Uint8Array(atlasDim * atlasDim * 4);
 
     const cellCanvas = document.createElement("canvas");
     cellCanvas.width = cellSize;
@@ -585,6 +675,54 @@ if (hostEl) {
 
     const hangulFont = `500 ${Math.floor(cellSize * 0.64)}px "IBM Plex Sans KR", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
     const monoFont = `500 ${Math.floor(cellSize * 0.68)}px "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace`;
+
+    for (let i = 1; i < chars.length; i++) {
+      const ch = chars[i];
+      ctx.clearRect(0, 0, cellSize, cellSize);
+      ctx.fillStyle = "#ffffff";
+      const isHangulOrHanja = /[\uAC00-\uD7A3\u4E00-\u9FFF]/.test(ch);
+      ctx.font = isHangulOrHanja ? hangulFont : monoFont;
+      ctx.fillText(ch, cellSize / 2, cellSize / 2 + 1);
+
+      const img = ctx.getImageData(0, 0, cellSize, cellSize).data;
+      const glyphOff = i * cellPx;
+      const col = i % gridSize;
+      const row = Math.floor(i / gridSize);
+      const baseX = col * cellSize;
+      const baseY = row * cellSize;
+
+      for (let y = 0; y < cellSize; y++) {
+        const atlasRowOff = (baseY + y) * atlasDim + baseX;
+        const cellRowOff = y * cellSize;
+        for (let x = 0; x < cellSize; x++) {
+          const k = cellRowOff + x;
+          const a = img[k * 4 + 3];
+          glyphAlphas[glyphOff + k] = a;
+          const outIdx = (atlasRowOff + x) * 4;
+          previewAtlasData[outIdx] = a;
+          previewAtlasData[outIdx + 1] = a;
+          previewAtlasData[outIdx + 2] = a;
+          previewAtlasData[outIdx + 3] = 170;
+        }
+      }
+    }
+
+    return {
+      chars,
+      charMap,
+      digitBase: charMap.get("0") || 34,
+      cellSize,
+      gridSize,
+      atlasDim,
+      glyphAlphas,
+      previewAtlasData,
+    };
+  }
+
+  function buildMultiScaleSdfAtlas(meshes, mobile) {
+    const sheet = rasterizeGlyphSheet(meshes, mobile);
+    const { chars, charMap, digitBase, cellSize, gridSize, atlasDim, glyphAlphas } = sheet;
+    const atlasData = new Uint8Array(atlasDim * atlasDim * 4);
 
     const cellPx = cellSize * cellSize;
     const alphaBuf = new Float32Array(cellPx);
@@ -602,17 +740,10 @@ if (hostEl) {
     const spread = cellSize * 0.11;
 
     for (let i = 1; i < chars.length; i++) {
-      const ch = chars[i];
-      ctx.clearRect(0, 0, cellSize, cellSize);
-      ctx.fillStyle = "#ffffff";
-      const isHangulOrHanja = /[\uAC00-\uD7A3\u4E00-\u9FFF]/.test(ch);
-      ctx.font = isHangulOrHanja ? hangulFont : monoFont;
-      ctx.fillText(ch, cellSize / 2, cellSize / 2 + 1);
-
-      const img = ctx.getImageData(0, 0, cellSize, cellSize).data;
+      const glyphOff = i * cellPx;
       let sumAlpha = 0;
       for (let k = 0; k < cellPx; k++) {
-        const a = img[k * 4 + 3] / 255;
+        const a = glyphAlphas[glyphOff + k] / 255;
         alphaBuf[k] = a;
         sumAlpha += a;
         if (a >= 1.0) {
@@ -661,17 +792,8 @@ if (hostEl) {
       }
     }
 
-    const tex = new THREE.DataTexture(atlasData, atlasDim, atlasDim, THREE.RGBAFormat, THREE.UnsignedByteType);
-    tex.flipY = false;
-    tex.generateMipmaps = false;
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.wrapS = THREE.ClampToEdgeWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.colorSpace = THREE.NoColorSpace;
-    tex.needsUpdate = true;
-
-    return { tex, gridSize, charMap, digitBase: charMap.get("0") || 34 };
+    const tex = makeAtlasDataTexture(atlasData, atlasDim);
+    return { tex, gridSize, charMap, digitBase, chars, atlasData, atlasDim };
   }
 
   // =========================================================
@@ -1355,7 +1477,7 @@ if (hostEl) {
       const pts = mesh.userData.sampledPoints;
       const offset = mesh.userData.pointOffset || 0;
       const count = mesh.userData.pointCount || 0;
-      if (!pts || count === 0) continue;
+      if (count === 0) continue;
 
       const terms = getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
       mesh.userData.terms = terms;
@@ -1365,7 +1487,7 @@ if (hostEl) {
       const engArr = toIdxArr(terms.eng);
 
       for (let i = 0; i < count; i++) {
-        const col = pts[i].col || 0;
+        const col = pts && pts[i] ? pts[i].col || 0 : i;
         const base = (offset + i) * 3;
         arr[base] = koArr[col % koArr.length];
         arr[base + 1] = hanjaArr[col % hanjaArr.length];
@@ -1375,10 +1497,49 @@ if (hostEl) {
     charIdxAttr.needsUpdate = true;
   }
 
-  function buildHalftonePointCloud(meshes, totalTris, totalPoints, atlas, mobile) {
+  function disposePointCloudAssets() {
+    if (state.atlasInfo && state.atlasInfo.tex) {
+      state.atlasInfo.tex.dispose();
+    }
+    state.atlasInfo = null;
+
+    if (state.meshStateTex) {
+      state.meshStateTex.dispose();
+      state.meshStateTex = null;
+      state.meshStateData = null;
+    }
+    if (state.mergedOccMesh) {
+      const m = state.mergedOccMesh;
+      if (m.userData.occMatSolid) m.userData.occMatSolid.dispose();
+      if (m.userData.occMatWire) m.userData.occMatWire.dispose();
+      if (m.geometry) m.geometry.dispose();
+      state.mergedOccMesh = null;
+    }
+    if (state.mergedPoints) {
+      if (state.mergedPoints.geometry) state.mergedPoints.geometry.dispose();
+      if (state.mergedPoints.material) state.mergedPoints.material.dispose();
+      state.mergedPoints = null;
+    }
+    state.totalPointCount = 0;
+    while (pointsRoot.children.length > 0) {
+      pointsRoot.remove(pointsRoot.children[0]);
+    }
+  }
+
+  function mountPackedPointCloud(bundle, mobile, preserveCamera = false) {
+    disposePointCloudAssets();
+
+    const meshCount = state.meshes.length;
+    if (bundle.pointOffsets && bundle.pointCounts) {
+      for (let i = 0; i < meshCount && i < bundle.pointOffsets.length; i++) {
+        state.meshes[i].userData.pointOffset = bundle.pointOffsets[i];
+        state.meshes[i].userData.pointCount = bundle.pointCounts[i];
+      }
+    }
+
     // 1. State DataTexture (256x1 RGBA: R=visible, G=selected, B=hovered, A=dimmed)
     const stateData = new Uint8Array(256 * 4);
-    for (let i = 0; i < meshes.length && i < 256; i++) {
+    for (let i = 0; i < meshCount && i < 256; i++) {
       stateData[i * 4] = 255;
     }
     const stateTex = new THREE.DataTexture(stateData, 256, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
@@ -1389,63 +1550,11 @@ if (hostEl) {
     state.meshStateData = stateData;
     state.meshStateTex = stateTex;
 
-    // 2. Merged Depth-Occlusion Geometry (1 draw call, anti-flicker normal + adaptive view bias)
-    const occPositions = new Float32Array(Math.max(3, totalTris * 9));
-    const occNormals = new Float32Array(Math.max(3, totalTris * 9));
-    const occMeshIds = new Float32Array(Math.max(3, totalTris * 3));
-    let occTriCursor = 0;
-
-    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
-      const mesh = meshes[mIdx];
-      const sd = mesh.userData.surfData;
-      if (!sd || !sd.worldPos || sd.triCount === 0) continue;
-      const { worldPos, worldNorm, indexAttr, triCount } = sd;
-      for (let t = 0; t < triCount; t++) {
-        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
-        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
-        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
-
-        const pBase = occTriCursor * 9;
-        occPositions[pBase] = worldPos[i0 * 3];
-        occPositions[pBase + 1] = worldPos[i0 * 3 + 1];
-        occPositions[pBase + 2] = worldPos[i0 * 3 + 2];
-        occPositions[pBase + 3] = worldPos[i1 * 3];
-        occPositions[pBase + 4] = worldPos[i1 * 3 + 1];
-        occPositions[pBase + 5] = worldPos[i1 * 3 + 2];
-        occPositions[pBase + 6] = worldPos[i2 * 3];
-        occPositions[pBase + 7] = worldPos[i2 * 3 + 1];
-        occPositions[pBase + 8] = worldPos[i2 * 3 + 2];
-
-        if (worldNorm) {
-          occNormals[pBase] = worldNorm[i0 * 3];
-          occNormals[pBase + 1] = worldNorm[i0 * 3 + 1];
-          occNormals[pBase + 2] = worldNorm[i0 * 3 + 2];
-          occNormals[pBase + 3] = worldNorm[i1 * 3];
-          occNormals[pBase + 4] = worldNorm[i1 * 3 + 1];
-          occNormals[pBase + 5] = worldNorm[i1 * 3 + 2];
-          occNormals[pBase + 6] = worldNorm[i2 * 3];
-          occNormals[pBase + 7] = worldNorm[i2 * 3 + 1];
-          occNormals[pBase + 8] = worldNorm[i2 * 3 + 2];
-        } else {
-          occNormals[pBase + 1] = 1;
-          occNormals[pBase + 4] = 1;
-          occNormals[pBase + 7] = 1;
-        }
-
-        const idBase = occTriCursor * 3;
-        occMeshIds[idBase] = mIdx;
-        occMeshIds[idBase + 1] = mIdx;
-        occMeshIds[idBase + 2] = mIdx;
-        occTriCursor++;
-      }
-      mesh.userData.surfData = null;
-      mesh.userData.texSampler = null;
-    }
-
+    // 2. Merged Depth-Occlusion Geometry (1 draw call, compact Int8 normal + Uint16 meshId)
     const occGeom = new THREE.BufferGeometry();
-    occGeom.setAttribute("position", new THREE.BufferAttribute(occPositions.subarray(0, occTriCursor * 9), 3));
-    occGeom.setAttribute("aNormal", new THREE.BufferAttribute(occNormals.subarray(0, occTriCursor * 9), 3));
-    occGeom.setAttribute("aMeshId", new THREE.BufferAttribute(occMeshIds.subarray(0, occTriCursor * 3), 1));
+    occGeom.setAttribute("position", new THREE.BufferAttribute(bundle.occPositions, 3));
+    occGeom.setAttribute("aNormal", new THREE.BufferAttribute(bundle.occNormalsI8, 3, true));
+    occGeom.setAttribute("aMeshId", new THREE.BufferAttribute(bundle.occMeshIdsU16, 1, false));
 
     const occVertexShader = `
       attribute float aMeshId;
@@ -1497,59 +1606,29 @@ if (hostEl) {
     state.mergedOccMesh = mergedOccMesh;
     pointsRoot.add(mergedOccMesh);
 
-    // 3. Single-Draw-Call Halftone Variable-Weight Point-Cloud Geometry
-    const safePts = Math.max(1, totalPoints);
-    const positions = new Float32Array(safePts * 3);
-    const normals = new Float32Array(safePts * 3);
-    const colors = new Float32Array(safePts * 3);
-    const charIdx = new Float32Array(safePts * 3);
-    const meshMeta = new Float32Array(safePts * 4);
-    const aoArr = new Float32Array(safePts);
-
-    let ptCursor = 0;
-    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
-      const mesh = meshes[mIdx];
-      const pts = mesh.userData.sampledPoints || [];
-      const isBoneFlag = mesh.userData.isBone ? 1.0 : 0.0;
-      const toneScale = mesh.userData.toneScale !== undefined ? mesh.userData.toneScale : 1.0;
-      const sizeScale = mesh.userData.sizeScale !== undefined ? mesh.userData.sizeScale : 1.0;
-      mesh.userData.pointOffset = ptCursor;
-      mesh.userData.pointCount = pts.length;
-
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i];
-        const i3 = (ptCursor + i) * 3;
-        positions[i3] = p.x;
-        positions[i3 + 1] = p.y;
-        positions[i3 + 2] = p.z;
-        normals[i3] = p.nx;
-        normals[i3 + 1] = p.ny;
-        normals[i3 + 2] = p.nz;
-        colors[i3] = p.r;
-        colors[i3 + 1] = p.g;
-        colors[i3 + 2] = p.b;
-
-        const i4 = (ptCursor + i) * 4;
-        meshMeta[i4] = mIdx;
-        meshMeta[i4 + 1] = isBoneFlag;
-        meshMeta[i4 + 2] = toneScale;
-        meshMeta[i4 + 3] = sizeScale;
-
-        aoArr[ptCursor + i] = p.ao !== undefined ? p.ao : 1.0;
-      }
-      ptCursor += pts.length;
-    }
-
+    // 3. Single-Draw-Call Halftone Multi-Scale SDF Point-Cloud Geometry (compact typed arrays)
     const ptGeom = new THREE.BufferGeometry();
-    ptGeom.setAttribute("position", new THREE.BufferAttribute(positions.subarray(0, ptCursor * 3), 3));
-    ptGeom.setAttribute("aNormal", new THREE.BufferAttribute(normals.subarray(0, ptCursor * 3), 3));
-    ptGeom.setAttribute("aColor", new THREE.BufferAttribute(colors.subarray(0, ptCursor * 3), 3));
-    const charIdxAttr = new THREE.BufferAttribute(charIdx.subarray(0, ptCursor * 3), 3);
-    ptGeom.setAttribute("aCharIdx", charIdxAttr);
-    ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(meshMeta.subarray(0, ptCursor * 4), 4));
-    ptGeom.setAttribute("aAo", new THREE.BufferAttribute(aoArr.subarray(0, ptCursor), 1));
+    ptGeom.setAttribute("position", new THREE.BufferAttribute(bundle.positions, 3));
+    ptGeom.setAttribute("aNormal", new THREE.BufferAttribute(bundle.normalsI8, 3, true));
+    ptGeom.setAttribute("aColor", new THREE.BufferAttribute(bundle.colorsU8, 3, true));
+    ptGeom.setAttribute("aCharIdx", new THREE.BufferAttribute(bundle.charIdxU16, 3, false));
+    ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(bundle.meshMetaU8, 4, true));
+    ptGeom.setAttribute("aAo", new THREE.BufferAttribute(bundle.aoU8, 1, true));
 
-    fillMergedPointCharIndices(meshes, charIdxAttr, atlas);
+    const atlasTex = bundle.tex || makeAtlasDataTexture(bundle.atlasData, bundle.atlasDim);
+    const charMap = bundle.charMap || buildCharMapFromArray(bundle.chars || []);
+    const digitBase = bundle.digitBase || charMap.get("0") || 34;
+
+    state.atlasInfo = {
+      tex: atlasTex,
+      gridSize: bundle.gridSize,
+      charMap,
+      digitBase,
+      chars: bundle.chars || [],
+    };
+    state.totalPointCount = bundle.totalPoints;
+    state.hasMountedPointCloud = true;
+    if (bundle.dbSig) state.mountedDbSig = bundle.dbSig;
 
     const worldSize = mobile ? 0.00415 : 0.00315;
     const h = hostEl.clientHeight || 700;
@@ -1564,15 +1643,15 @@ if (hostEl) {
 
     const ptMat = new THREE.ShaderMaterial({
       uniforms: {
-        uAtlas: { value: atlas.tex },
-        uGridSize: { value: atlas.gridSize },
+        uAtlas: { value: atlasTex },
+        uGridSize: { value: bundle.gridSize },
         uMeshStateTex: { value: stateTex },
         uWorldSize: { value: worldSize },
         uProjectionScale: { value: projScale },
         uDpr: { value: dpr },
         uScriptMode: { value: scriptNum },
         uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
-        uDigitBase: { value: atlas.digitBase || 34 },
+        uDigitBase: { value: digitBase },
         uTick: { value: 0.0 },
       },
       vertexShader: `
@@ -1605,7 +1684,8 @@ if (hostEl) {
         varying float vPtSizePhys;
 
         void main() {
-          vec4 mState = texture2D(uMeshStateTex, vec2((aMeshMeta.x + 0.5) / 256.0, 0.5));
+          float meshId = floor(aMeshMeta.x * 255.0 + 0.5);
+          vec4 mState = texture2D(uMeshStateTex, vec2((meshId + 0.5) / 256.0, 0.5));
           vMeshState = mState;
           if (mState.r < 0.5) {
             gl_PointSize = 0.0;
@@ -1626,6 +1706,7 @@ if (hostEl) {
           vColor = aColor;
           vIsBone = aMeshMeta.y;
           vToneScale = aMeshMeta.z;
+          float aoVal = aAo * 1.5;
 
           // Dramatic 3/4 Rembrandt Chiaroscuro + Anatomical Crevice AO
           vec3 keyDir = normalize(vec3(-0.54, 0.54, 0.65));
@@ -1640,7 +1721,7 @@ if (hostEl) {
           float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.6) * 0.28;
           float hemi = mix(0.86, 1.08, smoothstep(0.05, 1.68, position.y));
 
-          float rawShade = clamp((0.035 + diff * 0.85 + fill + spec + rim) * hemi * aAo, 0.0, 1.0);
+          float rawShade = clamp((0.035 + diff * 0.85 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
           vRim = rim;
           vShade = pow(rawShade, 1.18);
 
@@ -1817,6 +1898,168 @@ if (hostEl) {
     mergedPoints.frustumCulled = false;
     state.mergedPoints = mergedPoints;
     pointsRoot.add(mergedPoints);
+
+    resizeRenderer();
+    if (!preserveCamera) {
+      if (modelRoot.children.length > 0) {
+        fitCameraToModel(false);
+      } else if (bundle.defaultCamPos && bundle.defaultTarget) {
+        state.defaultCamPos.fromArray(bundle.defaultCamPos);
+        state.defaultTarget.fromArray(bundle.defaultTarget);
+        camera.position.copy(state.defaultCamPos);
+        controls.target.copy(state.defaultTarget);
+        controls.update();
+      }
+    }
+    applyVisualState();
+  }
+
+  function buildFullBundleSync(meshes, totalTris, totalPoints, atlas, mobile) {
+    const occPositions = new Float32Array(Math.max(3, totalTris * 9));
+    const occNormalsI8 = new Int8Array(Math.max(3, totalTris * 9));
+    const occMeshIdsU16 = new Uint16Array(Math.max(3, totalTris * 3));
+    let occTriCursor = 0;
+
+    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+      const mesh = meshes[mIdx];
+      const sd = mesh.userData.surfData;
+      if (!sd || !sd.worldPos || sd.triCount === 0) continue;
+      const { worldPos, worldNorm, indexAttr, triCount } = sd;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+        const pBase = occTriCursor * 9;
+        occPositions[pBase] = worldPos[i0 * 3];
+        occPositions[pBase + 1] = worldPos[i0 * 3 + 1];
+        occPositions[pBase + 2] = worldPos[i0 * 3 + 2];
+        occPositions[pBase + 3] = worldPos[i1 * 3];
+        occPositions[pBase + 4] = worldPos[i1 * 3 + 1];
+        occPositions[pBase + 5] = worldPos[i1 * 3 + 2];
+        occPositions[pBase + 6] = worldPos[i2 * 3];
+        occPositions[pBase + 7] = worldPos[i2 * 3 + 1];
+        occPositions[pBase + 8] = worldPos[i2 * 3 + 2];
+
+        if (worldNorm) {
+          occNormalsI8[pBase] = Math.round(Math.max(-1, Math.min(1, worldNorm[i0 * 3])) * 127);
+          occNormalsI8[pBase + 1] = Math.round(Math.max(-1, Math.min(1, worldNorm[i0 * 3 + 1])) * 127);
+          occNormalsI8[pBase + 2] = Math.round(Math.max(-1, Math.min(1, worldNorm[i0 * 3 + 2])) * 127);
+          occNormalsI8[pBase + 3] = Math.round(Math.max(-1, Math.min(1, worldNorm[i1 * 3])) * 127);
+          occNormalsI8[pBase + 4] = Math.round(Math.max(-1, Math.min(1, worldNorm[i1 * 3 + 1])) * 127);
+          occNormalsI8[pBase + 5] = Math.round(Math.max(-1, Math.min(1, worldNorm[i1 * 3 + 2])) * 127);
+          occNormalsI8[pBase + 6] = Math.round(Math.max(-1, Math.min(1, worldNorm[i2 * 3])) * 127);
+          occNormalsI8[pBase + 7] = Math.round(Math.max(-1, Math.min(1, worldNorm[i2 * 3 + 1])) * 127);
+          occNormalsI8[pBase + 8] = Math.round(Math.max(-1, Math.min(1, worldNorm[i2 * 3 + 2])) * 127);
+        } else {
+          occNormalsI8[pBase + 1] = 127;
+          occNormalsI8[pBase + 4] = 127;
+          occNormalsI8[pBase + 7] = 127;
+        }
+
+        const idBase = occTriCursor * 3;
+        occMeshIdsU16[idBase] = mIdx;
+        occMeshIdsU16[idBase + 1] = mIdx;
+        occMeshIdsU16[idBase + 2] = mIdx;
+        occTriCursor++;
+      }
+      mesh.userData.surfData = null;
+      mesh.userData.texSampler = null;
+    }
+
+    const safePts = Math.max(1, totalPoints);
+    const positions = new Float32Array(safePts * 3);
+    const normalsI8 = new Int8Array(safePts * 3);
+    const colorsU8 = new Uint8Array(safePts * 3);
+    const charIdxU16 = new Uint16Array(safePts * 3);
+    const meshMetaU8 = new Uint8Array(safePts * 4);
+    const aoU8 = new Uint8Array(safePts);
+    const pointOffsets = new Uint32Array(meshes.length);
+    const pointCounts = new Uint32Array(meshes.length);
+
+    const toIdxArr = (phrase) => {
+      const out = [];
+      for (const ch of phrase) {
+        const idx = atlas.charMap.get(ch);
+        if (idx !== undefined) out.push(idx);
+      }
+      return out.length > 0 ? out : [0];
+    };
+
+    let ptCursor = 0;
+    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+      const mesh = meshes[mIdx];
+      const pts = mesh.userData.sampledPoints || [];
+      const isBoneByte = mesh.userData.isBone ? 255 : 0;
+      const toneByte = Math.round(Math.max(0, Math.min(1, mesh.userData.toneScale !== undefined ? mesh.userData.toneScale : 1.0)) * 255);
+      const sizeByte = Math.round(Math.max(0, Math.min(1, mesh.userData.sizeScale !== undefined ? mesh.userData.sizeScale : 1.0)) * 255);
+
+      const terms = getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
+      mesh.userData.terms = terms;
+      const koArr = toIdxArr(terms.ko);
+      const hanjaArr = toIdxArr(terms.hanja);
+      const engArr = toIdxArr(terms.eng);
+
+      pointOffsets[mIdx] = ptCursor;
+      pointCounts[mIdx] = pts.length;
+      mesh.userData.pointOffset = ptCursor;
+      mesh.userData.pointCount = pts.length;
+
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const gIdx = ptCursor + i;
+        const i3 = gIdx * 3;
+        positions[i3] = p.x;
+        positions[i3 + 1] = p.y;
+        positions[i3 + 2] = p.z;
+        normalsI8[i3] = Math.round(Math.max(-1, Math.min(1, p.nx)) * 127);
+        normalsI8[i3 + 1] = Math.round(Math.max(-1, Math.min(1, p.ny)) * 127);
+        normalsI8[i3 + 2] = Math.round(Math.max(-1, Math.min(1, p.nz)) * 127);
+        colorsU8[i3] = Math.round(Math.max(0, Math.min(1, p.r)) * 255);
+        colorsU8[i3 + 1] = Math.round(Math.max(0, Math.min(1, p.g)) * 255);
+        colorsU8[i3 + 2] = Math.round(Math.max(0, Math.min(1, p.b)) * 255);
+
+        const colIdx = p.col || 0;
+        charIdxU16[i3] = koArr[colIdx % koArr.length];
+        charIdxU16[i3 + 1] = hanjaArr[colIdx % hanjaArr.length];
+        charIdxU16[i3 + 2] = engArr[colIdx % engArr.length];
+
+        const i4 = gIdx * 4;
+        meshMetaU8[i4] = mIdx & 255;
+        meshMetaU8[i4 + 1] = isBoneByte;
+        meshMetaU8[i4 + 2] = toneByte;
+        meshMetaU8[i4 + 3] = sizeByte;
+
+        aoU8[gIdx] = Math.round(Math.max(0, Math.min(1, (p.ao !== undefined ? p.ao : 1.0) / 1.5)) * 255);
+      }
+      ptCursor += pts.length;
+      mesh.userData.sampledPoints = null;
+    }
+
+    return {
+      schema: CACHE_SCHEMA_VERSION,
+      dbSig: computeDbSig(),
+      tex: atlas.tex,
+      atlasDim: atlas.atlasDim,
+      atlasData: atlas.atlasData,
+      gridSize: atlas.gridSize,
+      digitBase: atlas.digitBase,
+      chars: atlas.chars,
+      charMap: atlas.charMap,
+      totalPoints: ptCursor,
+      totalTris: occTriCursor,
+      positions: ptCursor === safePts ? positions : positions.subarray(0, ptCursor * 3),
+      normalsI8: ptCursor === safePts ? normalsI8 : normalsI8.subarray(0, ptCursor * 3),
+      colorsU8: ptCursor === safePts ? colorsU8 : colorsU8.subarray(0, ptCursor * 3),
+      charIdxU16: ptCursor === safePts ? charIdxU16 : charIdxU16.subarray(0, ptCursor * 3),
+      meshMetaU8: ptCursor === safePts ? meshMetaU8 : meshMetaU8.subarray(0, ptCursor * 4),
+      aoU8: ptCursor === safePts ? aoU8 : aoU8.subarray(0, ptCursor),
+      occPositions: occTriCursor === totalTris ? occPositions : occPositions.subarray(0, occTriCursor * 9),
+      occNormalsI8: occTriCursor === totalTris ? occNormalsI8 : occNormalsI8.subarray(0, occTriCursor * 9),
+      occMeshIdsU16: occTriCursor === totalTris ? occMeshIdsU16 : occMeshIdsU16.subarray(0, occTriCursor * 3),
+      pointOffsets,
+      pointCounts,
+    };
   }
 
   // Fallback clean solid material for [ MESH ] inspection mode
@@ -1903,34 +2146,25 @@ if (hostEl) {
     });
   }
 
-  function clearSceneAssets() {
-    if (state.atlasInfo) {
-      if (state.atlasInfo.tex) state.atlasInfo.tex.dispose();
-      state.atlasInfo = null;
+  function cancelActiveWorker() {
+    if (state.activeWorker) {
+      try {
+        state.activeWorker.terminate();
+      } catch (_err) {
+        // Ignore
+      }
+      state.activeWorker = null;
     }
-    if (state.meshStateTex) {
-      state.meshStateTex.dispose();
-      state.meshStateTex = null;
-      state.meshStateData = null;
-    }
-    if (state.mergedOccMesh) {
-      const m = state.mergedOccMesh;
-      if (m.userData.occMatSolid) m.userData.occMatSolid.dispose();
-      if (m.userData.occMatWire) m.userData.occMatWire.dispose();
-      if (m.geometry) m.geometry.dispose();
-      state.mergedOccMesh = null;
-    }
-    if (state.mergedPoints) {
-      if (state.mergedPoints.geometry) state.mergedPoints.geometry.dispose();
-      if (state.mergedPoints.material) state.mergedPoints.material.dispose();
-      state.mergedPoints = null;
-    }
-    state.totalPointCount = 0;
+    state.activeWorkerJobId++;
+  }
 
-    while (pointsRoot.children.length > 0) {
-      const child = pointsRoot.children[0];
-      pointsRoot.remove(child);
-    }
+  function clearSceneAssets() {
+    cancelActiveWorker();
+    disposePointCloudAssets();
+    state.hasMountedPointCloud = false;
+    state.mountedFromCache = false;
+    state.mountedDbSig = null;
+
     while (modelRoot.children.length > 0) {
       modelRoot.remove(modelRoot.children[0]);
     }
@@ -1938,19 +2172,39 @@ if (hostEl) {
 
   function rebuildAllGlyphIndices() {
     if (!state.meshes.length || !state.mergedPoints) return;
-    if (state.atlasInfo && state.atlasInfo.tex) {
-      state.atlasInfo.tex.dispose();
+
+    let needAtlasRebuild = !state.atlasInfo || !state.atlasInfo.charMap;
+    if (!needAtlasRebuild) {
+      const charMap = state.atlasInfo.charMap;
+      for (const mesh of state.meshes) {
+        const terms = getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
+        mesh.userData.terms = terms;
+        const combined = terms.ko + terms.hanja + terms.eng;
+        for (const ch of combined) {
+          if (!charMap.has(ch)) {
+            needAtlasRebuild = true;
+            break;
+          }
+        }
+        if (needAtlasRebuild) break;
+      }
     }
-    const atlas = buildMultiScaleSdfAtlas(state.meshes, isMobileViewport());
-    state.atlasInfo = atlas;
+
+    if (needAtlasRebuild) {
+      if (state.atlasInfo && state.atlasInfo.tex) {
+        state.atlasInfo.tex.dispose();
+      }
+      const atlas = buildMultiScaleSdfAtlas(state.meshes, isMobileViewport());
+      state.atlasInfo = atlas;
+      const pu = state.mergedPoints.material.uniforms;
+      pu.uAtlas.value = atlas.tex;
+      pu.uGridSize.value = atlas.gridSize;
+      pu.uDigitBase.value = atlas.digitBase || 34;
+    }
 
     const charIdxAttr = state.mergedPoints.geometry.attributes.aCharIdx;
-    fillMergedPointCharIndices(state.meshes, charIdxAttr, atlas);
-
-    const pu = state.mergedPoints.material.uniforms;
-    pu.uAtlas.value = atlas.tex;
-    pu.uGridSize.value = atlas.gridSize;
-    pu.uDigitBase.value = atlas.digitBase || 34;
+    fillMergedPointCharIndices(state.meshes, charIdxAttr, state.atlasInfo);
+    state.mountedDbSig = computeDbSig();
   }
 
   // =========================================================
@@ -1971,7 +2225,8 @@ if (hostEl) {
             dbStatusEl.textContent = `DB: LIVE (${data.length})`;
             dbStatusEl.classList.add("is-live");
           }
-          if (state.meshes.length > 0) {
+          const nextSig = computeDbSig();
+          if (state.meshes.length > 0 && state.mergedPoints && nextSig !== state.mountedDbSig) {
             rebuildAllGlyphIndices();
           }
           renderMeshChips(searchEl ? searchEl.value : "");
@@ -2024,10 +2279,8 @@ if (hostEl) {
     return rig;
   }
 
-  function registerLoadedObject(rootObj, label, isLiveModel = false) {
-    clearSceneAssets();
+  function normalizeSceneRoot(rootObj) {
     modelRoot.add(rootObj);
-
     const box = new THREE.Box3().setFromObject(rootObj);
     const size = new THREE.Vector3();
     box.getSize(size);
@@ -2042,10 +2295,12 @@ if (hostEl) {
       rootObj.position.z -= scaledCenter.z;
       rootObj.position.y -= scaledBox.min.y;
     }
-
     rootObj.updateMatrixWorld(true);
+  }
 
-    const mobile = isMobileViewport();
+  function normalizeAndIndexRoot(rootObj, mobile) {
+    normalizeSceneRoot(rootObj);
+
     const rawMeshes = [];
     let skullMesh = null;
     rootObj.traverse((child) => {
@@ -2073,6 +2328,7 @@ if (hostEl) {
       child.userData.meshViewMat = createSolidMeshViewMaterial(child, origMat);
       child.material = child.userData.meshViewMat;
       child.userData.meshIndex = rawMeshes.length;
+      child.userData.cachedBox = new THREE.Box3().setFromObject(child);
       child.layers.set(1);
       if (/^skull$/i.test(child.name)) skullMesh = child;
       rawMeshes.push(child);
@@ -2090,15 +2346,294 @@ if (hostEl) {
       }
     }
 
-    state.meshes = rawMeshes;
-    const atlas = buildMultiScaleSdfAtlas(rawMeshes, mobile);
-    state.atlasInfo = atlas;
+    return { rawMeshes, headCenter };
+  }
 
+  function hydratePickingModelFromGlb(rootObj) {
+    while (modelRoot.children.length > 0) {
+      modelRoot.remove(modelRoot.children[0]);
+    }
+    normalizeSceneRoot(rootObj);
+
+    const byName = new Map();
+    const realList = [];
+    rootObj.traverse((child) => {
+      if (!child.isMesh || child.userData.nonInteractive) return;
+      if (!child.name) child.name = `Mesh_${realList.length + 1}`;
+      byName.set(child.name, child);
+      realList.push(child);
+    });
+
+    const isTypo = state.renderMode === "typo";
+    const prevSelName = state.selectedMesh ? state.selectedMesh.name : null;
+    const prevHovName = state.hoveredMesh ? state.hoveredMesh.name : null;
+
+    for (let i = 0; i < state.meshes.length; i++) {
+      const slot = state.meshes[i];
+      const real = byName.get(slot.name) || realList[i];
+      if (!real) continue;
+
+      const origMat = Array.isArray(real.material) ? real.material[0] : real.material;
+      real.userData.isBone = slot.userData.isBone;
+      real.userData.isHead = slot.userData.isHead;
+      real.userData.isFacialMuscle = slot.userData.isFacialMuscle;
+      real.userData.suppressGlyphs = slot.userData.suppressGlyphs;
+      real.userData.toneScale = slot.userData.toneScale;
+      real.userData.sizeScale = slot.userData.sizeScale;
+      real.userData.terms = slot.userData.terms;
+      real.userData.pointOffset = slot.userData.pointOffset;
+      real.userData.pointCount = slot.userData.pointCount;
+      real.userData.cachedBox = slot.userData.cachedBox;
+      real.userData.meshIndex = i;
+      real.userData.origMat = origMat;
+      real.userData.meshViewMat = createSolidMeshViewMaterial(real, origMat);
+      real.material = real.userData.meshViewMat;
+      real.layers.set(isTypo ? 1 : 0);
+
+      state.meshes[i] = real;
+      if (prevSelName && real.name === prevSelName) state.selectedMesh = real;
+      if (prevHovName && real.name === prevHovName) state.hoveredMesh = real;
+    }
+
+    applyVisualState();
+  }
+
+  function extractRawMeshesForWorker(rawMeshes) {
+    const vTmp = new THREE.Vector3();
+    const nTmp = new THREE.Vector3();
+    const extracted = [];
+    let totalRawVerts = 0;
+    let totalTris = 0;
+
+    for (let mIdx = 0; mIdx < rawMeshes.length; mIdx++) {
+      const mesh = rawMeshes[mIdx];
+      const geom = mesh.geometry;
+      if (!geom || !geom.attributes.position) {
+        extracted.push({ positions: null, normals: null, indices: null, vertColorsU8: null, fallbackRgb: [194, 72, 63], vertCount: 0, triCount: 0 });
+        continue;
+      }
+
+      const posAttr = geom.attributes.position;
+      let normAttr = geom.attributes.normal;
+      if (!normAttr) {
+        geom.computeVertexNormals();
+        normAttr = geom.attributes.normal;
+      }
+      const uvAttr = geom.attributes.uv;
+      const indexAttr = geom.index;
+
+      const matW = mesh.matrixWorld;
+      const normMat = new THREE.Matrix3().getNormalMatrix(matW);
+      const vertCount = posAttr.count;
+      const positions = new Float32Array(vertCount * 3);
+      const normals = new Float32Array(vertCount * 3);
+
+      const origMat = mesh.userData.origMat;
+      const origMap = origMat && origMat.map ? origMat.map : null;
+      const origColor = origMat && origMat.color ? origMat.color : new THREE.Color(0xc2483f);
+      const sampler = origMap ? getTextureSampler(origMap) : null;
+      const fallbackRgb = [
+        Math.round(Math.max(0, Math.min(1, origColor.r)) * 255),
+        Math.round(Math.max(0, Math.min(1, origColor.g)) * 255),
+        Math.round(Math.max(0, Math.min(1, origColor.b)) * 255),
+      ];
+      const vertColorsU8 = sampler && uvAttr ? new Uint8Array(vertCount * 3) : null;
+
+      for (let i = 0; i < vertCount; i++) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(matW);
+        const i3 = i * 3;
+        positions[i3] = vTmp.x;
+        positions[i3 + 1] = vTmp.y;
+        positions[i3 + 2] = vTmp.z;
+
+        if (normAttr) {
+          nTmp.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
+        } else {
+          nTmp.set(0, 1, 0);
+        }
+        normals[i3] = nTmp.x;
+        normals[i3 + 1] = nTmp.y;
+        normals[i3 + 2] = nTmp.z;
+
+        if (vertColorsU8) {
+          const rgb = sampleTexColor(sampler, uvAttr.getX(i), uvAttr.getY(i), origColor);
+          vertColorsU8[i3] = Math.round(Math.max(0, Math.min(1, rgb[0])) * 255);
+          vertColorsU8[i3 + 1] = Math.round(Math.max(0, Math.min(1, rgb[1])) * 255);
+          vertColorsU8[i3 + 2] = Math.round(Math.max(0, Math.min(1, rgb[2])) * 255);
+        }
+      }
+
+      let indices = null;
+      if (indexAttr) {
+        indices = new Uint32Array(indexAttr.count);
+        for (let k = 0; k < indexAttr.count; k++) {
+          indices[k] = indexAttr.getX(k);
+        }
+      }
+      const triCount = indices ? Math.floor(indices.length / 3) : Math.floor(vertCount / 3);
+      totalRawVerts += vertCount;
+      totalTris += triCount;
+
+      extracted.push({ positions, normals, indices, vertColorsU8, fallbackRgb, vertCount, triCount });
+    }
+
+    return { extracted, totalRawVerts, totalTris };
+  }
+
+  function buildInstantPreviewBundle(rawMeshes, extractedInfo, sheet, mobile) {
+    const { extracted, totalRawVerts, totalTris } = extractedInfo;
+    const targetPts = mobile ? 35000 : 55000;
+    const stride = Math.max(1, Math.floor(totalRawVerts / Math.max(1, targetPts)));
+
+    const maxPreviewPts = Math.max(1, Math.ceil(totalRawVerts / stride) + rawMeshes.length);
+    const positions = new Float32Array(maxPreviewPts * 3);
+    const normalsI8 = new Int8Array(maxPreviewPts * 3);
+    const colorsU8 = new Uint8Array(maxPreviewPts * 3);
+    const charIdxU16 = new Uint16Array(maxPreviewPts * 3);
+    const meshMetaU8 = new Uint8Array(maxPreviewPts * 4);
+    const aoU8 = new Uint8Array(maxPreviewPts);
+
+    const occPositions = new Float32Array(Math.max(3, totalTris * 9));
+    const occNormalsI8 = new Int8Array(Math.max(3, totalTris * 9));
+    const occMeshIdsU16 = new Uint16Array(Math.max(3, totalTris * 3));
+
+    const pointOffsets = new Uint32Array(rawMeshes.length);
+    const pointCounts = new Uint32Array(rawMeshes.length);
+
+    const toIdxArr = (phrase) => {
+      const out = [];
+      for (const ch of phrase) {
+        const idx = sheet.charMap.get(ch);
+        if (idx !== undefined) out.push(idx);
+      }
+      return out.length > 0 ? out : [0];
+    };
+
+    let ptCursor = 0;
+    let occTriCursor = 0;
+
+    for (let mIdx = 0; mIdx < rawMeshes.length; mIdx++) {
+      const mesh = rawMeshes[mIdx];
+      const ex = extracted[mIdx];
+      const { positions: wPos, normals: wNorm, indices, vertColorsU8, fallbackRgb, vertCount, triCount } = ex;
+
+      if (wPos && triCount > 0) {
+        for (let t = 0; t < triCount; t++) {
+          const i0 = indices ? indices[t * 3] : t * 3;
+          const i1 = indices ? indices[t * 3 + 1] : t * 3 + 1;
+          const i2 = indices ? indices[t * 3 + 2] : t * 3 + 2;
+          const pBase = occTriCursor * 9;
+          occPositions[pBase] = wPos[i0 * 3];
+          occPositions[pBase + 1] = wPos[i0 * 3 + 1];
+          occPositions[pBase + 2] = wPos[i0 * 3 + 2];
+          occPositions[pBase + 3] = wPos[i1 * 3];
+          occPositions[pBase + 4] = wPos[i1 * 3 + 1];
+          occPositions[pBase + 5] = wPos[i1 * 3 + 2];
+          occPositions[pBase + 6] = wPos[i2 * 3];
+          occPositions[pBase + 7] = wPos[i2 * 3 + 1];
+          occPositions[pBase + 8] = wPos[i2 * 3 + 2];
+
+          occNormalsI8[pBase] = Math.round(Math.max(-1, Math.min(1, wNorm[i0 * 3])) * 127);
+          occNormalsI8[pBase + 1] = Math.round(Math.max(-1, Math.min(1, wNorm[i0 * 3 + 1])) * 127);
+          occNormalsI8[pBase + 2] = Math.round(Math.max(-1, Math.min(1, wNorm[i0 * 3 + 2])) * 127);
+          occNormalsI8[pBase + 3] = Math.round(Math.max(-1, Math.min(1, wNorm[i1 * 3])) * 127);
+          occNormalsI8[pBase + 4] = Math.round(Math.max(-1, Math.min(1, wNorm[i1 * 3 + 1])) * 127);
+          occNormalsI8[pBase + 5] = Math.round(Math.max(-1, Math.min(1, wNorm[i1 * 3 + 2])) * 127);
+          occNormalsI8[pBase + 6] = Math.round(Math.max(-1, Math.min(1, wNorm[i2 * 3])) * 127);
+          occNormalsI8[pBase + 7] = Math.round(Math.max(-1, Math.min(1, wNorm[i2 * 3 + 1])) * 127);
+          occNormalsI8[pBase + 8] = Math.round(Math.max(-1, Math.min(1, wNorm[i2 * 3 + 2])) * 127);
+
+          const idBase = occTriCursor * 3;
+          occMeshIdsU16[idBase] = mIdx;
+          occMeshIdsU16[idBase + 1] = mIdx;
+          occMeshIdsU16[idBase + 2] = mIdx;
+          occTriCursor++;
+        }
+      }
+
+      pointOffsets[mIdx] = ptCursor;
+      if (!wPos || vertCount === 0 || mesh.userData.suppressGlyphs) {
+        pointCounts[mIdx] = 0;
+        continue;
+      }
+
+      const terms = mesh.userData.terms || getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
+      const koArr = toIdxArr(terms.ko);
+      const hanjaArr = toIdxArr(terms.hanja);
+      const engArr = toIdxArr(terms.eng);
+
+      const isBoneByte = mesh.userData.isBone ? 255 : 0;
+      const toneByte = Math.round(Math.max(0, Math.min(1, mesh.userData.toneScale !== undefined ? mesh.userData.toneScale : 1.0)) * 255);
+      const sizeByte = Math.round(Math.max(0, Math.min(1, (mesh.userData.sizeScale || 1.0))) * 255);
+
+      let meshPts = 0;
+      for (let v = 0; v < vertCount && ptCursor < maxPreviewPts; v += stride) {
+        const v3 = v * 3;
+        const nx = wNorm[v3];
+        const ny = wNorm[v3 + 1];
+        const nz = wNorm[v3 + 2];
+        const g3 = ptCursor * 3;
+
+        positions[g3] = wPos[v3] + nx * 0.0009;
+        positions[g3 + 1] = wPos[v3 + 1] + ny * 0.0009;
+        positions[g3 + 2] = wPos[v3 + 2] + nz * 0.0009;
+
+        normalsI8[g3] = Math.round(Math.max(-1, Math.min(1, nx)) * 127);
+        normalsI8[g3 + 1] = Math.round(Math.max(-1, Math.min(1, ny)) * 127);
+        normalsI8[g3 + 2] = Math.round(Math.max(-1, Math.min(1, nz)) * 127);
+
+        colorsU8[g3] = vertColorsU8 ? vertColorsU8[v3] : fallbackRgb[0];
+        colorsU8[g3 + 1] = vertColorsU8 ? vertColorsU8[v3 + 1] : fallbackRgb[1];
+        colorsU8[g3 + 2] = vertColorsU8 ? vertColorsU8[v3 + 2] : fallbackRgb[2];
+
+        charIdxU16[g3] = koArr[meshPts % koArr.length];
+        charIdxU16[g3 + 1] = hanjaArr[meshPts % hanjaArr.length];
+        charIdxU16[g3 + 2] = engArr[meshPts % engArr.length];
+
+        const g4 = ptCursor * 4;
+        meshMetaU8[g4] = mIdx & 255;
+        meshMetaU8[g4 + 1] = isBoneByte;
+        meshMetaU8[g4 + 2] = toneByte;
+        meshMetaU8[g4 + 3] = sizeByte;
+        aoU8[ptCursor] = 170;
+
+        ptCursor++;
+        meshPts++;
+      }
+      pointCounts[mIdx] = meshPts;
+    }
+
+    return {
+      schema: CACHE_SCHEMA_VERSION,
+      dbSig: computeDbSig(),
+      atlasDim: sheet.atlasDim,
+      atlasData: sheet.previewAtlasData,
+      gridSize: sheet.gridSize,
+      digitBase: sheet.digitBase,
+      chars: sheet.chars,
+      charMap: sheet.charMap,
+      totalPoints: ptCursor,
+      totalTris: occTriCursor,
+      positions: positions.subarray(0, ptCursor * 3),
+      normalsI8: normalsI8.subarray(0, ptCursor * 3),
+      colorsU8: colorsU8.subarray(0, ptCursor * 3),
+      charIdxU16: charIdxU16.subarray(0, ptCursor * 3),
+      meshMetaU8: meshMetaU8.subarray(0, ptCursor * 4),
+      aoU8: aoU8.subarray(0, ptCursor),
+      occPositions: occPositions.subarray(0, occTriCursor * 9),
+      occNormalsI8: occNormalsI8.subarray(0, occTriCursor * 9),
+      occMeshIdsU16: occMeshIdsU16.subarray(0, occTriCursor * 3),
+      pointOffsets,
+      pointCounts,
+    };
+  }
+
+  function buildFullSceneSync(rawMeshes, headCenter, mobile) {
+    const atlas = buildMultiScaleSdfAtlas(rawMeshes, mobile);
     const globalGrid = new Map();
     let totalTris = 0;
     let totalPoints = 0;
 
-    // Sample superficial muscles first, then connective tissue/eyes, then deeper bones so globalGrid prevents seam overlap flicker
     const getPriority = (m) => {
       if (!m.userData.isBone) return 0;
       if (/(cartilage|tendon|aponeurosis|fascia|ligament|eye)/i.test(m.name)) return 1;
@@ -2130,8 +2665,62 @@ if (hostEl) {
       totalPoints += pts.length;
     }
 
-    state.totalPointCount = totalPoints;
-    buildHalftonePointCloud(rawMeshes, totalTris, totalPoints, atlas, mobile);
+    return buildFullBundleSync(rawMeshes, totalTris, totalPoints, atlas, mobile);
+  }
+
+  function buildCacheableBundleMeta(hdBundle, rawMeshes) {
+    const meshMetas = rawMeshes.map((mesh, idx) => {
+      const b = mesh.userData.cachedBox || new THREE.Box3();
+      return {
+        name: mesh.name,
+        isBone: Boolean(mesh.userData.isBone),
+        isHead: Boolean(mesh.userData.isHead),
+        isFacialMuscle: Boolean(mesh.userData.isFacialMuscle),
+        suppressGlyphs: Boolean(mesh.userData.suppressGlyphs),
+        toneScale: mesh.userData.toneScale !== undefined ? mesh.userData.toneScale : 1.0,
+        sizeScale: mesh.userData.sizeScale !== undefined ? mesh.userData.sizeScale : 1.0,
+        terms: mesh.userData.terms || getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone)),
+        pointOffset: hdBundle.pointOffsets ? hdBundle.pointOffsets[idx] : 0,
+        pointCount: hdBundle.pointCounts ? hdBundle.pointCounts[idx] : 0,
+        bboxMin: b.isEmpty() ? [0, 0, 0] : [b.min.x, b.min.y, b.min.z],
+        bboxMax: b.isEmpty() ? [0, 0, 0] : [b.max.x, b.max.y, b.max.z],
+      };
+    });
+    return {
+      schema: CACHE_SCHEMA_VERSION,
+      dbSig: hdBundle.dbSig,
+      atlasDim: hdBundle.atlasDim,
+      atlasData: hdBundle.atlasData,
+      gridSize: hdBundle.gridSize,
+      digitBase: hdBundle.digitBase,
+      chars: hdBundle.chars,
+      totalPoints: hdBundle.totalPoints,
+      totalTris: hdBundle.totalTris,
+      positions: hdBundle.positions,
+      normalsI8: hdBundle.normalsI8,
+      colorsU8: hdBundle.colorsU8,
+      charIdxU16: hdBundle.charIdxU16,
+      meshMetaU8: hdBundle.meshMetaU8,
+      aoU8: hdBundle.aoU8,
+      occPositions: hdBundle.occPositions,
+      occNormalsI8: hdBundle.occNormalsI8,
+      occMeshIdsU16: hdBundle.occMeshIdsU16,
+      pointOffsets: hdBundle.pointOffsets,
+      pointCounts: hdBundle.pointCounts,
+      meshMetas,
+      defaultCamPos: state.defaultCamPos.toArray(),
+      defaultTarget: state.defaultTarget.toArray(),
+    };
+  }
+
+  function registerLoadedObject(rootObj, label, isLiveModel = false) {
+    clearSceneAssets();
+    const mobile = isMobileViewport();
+    const { rawMeshes, headCenter } = normalizeAndIndexRoot(rootObj, mobile);
+    state.meshes = rawMeshes;
+
+    const fullBundle = buildFullSceneSync(rawMeshes, headCenter, mobile);
+    mountPackedPointCloud(fullBundle, mobile, false);
 
     state.selectedMesh = null;
     state.hoveredMesh = null;
@@ -2143,14 +2732,72 @@ if (hostEl) {
       modelStatusEl.classList.toggle("is-live", isLiveModel);
     }
     if (meshCounterEl) {
-      meshCounterEl.textContent = `${state.meshes.length} MESH · ${Math.round(totalPoints / 1000)}K PT`;
+      meshCounterEl.textContent = `${state.meshes.length} MESH · ${Math.round(fullBundle.totalPoints / 1000)}K PT`;
     }
 
-    resizeRenderer();
-    fitCameraToModel(false);
-    applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
     renderDetailPanel(false);
+  }
+
+  function tryMountCachedBundle(cached) {
+    if (!cached || !Array.isArray(cached.meshMetas) || cached.meshMetas.length === 0) return false;
+    if (state.hasMountedPointCloud || state.mountedFromCache) return false;
+
+    const mobile = isMobileViewport();
+    hideLockOverlay();
+    state.mountedFromCache = true;
+    state.selectedMesh = null;
+    state.hoveredMesh = null;
+    state.hiddenMeshes.clear();
+    state.isIsolated = false;
+
+    state.meshes = cached.meshMetas.map((mm, idx) => {
+      const ph = new THREE.Object3D();
+      ph.name = mm.name;
+      ph.visible = true;
+      ph.userData = {
+        isPlaceholder: true,
+        isBone: Boolean(mm.isBone),
+        isHead: Boolean(mm.isHead),
+        isFacialMuscle: Boolean(mm.isFacialMuscle),
+        suppressGlyphs: Boolean(mm.suppressGlyphs),
+        toneScale: mm.toneScale !== undefined ? mm.toneScale : 1.0,
+        sizeScale: mm.sizeScale !== undefined ? mm.sizeScale : 1.0,
+        terms: mm.terms || getMeshTermSet(mm.name, Boolean(mm.isBone)),
+        meshIndex: idx,
+        pointOffset: mm.pointOffset || 0,
+        pointCount: mm.pointCount || 0,
+        cachedBox: new THREE.Box3(
+          new THREE.Vector3(...(mm.bboxMin || [0, 0, 0])),
+          new THREE.Vector3(...(mm.bboxMax || [0, 0, 0]))
+        ),
+      };
+      return ph;
+    });
+
+    mountPackedPointCloud(cached, mobile, false);
+
+    if (modelStatusEl) {
+      modelStatusEl.textContent = "MODEL: LIVE";
+      modelStatusEl.classList.add("is-live");
+    }
+    if (meshCounterEl) {
+      meshCounterEl.textContent = `${state.meshes.length} MESH · ${Math.round(cached.totalPoints / 1000)}K PT`;
+    }
+
+    const readyMs = Math.round(performance.now() - bootStartTs);
+    window.__avBootTiming.readyMs = readyMs;
+    window.__avBootTiming.cacheHit = 1;
+    hostEl.dataset.bootMs = String(readyMs);
+    hostEl.dataset.cacheHit = "1";
+
+    if (state.musclesData.length > 0 && computeDbSig() !== state.mountedDbSig) {
+      rebuildAllGlyphIndices();
+    }
+
+    renderMeshChips(searchEl ? searchEl.value : "");
+    renderDetailPanel(false);
+    return true;
   }
 
   function fitCameraToModel(smooth = false) {
@@ -2177,7 +2824,10 @@ if (hostEl) {
 
   function focusCameraOnMesh(mesh) {
     if (!mesh) return;
-    const box = new THREE.Box3().setFromObject(mesh);
+    let box = new THREE.Box3().setFromObject(mesh);
+    if (box.isEmpty() && mesh.userData && mesh.userData.cachedBox && !mesh.userData.cachedBox.isEmpty()) {
+      box = mesh.userData.cachedBox.clone();
+    }
     if (box.isEmpty()) return;
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
@@ -2243,19 +2893,242 @@ if (hostEl) {
 
   async function finalizeLoadedScene(sceneRoot, statusLabel, isLiveModel) {
     window.__avBootTiming.glbLoadedMs = Math.round(performance.now() - bootStartTs);
+    if (state.mountedFromCache && state.hasMountedPointCloud && state.meshes.length > 0) {
+      hydratePickingModelFromGlb(sceneRoot);
+      window.__avBootTiming.hydratedMs = Math.round(performance.now() - bootStartTs);
+      return;
+    }
+
     await Promise.all([
       fontsReadyPromise,
       Promise.race([dbReadyPromise, new Promise((r) => setTimeout(r, 700))]),
     ]);
-    registerLoadedObject(sceneRoot, statusLabel, isLiveModel);
-    const readyMs = Math.round(performance.now() - bootStartTs);
-    window.__avBootTiming.readyMs = readyMs;
-    hostEl.dataset.bootMs = String(readyMs);
+
+    const mobile = isMobileViewport();
+    if (!isLiveModel || typeof Worker === "undefined") {
+      registerLoadedObject(sceneRoot, statusLabel, isLiveModel);
+      const readyMs = Math.round(performance.now() - bootStartTs);
+      window.__avBootTiming.readyMs = readyMs;
+      hostEl.dataset.bootMs = String(readyMs);
+      return;
+    }
+
+    clearSceneAssets();
+    const { rawMeshes, headCenter } = normalizeAndIndexRoot(sceneRoot, mobile);
+    state.meshes = rawMeshes;
+    state.selectedMesh = null;
+    state.hoveredMesh = null;
+    state.hiddenMeshes.clear();
+    state.isIsolated = false;
+    fitCameraToModel(false);
+
+    if (rawMeshes.length <= 24) {
+      const fullBundle = buildFullSceneSync(rawMeshes, headCenter, mobile);
+      mountPackedPointCloud(fullBundle, mobile, true);
+      if (modelStatusEl) {
+        modelStatusEl.textContent = statusLabel;
+        modelStatusEl.classList.toggle("is-live", isLiveModel);
+      }
+      if (meshCounterEl) {
+        meshCounterEl.textContent = `${rawMeshes.length} MESH · ${Math.round(fullBundle.totalPoints / 1000)}K PT`;
+      }
+      renderMeshChips(searchEl ? searchEl.value : "");
+      renderDetailPanel(false);
+      const readyMs = Math.round(performance.now() - bootStartTs);
+      window.__avBootTiming.readyMs = readyMs;
+      hostEl.dataset.bootMs = String(readyMs);
+      return;
+    }
+
+    // Phase 1: Instant Fast Preview (< 80ms)
+    const sheet = rasterizeGlyphSheet(rawMeshes, mobile);
+    const extractedInfo = extractRawMeshesForWorker(rawMeshes);
+    const previewBundle = buildInstantPreviewBundle(rawMeshes, extractedInfo, sheet, mobile);
+    mountPackedPointCloud(previewBundle, mobile, true);
+
+    const previewMs = Math.round(performance.now() - bootStartTs);
+    window.__avBootTiming.previewMs = previewMs;
+    hostEl.dataset.previewMs = String(previewMs);
+    hostEl.dataset.cacheHit = "0";
+
+    if (modelStatusEl) {
+      modelStatusEl.textContent = `${statusLabel} · HD...`;
+      modelStatusEl.classList.toggle("is-live", isLiveModel);
+    }
+    if (meshCounterEl) {
+      meshCounterEl.textContent = `${rawMeshes.length} MESH · PREVIEW`;
+    }
+    renderMeshChips(searchEl ? searchEl.value : "");
+    renderDetailPanel(false);
+
+    // Phase 2: Background Web Worker Full HD Multi-Scale SDF + Contour-Row Point Cloud
+    const jobId = ++state.activeWorkerJobId;
+    const workerDbSig = computeDbSig();
+    const toIdxArr = (phrase) => {
+      const out = [];
+      for (const ch of phrase) {
+        const idx = sheet.charMap.get(ch);
+        if (idx !== undefined) out.push(idx);
+      }
+      return out.length > 0 ? out : [0];
+    };
+    const getPriority = (m) => {
+      if (!m.userData.isBone) return 0;
+      if (/(cartilage|tendon|aponeurosis|fascia|ligament|eye)/i.test(m.name)) return 1;
+      return 2;
+    };
+
+    try {
+      const worker = new Worker("js/anatomy_worker.js?v=1");
+      state.activeWorker = worker;
+
+      const transferables = [sheet.glyphAlphas.buffer];
+      const workerMeshes = rawMeshes.map((mesh, idx) => {
+        const ex = extractedInfo.extracted[idx];
+        const terms = mesh.userData.terms || getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
+        if (ex.positions) transferables.push(ex.positions.buffer);
+        if (ex.normals) transferables.push(ex.normals.buffer);
+        if (ex.indices) transferables.push(ex.indices.buffer);
+        if (ex.vertColorsU8) transferables.push(ex.vertColorsU8.buffer);
+        return {
+          isBone: Boolean(mesh.userData.isBone),
+          isHead: Boolean(mesh.userData.isHead),
+          isFacialMuscle: Boolean(mesh.userData.isFacialMuscle),
+          suppressGlyphs: Boolean(mesh.userData.suppressGlyphs),
+          isMouth: /^orbicularis_oris$/i.test(mesh.name),
+          toneScale: mesh.userData.toneScale !== undefined ? mesh.userData.toneScale : 1.0,
+          sizeScale: mesh.userData.sizeScale !== undefined ? mesh.userData.sizeScale : 1.0,
+          priority: getPriority(mesh),
+          positions: ex.positions,
+          normals: ex.normals,
+          indices: ex.indices,
+          vertColorsU8: ex.vertColorsU8,
+          fallbackRgb: ex.fallbackRgb,
+          koIdx: toIdxArr(terms.ko),
+          hanjaIdx: toIdxArr(terms.hanja),
+          engIdx: toIdxArr(terms.eng),
+        };
+      });
+
+      const runFallbackSync = () => {
+        const fullBundle = buildFullSceneSync(rawMeshes, headCenter, mobile);
+        mountPackedPointCloud(fullBundle, mobile, true);
+        if (modelStatusEl) {
+          modelStatusEl.textContent = statusLabel;
+          modelStatusEl.classList.toggle("is-live", isLiveModel);
+        }
+        if (meshCounterEl) {
+          meshCounterEl.textContent = `${rawMeshes.length} MESH · ${Math.round(fullBundle.totalPoints / 1000)}K PT`;
+        }
+        const readyMs = Math.round(performance.now() - bootStartTs);
+        window.__avBootTiming.readyMs = readyMs;
+        hostEl.dataset.bootMs = String(readyMs);
+      };
+
+      worker.onmessage = (ev) => {
+        const msg = ev.data || {};
+        if (msg.jobId !== state.activeWorkerJobId) return;
+        try {
+          worker.terminate();
+        } catch (_err) {
+          // Ignore
+        }
+        if (state.activeWorker === worker) state.activeWorker = null;
+
+        if (msg.error) {
+          console.warn("[ANATOMY 3D] Worker error, falling back to sync:", msg.error);
+          runFallbackSync();
+          return;
+        }
+
+        const hdBundle = {
+          schema: CACHE_SCHEMA_VERSION,
+          dbSig: workerDbSig,
+          atlasDim: msg.atlasDim,
+          atlasData: msg.atlasData,
+          gridSize: sheet.gridSize,
+          digitBase: sheet.digitBase,
+          chars: sheet.chars,
+          charMap: sheet.charMap,
+          totalPoints: msg.totalPoints,
+          totalTris: msg.totalTris,
+          positions: msg.positions,
+          normalsI8: msg.normalsI8,
+          colorsU8: msg.colorsU8,
+          charIdxU16: msg.charIdxU16,
+          meshMetaU8: msg.meshMetaU8,
+          aoU8: msg.aoU8,
+          occPositions: msg.occPositions,
+          occNormalsI8: msg.occNormalsI8,
+          occMeshIdsU16: msg.occMeshIdsU16,
+          pointOffsets: msg.pointOffsets,
+          pointCounts: msg.pointCounts,
+        };
+
+        mountPackedPointCloud(hdBundle, mobile, true);
+        if (computeDbSig() !== workerDbSig) {
+          rebuildAllGlyphIndices();
+        }
+
+        if (modelStatusEl) {
+          modelStatusEl.textContent = statusLabel;
+          modelStatusEl.classList.toggle("is-live", isLiveModel);
+        }
+        if (meshCounterEl) {
+          meshCounterEl.textContent = `${rawMeshes.length} MESH · ${Math.round(hdBundle.totalPoints / 1000)}K PT`;
+        }
+
+        const readyMs = Math.round(performance.now() - bootStartTs);
+        window.__avBootTiming.readyMs = readyMs;
+        window.__avBootTiming.cacheHit = 0;
+        hostEl.dataset.bootMs = String(readyMs);
+        hostEl.dataset.cacheHit = "0";
+
+        if (state.activeCacheKey) {
+          const cacheRecord = buildCacheableBundleMeta(hdBundle, rawMeshes);
+          idbPutBundle(state.activeCacheKey, cacheRecord);
+        }
+      };
+
+      worker.onerror = (err) => {
+        console.warn("[ANATOMY 3D] Worker failed, falling back to sync:", err);
+        try {
+          worker.terminate();
+        } catch (_e) {
+          // Ignore
+        }
+        if (state.activeWorker === worker) state.activeWorker = null;
+        if (jobId === state.activeWorkerJobId) {
+          runFallbackSync();
+        }
+      };
+
+      worker.postMessage(
+        {
+          jobId,
+          mobile,
+          headCenter: headCenter ? [headCenter.x, headCenter.y, headCenter.z] : null,
+          cellSize: sheet.cellSize,
+          gridSize: sheet.gridSize,
+          charsCount: sheet.chars.length,
+          glyphAlphas: sheet.glyphAlphas,
+          meshes: workerMeshes,
+        },
+        transferables
+      );
+    } catch (err) {
+      console.warn("[ANATOMY 3D] Worker init failed, falling back to sync:", err);
+      const fullBundle = buildFullSceneSync(rawMeshes, headCenter, mobile);
+      mountPackedPointCloud(fullBundle, mobile, true);
+      const readyMs = Math.round(performance.now() - bootStartTs);
+      window.__avBootTiming.readyMs = readyMs;
+      hostEl.dataset.bootMs = String(readyMs);
+    }
   }
 
   function loadGlbFromUrl(url, statusLabel, allowLocalFallback = true) {
     hideLockOverlay();
-    if (modelStatusEl) modelStatusEl.textContent = "LOADING 3D...";
+    if (modelStatusEl && !state.mountedFromCache) modelStatusEl.textContent = "LOADING 3D...";
     gltfLoader.load(
       url,
       (gltf) => {
@@ -2269,9 +3142,13 @@ if (hostEl) {
             LOCAL_DEV_MODEL_URL,
             (gltf) => finalizeLoadedScene(gltf.scene, "MODEL: LOCAL DEV (anatomy.glb)", true),
             undefined,
-            () => registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (FALLBACK)", false)
+            () => {
+              if (!state.mountedFromCache) {
+                registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (FALLBACK)", false);
+              }
+            }
           );
-        } else {
+        } else if (!state.mountedFromCache) {
           registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (FALLBACK)", false);
         }
       }
@@ -2292,14 +3169,29 @@ if (hostEl) {
     state.loadedSourceKey = sourceKey;
 
     if (forceLocked) {
+      state.activeCacheKey = null;
       showLockOverlay("ADMIN AUTHENTICATION REQUIRED", "잠금 미리보기 모드입니다.", !isAdminUser());
       return;
     }
 
     if (forceDemo) {
+      state.activeCacheKey = null;
       hideLockOverlay();
       registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (DEMO)", false);
       return;
+    }
+
+    const mobile = isMobileViewport();
+    state.activeCacheKey = !customModel
+      ? `${CACHE_SCHEMA_VERSION}|${mobile ? "m" : "d"}|${sourceKey}`
+      : null;
+
+    if (state.activeCacheKey && !forceReload) {
+      idbGetBundle(state.activeCacheKey).then((cached) => {
+        if (cached && state.loadedSourceKey === sourceKey) {
+          tryMountCachedBundle(cached);
+        }
+      });
     }
 
     if (customModel || forceLocal) {
@@ -2309,7 +3201,9 @@ if (hostEl) {
 
     if (sb) {
       try {
-        if (modelStatusEl) modelStatusEl.textContent = "CONNECTING 3D ASSET...";
+        if (modelStatusEl && !state.mountedFromCache) {
+          modelStatusEl.textContent = "CONNECTING 3D ASSET...";
+        }
         const { data, error } = await sb.storage
           .from(STORAGE_BUCKET)
           .createSignedUrl(STORAGE_MODEL_PATH, SIGNED_URL_TTL_SEC);
@@ -2327,7 +3221,7 @@ if (hostEl) {
 
     if (IS_LOCAL_HOST) {
       loadGlbFromUrl(LOCAL_DEV_MODEL_URL, "MODEL: LOCAL DEV (anatomy.glb)", false);
-    } else {
+    } else if (!state.mountedFromCache) {
       registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG (FALLBACK)", false);
     }
   }
