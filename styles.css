@@ -796,6 +796,30 @@ select:focus {
   color: #82a9db;
 }
 
+.delta-eval-primary {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.delta-unit-meta {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.stock-delta-table th.delta-num-cell {
+  text-align: right;
+}
+
+.stock-delta-table tfoot tr.stock-delta-total-row td {
+  border-top: 1px solid #333336;
+  border-bottom: none;
+  background: rgba(255, 255, 255, 0.02);
+  color: #ffffff;
+  font-weight: 600;
+  padding-top: 11px;
+  padding-bottom: 10px;
+}
+
 .charts-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

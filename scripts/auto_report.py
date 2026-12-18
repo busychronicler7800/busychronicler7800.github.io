@@ -1275,12 +1275,15 @@ def assemble_market_summary(
     for h in holding_details:
         acct_label = "해외 위탁" if h["account_type"] == "US" else "국내 ISA"
         tag_str = f" [{h['session_tag']}]" if h.get("session_tag") else ""
+        unit_krw = h.get("unit_price_krw")
         if h["close_price"] is None:
             price_str = "시세 미수신"
-        elif h["currency"] == "USD":
-            price_str = f"${h['close_price']:,.2f} ({h['daily_change_pct']:+.2f}%){tag_str}"
+        elif h["currency"] == "USD" or h["account_type"] == "US":
+            krw_part = f"{unit_krw:,}원 " if unit_krw is not None else ""
+            price_str = f"{krw_part}(${h['close_price']:,.2f}, {h['daily_change_pct']:+.2f}%){tag_str}"
         else:
-            price_str = f"{round(h['close_price']):,}원 ({h['daily_change_pct']:+.2f}%)"
+            unit_disp = unit_krw if unit_krw is not None else round(h["close_price"])
+            price_str = f"{unit_disp:,}원 ({h['daily_change_pct']:+.2f}%)"
 
         status_badge = ""
         if h.get("status") == "NEW":
@@ -1292,21 +1295,22 @@ def assemble_market_summary(
 
         lines.append(
             f"• {h['ticker']}{status_badge} ({acct_label} · 비중 {h['weight_pct']}%): "
-            f"{format_qty(h['quantity'])}주 | 현재가 {price_str}"
+            f"{format_qty(h['quantity'])}주 | 1주당 현재가 {price_str}"
         )
 
         delta_bits = []
         if h.get("avg_price_krw"):
             if h.get("avg_price_delta_krw") is not None and h["avg_price_delta_krw"] != 0:
-                delta_bits.append(f"평단 {h['avg_price_krw']:,}원 ({h['avg_price_delta_krw']:+,}원)")
+                delta_bits.append(f"1주당 평단 {h['avg_price_krw']:,}원 ({h['avg_price_delta_krw']:+,}원)")
             else:
-                delta_bits.append(f"평단 {h['avg_price_krw']:,}원")
+                delta_bits.append(f"1주당 평단 {h['avg_price_krw']:,}원")
         pnl_delta_str = f", 전일비 {h['pnl_delta_krw']:+,}원" if h.get("pnl_delta_krw") is not None else ""
         ret_delta_str = f", 전일비 {h['return_delta_pp']:+.2f}%p" if h.get("return_delta_pp") is not None else ""
         avg_prefix = f"{' | '.join(delta_bits)} | " if delta_bits else ""
+        buy_part = f" / 총 매입 {h['buy_krw']:,}원" if h.get("buy_krw") is not None else ""
 
         lines.append(
-            f"- {avg_prefix}평가 {h['eval_krw']:,}원 "
+            f"- {avg_prefix}총 평가 {h['eval_krw']:,}원{buy_part} "
             f"(손익 {h['pnl_krw']:+,}원{pnl_delta_str} · 수익률 {h['return_pct']:+.2f}%{ret_delta_str})"
         )
 
@@ -1354,6 +1358,44 @@ def assemble_news_weather(news_brief: str, weather: dict, weather_tip: str, toda
 # =========================================================
 # MODE 1: STOCK LIVE REPORT (04. STOCKS — 5x/DAY + WEEKEND)
 # =========================================================
+def compute_holding_valuation(
+    qty: float,
+    buy_krw: float,
+    close_price: float | None,
+    is_us: bool,
+    usdkrw: float,
+) -> dict:
+    """1주당 현재가·평단가와 종목 총 평가/매입/손익을 일관되게 분리 계산한다."""
+    qty_val = float(qty or 0.0)
+    buy_krw_int = round(float(buy_krw or 0.0))
+    avg_price_krw = round(float(buy_krw) / qty_val) if qty_val > 0 else 0
+
+    if close_price is None:
+        unit_price_krw = avg_price_krw
+        eval_krw_int = buy_krw_int
+    elif is_us:
+        unit_price_krw_raw = float(close_price) * float(usdkrw)
+        unit_price_krw = round(unit_price_krw_raw)
+        eval_krw_int = round(unit_price_krw_raw * qty_val)
+    else:
+        unit_price_krw = round(float(close_price))
+        eval_krw_int = round(float(close_price) * qty_val)
+
+    pnl_krw_int = eval_krw_int - buy_krw_int
+    return_pct = round((pnl_krw_int / buy_krw_int * 100.0), 2) if buy_krw_int > 0 else 0.0
+    eval_man = round(eval_krw_int / 10000)
+
+    return {
+        "unit_price_krw": unit_price_krw,
+        "avg_price_krw": avg_price_krw,
+        "buy_krw": buy_krw_int,
+        "eval_krw": eval_krw_int,
+        "pnl_krw": pnl_krw_int,
+        "eval_man": eval_man,
+        "return_pct": return_pct,
+    }
+
+
 def run_stock_report(requested_slot: str = "AUTO"):
     now_kst = datetime.now(KST)
     today_str = now_kst.strftime("%Y-%m-%d")
@@ -1380,34 +1422,27 @@ def run_stock_report(requested_slot: str = "AUTO"):
     holdings_rows = sb_select("portfolio_holdings", {"select": "*"})
     sync_status = build_portfolio_sync_status(holdings_rows, now_kst, just_synced=kiwoom_synced)
 
-    total_buy, total_eval = 0.0, 0.0
-    us_buy, us_eval = 0.0, 0.0
-    kr_buy, kr_eval = 0.0, 0.0
+    total_buy, total_eval = 0, 0
+    us_buy, us_eval = 0, 0
+    kr_buy, kr_eval = 0, 0
     holding_details = []
 
     for row in holdings_rows:
         is_us = row["account_type"] == "US" or row["currency"] == "USD"
         q = fetch_quote(row["ticker"], prepost=is_us)
         qty = float(row["quantity"])
-        buy_krw = float(row["total_buy_krw"])
+        buy_krw_raw = float(row["total_buy_krw"])
         price = q["price"]
-        if price is None:
-            eval_krw = buy_krw
-        elif row["currency"] == "USD":
-            eval_krw = price * qty * usdkrw
-        else:
-            eval_krw = price * qty
+        val = compute_holding_valuation(qty, buy_krw_raw, price, is_us=is_us, usdkrw=usdkrw)
 
-        pnl_krw = eval_krw - buy_krw
-        ret_pct = (pnl_krw / buy_krw * 100.0) if buy_krw > 0 else 0.0
-        total_buy += buy_krw
-        total_eval += eval_krw
+        total_buy += val["buy_krw"]
+        total_eval += val["eval_krw"]
         if row["account_type"] == "US":
-            us_buy += buy_krw
-            us_eval += eval_krw
+            us_buy += val["buy_krw"]
+            us_eval += val["eval_krw"]
         else:
-            kr_buy += buy_krw
-            kr_eval += eval_krw
+            kr_buy += val["buy_krw"]
+            kr_eval += val["eval_krw"]
 
         holding_details.append({
             "ticker": row["display_name"],
@@ -1415,16 +1450,17 @@ def run_stock_report(requested_slot: str = "AUTO"):
             "account_type": row["account_type"],
             "currency": row["currency"],
             "quantity": qty,
-            "avg_price_krw": round(buy_krw / qty) if qty > 0 else 0,
+            "unit_price_krw": val["unit_price_krw"],
+            "avg_price_krw": val["avg_price_krw"],
             "close_price": price,
             "daily_change_pct": q["change_pct"],
             "session_tag": q.get("session_tag", ""),
             "quote_date": q["date"],
-            "buy_krw": round(buy_krw),
-            "eval_krw": round(eval_krw),
-            "pnl_krw": round(pnl_krw),
-            "eval_man": round(eval_krw / 10000),
-            "return_pct": round(ret_pct, 2),
+            "buy_krw": val["buy_krw"],
+            "eval_krw": val["eval_krw"],
+            "pnl_krw": val["pnl_krw"],
+            "eval_man": val["eval_man"],
+            "return_pct": val["return_pct"],
         })
 
     for h in holding_details:
@@ -1504,6 +1540,7 @@ def run_stock_report(requested_slot: str = "AUTO"):
     history_list = list(history_map.values())[-14:]
 
     portfolio_snapshot = {
+        "usdkrw": round(float(usdkrw), 2),
         "total_buy_krw": round(total_buy),
         "total_eval_krw": round(total_eval),
         "total_pnl_krw": round(total_pnl),
@@ -1525,6 +1562,7 @@ def run_stock_report(requested_slot: str = "AUTO"):
                 "account_type": h["account_type"],
                 "currency": h["currency"],
                 "quantity": h["quantity"],
+                "unit_price_krw": h["unit_price_krw"],
                 "avg_price_krw": h["avg_price_krw"],
                 "buy_krw": h["buy_krw"],
                 "eval_krw": h["eval_krw"],
@@ -1572,8 +1610,9 @@ def run_stock_report(requested_slot: str = "AUTO"):
         ret_delta_txt = f"(전일비{h['return_delta_pp']:+.2f}%p)" if h.get("return_delta_pp") is not None else ""
         holdings_compact_lines.append(
             f"- {h['ticker']}|{h['account_type']}|{h['status']}|{format_qty(h['quantity'])}주{qty_delta_txt}"
-            f"|평단{h['avg_price_krw']:,}원|비중{h['weight_pct']}%|일간{h['daily_change_pct']:+.2f}%"
-            f"|평가{h['eval_man']}만|누적{h['return_pct']:+.2f}%{ret_delta_txt}|{h['session_tag']}"
+            f"|현재가{h['unit_price_krw']:,}원|평단{h['avg_price_krw']:,}원|총평가{h['eval_krw']:,}원"
+            f"|비중{h['weight_pct']}%|일간{h['daily_change_pct']:+.2f}%"
+            f"|누적{h['return_pct']:+.2f}%{ret_delta_txt}|{h['session_tag']}"
         )
     holdings_compact = "\n".join(holdings_compact_lines)
 

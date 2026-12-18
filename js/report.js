@@ -662,6 +662,94 @@ function formatSignedQtyText(val) {
   return `${num > 0 ? "+" : "-"}${formatStockQty(Math.abs(num))}주`;
 }
 
+function normalizeHoldingMetrics(h, snap) {
+  const safeH = h || {};
+  const safeSnap = snap || {};
+
+  const rawQty = safeH.quantity !== undefined && safeH.quantity !== null && safeH.quantity !== ""
+    ? Number(safeH.quantity)
+    : null;
+  const quantity = rawQty !== null && Number.isFinite(rawQty) ? rawQty : null;
+
+  const rawBuy = safeH.buy_krw !== undefined && safeH.buy_krw !== null ? Number(safeH.buy_krw) : null;
+  let buyKrw = rawBuy !== null && Number.isFinite(rawBuy) ? Math.round(rawBuy) : null;
+
+  const rawAvg = safeH.avg_price_krw !== undefined && safeH.avg_price_krw !== null ? Number(safeH.avg_price_krw) : null;
+  let avgPriceKrw = rawAvg !== null && Number.isFinite(rawAvg) ? Math.round(rawAvg) : null;
+  if (avgPriceKrw === null && buyKrw !== null && quantity !== null && quantity > 0) {
+    avgPriceKrw = Math.round(buyKrw / quantity);
+  }
+  if (buyKrw === null && avgPriceKrw !== null && quantity !== null && quantity > 0) {
+    buyKrw = Math.round(avgPriceKrw * quantity);
+  }
+
+  let evalKrw = null;
+  let isLegacyApprox = false;
+  if (safeH.eval_krw !== undefined && safeH.eval_krw !== null && Number.isFinite(Number(safeH.eval_krw))) {
+    evalKrw = Math.round(Number(safeH.eval_krw));
+  }
+
+  let unitPriceKrw = null;
+  if (safeH.unit_price_krw !== undefined && safeH.unit_price_krw !== null && Number.isFinite(Number(safeH.unit_price_krw))) {
+    unitPriceKrw = Math.round(Number(safeH.unit_price_krw));
+  } else if (safeH.close_price !== undefined && safeH.close_price !== null && Number.isFinite(Number(safeH.close_price))) {
+    const closePrice = Number(safeH.close_price);
+    const isUs = safeH.currency === "USD" || safeH.account_type === "US";
+    const snapFx = safeSnap.usdkrw !== undefined && safeSnap.usdkrw !== null && Number.isFinite(Number(safeSnap.usdkrw))
+      ? Number(safeSnap.usdkrw)
+      : null;
+    if (isUs) {
+      if (snapFx && snapFx > 0) {
+        unitPriceKrw = Math.round(closePrice * snapFx);
+      } else if (evalKrw !== null && quantity !== null && quantity > 0) {
+        unitPriceKrw = Math.round(evalKrw / quantity);
+      }
+    } else {
+      unitPriceKrw = Math.round(closePrice);
+    }
+  } else if (evalKrw !== null && quantity !== null && quantity > 0) {
+    unitPriceKrw = Math.round(evalKrw / quantity);
+  }
+
+  if (evalKrw === null) {
+    if (unitPriceKrw !== null && quantity !== null && quantity > 0) {
+      evalKrw = Math.round(unitPriceKrw * quantity);
+    } else if (safeH.eval_man !== undefined && safeH.eval_man !== null && Number.isFinite(Number(safeH.eval_man))) {
+      evalKrw = Math.round(Number(safeH.eval_man) * 10000);
+      isLegacyApprox = true;
+    }
+  }
+
+  if (unitPriceKrw === null && evalKrw !== null && quantity !== null && quantity > 0 && !isLegacyApprox) {
+    unitPriceKrw = Math.round(evalKrw / quantity);
+  }
+
+  let pnlKrw = null;
+  if (safeH.pnl_krw !== undefined && safeH.pnl_krw !== null && Number.isFinite(Number(safeH.pnl_krw))) {
+    pnlKrw = Math.round(Number(safeH.pnl_krw));
+  } else if (evalKrw !== null && buyKrw !== null) {
+    pnlKrw = evalKrw - buyKrw;
+  }
+
+  let weightPct = null;
+  if (safeH.weight_pct !== undefined && safeH.weight_pct !== null && Number.isFinite(Number(safeH.weight_pct))) {
+    weightPct = Number(safeH.weight_pct);
+  } else if (safeSnap.total_eval_krw && Number(safeSnap.total_eval_krw) > 0 && evalKrw !== null) {
+    weightPct = Number(((evalKrw / Number(safeSnap.total_eval_krw)) * 100).toFixed(1));
+  }
+
+  return {
+    quantity,
+    unitPriceKrw,
+    avgPriceKrw,
+    buyKrw,
+    evalKrw,
+    pnlKrw,
+    weightPct,
+    isLegacyApprox
+  };
+}
+
 function resolveStockDeltaContext(rep, allReports) {
   const snap = (rep && rep.portfolio_snapshot) || {};
   const holdings = Array.isArray(snap.holdings) ? snap.holdings : [];
@@ -669,7 +757,8 @@ function resolveStockDeltaContext(rep, allReports) {
   if (snap.prev_comparison && snap.prev_comparison.has_prev) {
     return {
       comp: snap.prev_comparison,
-      holdings
+      holdings,
+      snap
     };
   }
 
@@ -681,7 +770,7 @@ function resolveStockDeltaContext(rep, allReports) {
   });
 
   if (prevCandidates.length === 0) {
-    return { comp: { has_prev: false }, holdings };
+    return { comp: { has_prev: false }, holdings, snap };
   }
 
   const latestPrevDate = prevCandidates.reduce(
@@ -823,7 +912,8 @@ function resolveStockDeltaContext(rep, allReports) {
       sold_holdings: soldHoldings,
       qty_changed_holdings: qtyChangedHoldings
     },
-    holdings: enrichedHoldings
+    holdings: enrichedHoldings,
+    snap
   };
 }
 
@@ -848,6 +938,7 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
 
   const comp = (deltaCtx && deltaCtx.comp) || {};
   const holdings = (deltaCtx && Array.isArray(deltaCtx.holdings)) ? deltaCtx.holdings : [];
+  const snap = (deltaCtx && deltaCtx.snap) || {};
   if (!comp.has_prev && holdings.length === 0) {
     panelEl.style.display = "none";
     panelEl.innerHTML = "";
@@ -885,24 +976,87 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
     stripItems.push(`<span class="delta-activity-chip is-muted">첫 스냅샷 기준 · 다음 거래일 리포트부터 전일 대비 변동이 자동 표시됩니다</span>`);
   }
 
+  let holdingsEvalSum = 0;
+  let holdingsBuySum = 0;
+  let holdingsPnlSum = 0;
+  let hasAnyEval = false;
+  let hasAnyBuy = false;
+  let hasAnyPnl = false;
+  let hasAnyLegacyApprox = false;
+
   const rowsHtml = [];
   holdings.forEach(h => {
+    const m = normalizeHoldingMetrics(h, snap);
     const acctTag = h.account_type === "US" ? "US" : (h.account_type === "KR_ISA" ? "ISA" : "");
-    const qtyCell = h.quantity !== undefined && h.quantity !== null
-      ? `${formatStockQty(h.quantity)}주${(h.qty_delta !== null && h.qty_delta !== undefined && Math.abs(h.qty_delta) > 1e-6) ? `<div class="delta-sub ${getKrChangeClass(h.qty_delta)}">${escapeHtml(formatSignedQtyText(h.qty_delta))}</div>` : ""}`
+    const weightSub = m.weightPct !== null ? `<div class="delta-sub delta-unit-meta">비중 ${m.weightPct.toFixed(1)}%</div>` : "";
+
+    const qtyCell = m.quantity !== null
+      ? `${formatStockQty(m.quantity)}주${(h.qty_delta !== null && h.qty_delta !== undefined && Math.abs(h.qty_delta) > 1e-6) ? `<div class="delta-sub ${getKrChangeClass(h.qty_delta)}">${escapeHtml(formatSignedQtyText(h.qty_delta))}</div>` : ""}`
       : `<span class="rf-flat">-</span>`;
 
-    const avgCell = h.avg_price_krw
-      ? `${Number(h.avg_price_krw).toLocaleString("ko-KR")}원${(h.avg_price_delta_krw !== null && h.avg_price_delta_krw !== undefined && h.avg_price_delta_krw !== 0) ? `<div class="delta-sub ${getKrChangeClass(h.avg_price_delta_krw)}">${escapeHtml(formatSignedKrw(h.avg_price_delta_krw))}</div>` : ""}`
-      : `<span class="rf-flat">-</span>`;
+    const isUs = h.currency === "USD" || h.account_type === "US";
+    const usdNote = isUs && h.close_price !== undefined && h.close_price !== null && Number.isFinite(Number(h.close_price))
+      ? ` ($${Number(h.close_price).toFixed(2)})`
+      : "";
+    let unitAvgCell = `<span class="rf-flat">-</span>`;
+    if (m.unitPriceKrw !== null || m.avgPriceKrw !== null) {
+      const unitLine = m.unitPriceKrw !== null
+        ? `현재 ${m.unitPriceKrw.toLocaleString("ko-KR")}원<span class="delta-unit-meta">${escapeHtml(usdNote)}</span>`
+        : `<span class="rf-flat">-</span>`;
+      const avgDeltaTxt = (h.avg_price_delta_krw !== null && h.avg_price_delta_krw !== undefined && h.avg_price_delta_krw !== 0)
+        ? ` (${formatSignedKrw(h.avg_price_delta_krw)})`
+        : "";
+      const avgLine = m.avgPriceKrw !== null
+        ? `<div class="delta-sub delta-unit-meta">평단 ${m.avgPriceKrw.toLocaleString("ko-KR")}원${escapeHtml(avgDeltaTxt)}</div>`
+        : "";
+      unitAvgCell = `${unitLine}${avgLine}`;
+    }
 
-    const pnlVal = h.pnl_krw !== undefined && h.pnl_krw !== null ? Number(h.pnl_krw) : null;
-    const pnlDelta = h.pnl_delta_krw !== undefined && h.pnl_delta_krw !== null ? Number(h.pnl_delta_krw) : null;
-    const pnlCell = pnlVal !== null
-      ? `<span class="${getKrChangeClass(pnlVal)}">${escapeHtml(formatSignedKrw(pnlVal))}</span>${pnlDelta !== null ? `<div class="delta-sub ${getKrChangeClass(pnlDelta)}">전일비 ${escapeHtml(formatSignedKrw(pnlDelta))}</div>` : ""}`
-      : (h.eval_delta_krw !== null && h.eval_delta_krw !== undefined
-        ? `<span class="${getKrChangeClass(h.eval_delta_krw)}">평가 ${escapeHtml(formatSignedKrw(h.eval_delta_krw))}</span>`
-        : `<span class="rf-flat">-</span>`);
+    const evalDelta = h.eval_delta_krw !== undefined && h.eval_delta_krw !== null && Number.isFinite(Number(h.eval_delta_krw))
+      ? Math.round(Number(h.eval_delta_krw))
+      : null;
+    if (m.evalKrw !== null) {
+      holdingsEvalSum += m.evalKrw;
+      hasAnyEval = true;
+    }
+    if (m.buyKrw !== null) {
+      holdingsBuySum += m.buyKrw;
+      hasAnyBuy = true;
+    }
+    if (m.pnlKrw !== null) {
+      holdingsPnlSum += m.pnlKrw;
+      hasAnyPnl = true;
+    }
+    if (m.isLegacyApprox) {
+      hasAnyLegacyApprox = true;
+    }
+
+    let evalCell = `<span class="rf-flat">-</span>`;
+    if (m.evalKrw !== null) {
+      const prefix = m.isLegacyApprox ? "약 " : "";
+      const subParts = [];
+      if (evalDelta !== null) {
+        subParts.push(`<div class="delta-sub ${getKrChangeClass(evalDelta)}">전일비 ${escapeHtml(formatSignedKrw(evalDelta))}</div>`);
+      } else if (m.isLegacyApprox) {
+        subParts.push(`<div class="delta-sub delta-unit-meta">만원 단위 스냅샷</div>`);
+      } else if (m.buyKrw !== null) {
+        subParts.push(`<div class="delta-sub delta-unit-meta">매입 ${m.buyKrw.toLocaleString("ko-KR")}원</div>`);
+      }
+      evalCell = `<span class="delta-eval-primary">${prefix}${m.evalKrw.toLocaleString("ko-KR")}원</span>${subParts.join("")}`;
+    }
+
+    const pnlDelta = h.pnl_delta_krw !== undefined && h.pnl_delta_krw !== null && Number.isFinite(Number(h.pnl_delta_krw))
+      ? Math.round(Number(h.pnl_delta_krw))
+      : null;
+    let pnlCell = `<span class="rf-flat">-</span>`;
+    if (m.pnlKrw !== null) {
+      const pnlSub = pnlDelta !== null
+        ? `<div class="delta-sub ${getKrChangeClass(pnlDelta)}">전일비 ${escapeHtml(formatSignedKrw(pnlDelta))}</div>`
+        : (m.buyKrw !== null ? `<div class="delta-sub delta-unit-meta">매입 ${m.buyKrw.toLocaleString("ko-KR")}원</div>` : "");
+      pnlCell = `<span class="${getKrChangeClass(m.pnlKrw)}">${escapeHtml(formatSignedKrw(m.pnlKrw))}</span>${pnlSub}`;
+    } else if (evalDelta !== null) {
+      pnlCell = `<span class="${getKrChangeClass(evalDelta)}">평가 ${escapeHtml(formatSignedKrw(evalDelta))}</span>`;
+    }
 
     const retVal = Number(h.return_pct || 0);
     const retColor = getRelativePctTextColor(retVal, maxAbsPct);
@@ -915,13 +1069,17 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
 
     rowsHtml.push(`
       <tr>
-        <td class="delta-ticker-cell">
-          <span class="delta-ticker-name">${escapeHtml(h.ticker || "")}</span>
-          ${acctTag ? `<span class="delta-acct-tag">${acctTag}</span>` : ""}
+        <td>
+          <div class="delta-ticker-cell">
+            <span class="delta-ticker-name">${escapeHtml(h.ticker || "")}</span>
+            ${acctTag ? `<span class="delta-acct-tag">${acctTag}</span>` : ""}
+          </div>
+          ${weightSub}
         </td>
         <td>${renderDeltaStatusBadge(h.status)}</td>
         <td class="delta-num-cell">${qtyCell}</td>
-        <td class="delta-num-cell">${avgCell}</td>
+        <td class="delta-num-cell">${unitAvgCell}</td>
+        <td class="delta-num-cell">${evalCell}</td>
         <td class="delta-num-cell">${pnlCell}</td>
         <td class="delta-num-cell">${retCell}</td>
       </tr>
@@ -930,27 +1088,69 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
 
   soldList.forEach(s => {
     const prevQtyStr = s.prev_quantity !== null && s.prev_quantity !== undefined ? `0주 <div class="delta-sub rf-down">-${formatStockQty(s.prev_quantity)}주</div>` : `<span class="rf-flat">0주</span>`;
-    const prevAvgStr = s.prev_avg_price_krw ? `<span class="rf-flat">직전 ${Number(s.prev_avg_price_krw).toLocaleString("ko-KR")}원</span>` : `<span class="rf-flat">-</span>`;
+    const prevAvgStr = s.prev_avg_price_krw ? `<span class="rf-flat">직전 평단 ${Number(s.prev_avg_price_krw).toLocaleString("ko-KR")}원</span>` : `<span class="rf-flat">-</span>`;
+    const prevEvalStr = s.prev_eval_krw ? `0원 <div class="delta-sub delta-unit-meta">직전 ${Number(s.prev_eval_krw).toLocaleString("ko-KR")}원</div>` : `<span class="rf-flat">0원</span>`;
     const prevPnlStr = s.prev_pnl_krw !== null && s.prev_pnl_krw !== undefined ? `<span class="rf-flat">직전 ${escapeHtml(formatSignedKrw(s.prev_pnl_krw))}</span>` : `<span class="rf-flat">-</span>`;
     const prevRetStr = s.prev_return_pct !== null && s.prev_return_pct !== undefined ? `<span class="rf-flat">직전 ${Number(s.prev_return_pct) > 0 ? "+" : ""}${Number(s.prev_return_pct).toFixed(2)}%</span>` : `<span class="rf-flat">-</span>`;
     rowsHtml.push(`
       <tr class="is-sold-row">
-        <td class="delta-ticker-cell">
-          <span class="delta-ticker-name">${escapeHtml(s.ticker || "")}</span>
-          ${s.account_type ? `<span class="delta-acct-tag">${s.account_type === "US" ? "US" : "ISA"}</span>` : ""}
+        <td>
+          <div class="delta-ticker-cell">
+            <span class="delta-ticker-name">${escapeHtml(s.ticker || "")}</span>
+            ${s.account_type ? `<span class="delta-acct-tag">${s.account_type === "US" ? "US" : "ISA"}</span>` : ""}
+          </div>
         </td>
         <td>${renderDeltaStatusBadge("SOLD")}</td>
         <td class="delta-num-cell">${prevQtyStr}</td>
         <td class="delta-num-cell">${prevAvgStr}</td>
+        <td class="delta-num-cell">${prevEvalStr}</td>
         <td class="delta-num-cell">${prevPnlStr}</td>
         <td class="delta-num-cell">${prevRetStr}</td>
       </tr>
     `);
   });
 
+  const snapTotalEval = snap.total_eval_krw !== undefined && snap.total_eval_krw !== null ? Math.round(Number(snap.total_eval_krw)) : null;
+  const snapTotalBuy = snap.total_buy_krw !== undefined && snap.total_buy_krw !== null ? Math.round(Number(snap.total_buy_krw)) : null;
+  const snapTotalPnl = snap.total_pnl_krw !== undefined && snap.total_pnl_krw !== null
+    ? Math.round(Number(snap.total_pnl_krw))
+    : (snapTotalEval !== null && snapTotalBuy !== null ? snapTotalEval - snapTotalBuy : null);
+  const totalRet = snap.total_return_pct !== undefined && snap.total_return_pct !== null ? Number(snap.total_return_pct) : null;
+
+  const footEvalVal = hasAnyLegacyApprox && snapTotalEval !== null
+    ? snapTotalEval
+    : (hasAnyEval ? holdingsEvalSum : snapTotalEval);
+  const footEvalSub = hasAnyLegacyApprox && hasAnyEval && snapTotalEval !== null && holdingsEvalSum !== snapTotalEval
+    ? `<div class="delta-sub delta-unit-meta">종목 만원합계 ${holdingsEvalSum.toLocaleString("ko-KR")}원</div>`
+    : (snapTotalBuy !== null ? `<div class="delta-sub delta-unit-meta">총 매입 ${(hasAnyBuy ? holdingsBuySum : snapTotalBuy).toLocaleString("ko-KR")}원</div>` : "");
+  const footEvalCell = footEvalVal !== null
+    ? `<span class="delta-eval-primary">${footEvalVal.toLocaleString("ko-KR")}원</span>${footEvalSub}`
+    : `<span class="rf-flat">-</span>`;
+
+  const footPnlVal = hasAnyPnl ? holdingsPnlSum : snapTotalPnl;
+  const footPnlCell = footPnlVal !== null
+    ? `<span class="${getKrChangeClass(footPnlVal)}">${escapeHtml(formatSignedKrw(footPnlVal))}</span>`
+    : `<span class="rf-flat">-</span>`;
+  const footRetCell = totalRet !== null
+    ? `<span class="${getKrChangeClass(totalRet)}">${totalRet > 0 ? "+" : ""}${totalRet.toFixed(2)}%</span>`
+    : `<span class="rf-flat">-</span>`;
+
+  const footerHtml = holdings.length > 0
+    ? `
+      <tfoot>
+        <tr class="stock-delta-total-row">
+          <td colspan="4">합계 (${holdings.length}종목 · 총 평가금액 기준)</td>
+          <td class="delta-num-cell">${footEvalCell}</td>
+          <td class="delta-num-cell">${footPnlCell}</td>
+          <td class="delta-num-cell">${footRetCell}</td>
+        </tr>
+      </tfoot>
+    `
+    : "";
+
   panelEl.innerHTML = `
     <div class="stock-delta-head">
-      <h3>SNAPSHOT DELTA VS PREVIOUS TRADING DAY (직전 스냅샷 대비 변동)</h3>
+      <h3>PORTFOLIO HOLDINGS &amp; SNAPSHOT DELTA (보유 종목별 총 평가금액 · 전일비)</h3>
       <span class="stock-delta-base">${baseText}</span>
     </div>
     <div class="stock-delta-strip">${stripItems.join("")}</div>
@@ -960,13 +1160,15 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
           <tr>
             <th>종목</th>
             <th>상태</th>
-            <th class="delta-num-cell">보유수량 (변동)</th>
-            <th class="delta-num-cell">평단가 (변동)</th>
+            <th class="delta-num-cell">보유수량</th>
+            <th class="delta-num-cell">1주당 현재가 / 평단</th>
+            <th class="delta-num-cell">총 평가금액 (전일비)</th>
             <th class="delta-num-cell">평가손익 (전일비)</th>
             <th class="delta-num-cell">수익률 (전일비 %p)</th>
           </tr>
         </thead>
         <tbody>${rowsHtml.join("")}</tbody>
+        ${footerHtml}
       </table>
     </div>
   `;
@@ -1113,12 +1315,18 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
     }
   });
 
+  const allocValues = holdings.map(h => {
+    const m = normalizeHoldingMetrics(h, snap);
+    return m.evalKrw !== null ? m.evalKrw : 0;
+  });
+  const totalAllocEval = allocValues.reduce((sum, v) => sum + v, 0);
+
   chartInstances.allocation = new Chart(document.getElementById("chart-allocation"), {
     type: "doughnut",
     data: {
       labels: holdings.map(h => h.ticker),
       datasets: [{
-        data: holdings.map(h => h.eval_man),
+        data: allocValues,
         backgroundColor: holdings.map((_, i) => monochromePalette[i % monochromePalette.length]),
         borderColor: "#000000",
         borderWidth: 2
@@ -1127,7 +1335,18 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { position: "right", labels: { color: "#b4b4b8", font: { size: 11 } } } }
+      plugins: {
+        legend: { position: "right", labels: { color: "#b4b4b8", font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            label(ctx) {
+              const val = Number(ctx.parsed || 0);
+              const pct = totalAllocEval > 0 ? ((val / totalAllocEval) * 100).toFixed(1) : "0.0";
+              return `${ctx.label}: ${Math.round(val).toLocaleString("ko-KR")}원 (${pct}%)`;
+            }
+          }
+        }
+      }
     }
   });
 
