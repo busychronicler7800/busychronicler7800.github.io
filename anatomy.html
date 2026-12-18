@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>3D ANATOMY VIEWER — BUSYCHRONICLER7800</title>
-  <meta name="description" content="Interactive Monochrome 3D Anatomy Muscle Viewer — Three.js + Raycaster + Isolate/Hide." />
+  <title>&lt;anatomical boy&gt; — BUSYCHRONICLER7800</title>
+  <meta name="description" content="<anatomical boy> — Interactive Monochrome 3D Typography Anatomy Sculpture." />
   <meta name="theme-color" content="#000000" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23000000'/%3E%3Crect x='6' y='6' width='52' height='52' fill='none' stroke='%23ffffff' stroke-width='3'/%3E%3Ctext x='32' y='41' text-anchor='middle' fill='%23ffffff' font-family='monospace' font-size='26' font-weight='700'%3EBC%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2s" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=2v" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=10" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -41,7 +41,8 @@
   <main class="av-main">
     <div class="av-status-bar">
       <div class="av-status-left">
-        <span class="av-kicker">ANATOMY LAB // 3D SCULPTURE</span>
+        <span class="av-work-title">&lt;anatomical boy&gt;</span>
+        <span class="av-work-sub">3D TYPOGRAPHY SCULPTURE</span>
       </div>
       <div class="av-status-wrap">
         <div class="av-top-controls" role="group" aria-label="렌더링 모드, 표기 방식 및 컬러 제어">
@@ -56,10 +57,12 @@
           </div>
           <span class="av-top-sep" aria-hidden="true"></span>
           <button type="button" class="btn-outline av-top-btn" id="btn-av-color">COLOR : OFF</button>
+          <span class="av-top-sep" aria-hidden="true"></span>
+          <button type="button" class="btn-outline av-top-btn" id="btn-av-panel-toggle" aria-expanded="false">INDEX</button>
         </div>
-        <span class="av-status-chip" id="av-model-status">INITIALIZING...</span>
-        <span class="av-status-chip" id="av-db-status">DB: CHECKING</span>
-        <span class="av-status-chip" id="av-mesh-counter">MESHES : 0</span>
+        <span class="av-status-chip is-quiet" id="av-model-status">INITIALIZING...</span>
+        <span class="av-status-chip is-quiet" id="av-db-status">DB: CHECKING</span>
+        <span class="av-status-chip is-quiet" id="av-mesh-counter">MESHES : 0</span>
       </div>
     </div>
 
@@ -70,8 +73,8 @@
 
         <div class="av-hud-top" aria-hidden="true">
           <div class="av-meta-top">
-            <span>3D TYPOGRAPHY SCULPTURE // RAYCASTER INSPECTOR</span>
-            <span id="av-tone-badge">MODE : TYPO (한글) · COLOR : OFF</span>
+            <span>&lt;anatomical boy&gt; // INTERACTIVE STUDY</span>
+            <span id="av-tone-badge">TYPO (한글) · MONO</span>
           </div>
 
           <div class="av-telemetry" id="av-telemetry">
@@ -87,7 +90,7 @@
             <button type="button" class="btn-outline" id="btn-av-wireframe">WIREFRAME : OFF</button>
             <button type="button" class="btn-outline" id="btn-av-autorotate">ROTATE : OFF</button>
           </div>
-          <div class="av-hint">DRAG : ROTATE · RIGHT-DRAG : PAN · SCROLL : ZOOM · CLICK MESH : HIGHLIGHT</div>
+          <div class="av-hint">DRAG : ROTATE · RIGHT-DRAG : PAN · SCROLL : ZOOM · CLICK MESH : INSPECT</div>
         </div>
 
         <!-- NON-ADMIN / LICENSE PROTECTION OVERLAY -->
@@ -106,11 +109,17 @@
         </div>
       </section>
 
-      <!-- INFO PANEL (DESKTOP RIGHT SIDEBAR / MOBILE STACKED PANEL) -->
+      <div class="av-sheet-backdrop" id="av-sheet-backdrop" aria-hidden="true"></div>
+
+      <!-- INFO PANEL (DESKTOP SLIDE-IN DRAWER / MOBILE BOTTOM SHEET) -->
       <aside class="av-panel" aria-label="근육 상세 정보 패널">
+        <div class="av-sheet-handle" aria-hidden="true"><span></span></div>
         <div class="av-panel-head">
           <span class="av-kicker">MUSCLE SPEC // 26 CORE MUSCLES</span>
-          <span class="av-hidden-badge" id="av-hidden-badge">HIDDEN 0</span>
+          <div class="av-panel-head-right">
+            <span class="av-hidden-badge" id="av-hidden-badge">HIDDEN 0</span>
+            <button type="button" class="av-panel-close" id="btn-av-panel-close" aria-label="패널 닫기">✕</button>
+          </div>
         </div>
 
         <div class="av-picker">
@@ -178,6 +187,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/anatomy_viewer.js?v=15"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=16"></script>
 </body>
 </html>

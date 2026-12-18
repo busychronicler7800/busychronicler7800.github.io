@@ -33,7 +33,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="styles.css?v=2v" />
   <link rel="stylesheet" href="anatomy_panel.css?v=1" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=8" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=10" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -74,7 +74,8 @@
       <div class="av-embedded-wrap">
         <div class="av-status-bar">
           <div class="av-status-left">
-            <span class="av-kicker">ANATOMY LAB // 3D SCULPTURE</span>
+            <span class="av-work-title">&lt;anatomical boy&gt;</span>
+            <span class="av-work-sub">3D TYPOGRAPHY SCULPTURE</span>
           </div>
           <div class="av-status-wrap">
             <div class="av-top-controls" role="group" aria-label="렌더링 모드, 표기 방식 및 컬러 제어">
@@ -89,10 +90,12 @@
               </div>
               <span class="av-top-sep" aria-hidden="true"></span>
               <button type="button" class="btn-outline av-top-btn" id="btn-av-color">COLOR : OFF</button>
+              <span class="av-top-sep" aria-hidden="true"></span>
+              <button type="button" class="btn-outline av-top-btn" id="btn-av-panel-toggle" aria-expanded="false">INDEX</button>
             </div>
-            <span class="av-status-chip" id="av-model-status">INITIALIZING...</span>
-            <span class="av-status-chip" id="av-db-status">DB: CHECKING</span>
-            <span class="av-status-chip" id="av-mesh-counter">MESHES : 0</span>
+            <span class="av-status-chip is-quiet" id="av-model-status">INITIALIZING...</span>
+            <span class="av-status-chip is-quiet" id="av-db-status">DB: CHECKING</span>
+            <span class="av-status-chip is-quiet" id="av-mesh-counter">MESHES : 0</span>
             <a class="btn-sm" href="anatomy.html" style="text-decoration:none;">FULLSCREEN ↗</a>
           </div>
         </div>
@@ -103,8 +106,8 @@
 
             <div class="av-hud-top" aria-hidden="true">
               <div class="av-meta-top">
-                <span>3D TYPOGRAPHY SCULPTURE // RAYCASTER INSPECTOR</span>
-                <span id="av-tone-badge">MODE : TYPO (한글) · COLOR : OFF</span>
+                <span>&lt;anatomical boy&gt; // INTERACTIVE STUDY</span>
+                <span id="av-tone-badge">TYPO (한글) · MONO</span>
               </div>
 
               <div class="av-telemetry" id="av-telemetry">
@@ -120,14 +123,20 @@
                 <button type="button" class="btn-outline" id="btn-av-wireframe">WIREFRAME : OFF</button>
                 <button type="button" class="btn-outline" id="btn-av-autorotate">ROTATE : OFF</button>
               </div>
-              <div class="av-hint">DRAG : ROTATE · RIGHT-DRAG : PAN · SCROLL : ZOOM · CLICK MESH : HIGHLIGHT</div>
+              <div class="av-hint">DRAG : ROTATE · RIGHT-DRAG : PAN · SCROLL : ZOOM · CLICK MESH : INSPECT</div>
             </div>
           </section>
 
+          <div class="av-sheet-backdrop" id="av-sheet-backdrop" aria-hidden="true"></div>
+
           <aside class="av-panel" aria-label="근육 상세 정보 패널">
+            <div class="av-sheet-handle" aria-hidden="true"><span></span></div>
             <div class="av-panel-head">
               <span class="av-kicker">MUSCLE SPEC // 26 CORE MUSCLES</span>
-              <span class="av-hidden-badge" id="av-hidden-badge">HIDDEN 0</span>
+              <div class="av-panel-head-right">
+                <span class="av-hidden-badge" id="av-hidden-badge">HIDDEN 0</span>
+                <button type="button" class="av-panel-close" id="btn-av-panel-close" aria-label="패널 닫기">✕</button>
+              </div>
             </div>
 
             <div class="av-picker">
@@ -993,6 +1002,6 @@
   <script src="js/footprints.js?v=2k"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=15"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=16"></script>
 </body>
 </html>

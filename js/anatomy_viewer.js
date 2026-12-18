@@ -183,6 +183,7 @@ const state = {
   renderMode: "typo",    // "typo" (row-ordered micro-typography) | "mesh"
   scriptMode: "ko",      // "ko" (한글) | "hanja" (한자어) | "eng" (ENG) | "ascii" (ASCII)
   colorEnabled: false,   // false (default strict monochrome) | true
+  panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
   atlasInfo: null,       // { texture, gridSize, charMap }
   mergedPoints: null,    // single draw-call THREE.Points
   mergedOccMesh: null,   // single draw-call depth occlusion mesh
@@ -245,17 +246,22 @@ if (hostEl) {
   const btnReset = document.getElementById("btn-av-reset");
   const btnWireframe = document.getElementById("btn-av-wireframe");
   const btnAutoRotate = document.getElementById("btn-av-autorotate");
+  const btnPanelToggle = document.getElementById("btn-av-panel-toggle");
+  const btnPanelClose = document.getElementById("btn-av-panel-close");
+  const sheetBackdropEl = document.getElementById("av-sheet-backdrop");
+  const panelEl = layoutEl ? layoutEl.querySelector(".av-panel") : null;
 
   // =========================================================
-  // THREE.JS SCENE SETUP (PURE #000000 SCULPTURE STAGE)
+  // THREE.JS SCENE SETUP (GALLERY SPOTLIGHT STAGE)
   // =========================================================
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x000000);
+  scene.background = null;
 
   const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 100);
   camera.position.copy(state.defaultCamPos);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+  renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
@@ -278,8 +284,10 @@ if (hostEl) {
     state.camAnim = null;
   });
 
-  const gridHelper = new THREE.GridHelper(4, 16, 0x16161a, 0x0b0b0e);
+  const gridHelper = new THREE.GridHelper(3.8, 16, 0x15151a, 0x0b0b0e);
   gridHelper.position.y = 0;
+  gridHelper.material.transparent = true;
+  gridHelper.material.opacity = 0.26;
   scene.add(gridHelper);
 
   // Original picking meshes live in modelRoot (layer 1 in TYPO mode); single merged glyph & occlusion objects live in pointsRoot (layer 0).
@@ -1301,22 +1309,24 @@ if (hostEl) {
           vIsBone = aMeshMeta.y;
 
           float dist = max(0.08, -mvPosition.z);
-          float angleShrink = mix(0.74, 1.0, smoothstep(0.06, 0.45, ndotv));
+          float angleShrink = mix(0.76, 1.0, smoothstep(0.04, 0.42, ndotv));
           float ptSize = clamp((uWorldSize * angleShrink * uProjectionScale * uDpr) / dist, 1.35 * uDpr, 20.0 * uDpr);
-          gl_PointSize = (ndotv < 0.04) ? 0.0 : ptSize;
+          gl_PointSize = (ndotv < 0.015) ? 0.0 : ptSize;
 
-          // Balanced softbox studio lighting (clear form & readable shadows, zero black crush)
-          vec3 keyDir = normalize(vec3(-0.36, 0.48, 0.80));
-          vec3 fillDir = normalize(vec3(0.58, 0.16, 0.65));
+          // Museum overhead spotlight + softbox fill + silky rim halo
+          vec3 keyDir = normalize(vec3(-0.28, 0.60, 0.75));
+          vec3 fillDir = normalize(vec3(0.60, 0.12, 0.60));
 
           float lambert = max(dot(N, keyDir), 0.0);
           float wrapKey = clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0);
-          float diff = mix(lambert, wrapKey * wrapKey, 0.58);
-          float fill = max(dot(N, fillDir), 0.0) * 0.28;
-          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.6);
+          float diff = mix(lambert, wrapKey * wrapKey, 0.62);
+          float fill = max(dot(N, fillDir), 0.0) * 0.30;
+          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.3);
+          float hemi = mix(0.86, 1.08, smoothstep(0.05, 1.55, position.y));
 
+          float rawShade = clamp((0.18 + diff * 0.62 + fill + rim * 0.18) * hemi, 0.0, 1.0);
           vRim = rim;
-          vShade = pow(clamp(0.16 + diff * 0.68 + fill + rim * 0.14, 0.0, 1.0), 0.96);
+          vShade = mix(rawShade, smoothstep(0.0, 1.0, rawShade), 0.42);
         }
       `,
       fragmentShader: `
@@ -1334,7 +1344,7 @@ if (hostEl) {
         varying float vFacing;
 
         void main() {
-          float edgeFade = smoothstep(0.05, 0.30, vFacing);
+          float edgeFade = smoothstep(0.02, 0.24, vFacing);
           if (edgeFade <= 0.005) discard;
 
           float charIdx = vCharIdx.x;
@@ -1390,24 +1400,25 @@ if (hostEl) {
               alpha = glyph * edgeFade * mix(0.62, 0.96, smoothstep(0.0, 0.72, vShade));
             }
           } else {
-            // Balanced studio monochrome (clean soft shadows + readable silver highlights across skull & body)
+            // Refined alabaster-silver gallery monochrome
+            vec3 galleryTone = vec3(0.97, 0.98, 1.0);
             if (isSelected > 0.5) {
-              float selLum = mix(0.36, 0.98, clamp(vShade * 1.08 + vRim * 0.24, 0.0, 1.0));
-              outCol = vec3(selLum);
-              alpha = glyph * edgeFade * mix(0.76, 1.0, vShade);
+              float selLum = mix(0.38, 0.98, clamp(vShade * 1.06 + vRim * 0.24, 0.0, 1.0));
+              outCol = galleryTone * selLum;
+              alpha = glyph * edgeFade * mix(0.78, 1.0, vShade);
             } else if (isHovered > 0.5) {
-              outCol = vec3(mix(0.32, 0.90, vShade));
+              outCol = galleryTone * mix(0.34, 0.90, vShade);
               alpha = glyph * edgeFade * mix(0.72, 0.98, vShade);
             } else if (vIsBone > 0.5) {
-              float bMin = isDimmed > 0.5 ? 0.09 : 0.24;
-              float bMax = isDimmed > 0.5 ? 0.26 : 0.74;
-              outCol = vec3(mix(bMin, bMax, vShade));
-              alpha = glyph * edgeFade * mix(isDimmed > 0.5 ? 0.28 : 0.58, isDimmed > 0.5 ? 0.60 : 0.92, smoothstep(0.0, 0.72, vShade));
+              float bMin = isDimmed > 0.5 ? 0.10 : 0.26;
+              float bMax = isDimmed > 0.5 ? 0.28 : 0.76;
+              outCol = galleryTone * mix(bMin, bMax, vShade);
+              alpha = glyph * edgeFade * mix(isDimmed > 0.5 ? 0.28 : 0.60, isDimmed > 0.5 ? 0.60 : 0.94, smoothstep(0.0, 0.72, vShade));
             } else if (isDimmed > 0.5) {
-              outCol = vec3(mix(0.10, 0.30, vShade));
+              outCol = galleryTone * mix(0.11, 0.32, vShade);
               alpha = glyph * edgeFade * mix(0.30, 0.64, vShade);
             } else {
-              outCol = vec3(mix(0.26, 0.82, vShade));
+              outCol = galleryTone * mix(0.28, 0.84, vShade);
               alpha = glyph * edgeFade * mix(0.62, 0.96, smoothstep(0.0, 0.72, vShade));
             }
           }
@@ -1965,7 +1976,7 @@ if (hostEl) {
     }
     if (toneBadgeEl) {
       const modeDesc = isTypo ? `TYPO (${SCRIPT_LABEL_MAP[state.scriptMode] || "한글"})` : "MESH";
-      toneBadgeEl.textContent = `MODE : ${modeDesc} · COLOR : ${isColor ? "ON" : "OFF"}`;
+      toneBadgeEl.textContent = `${modeDesc} · ${isColor ? "COLOR" : "MONO"}`;
     }
     if (btnIsolate) {
       btnIsolate.disabled = !hasSel;
@@ -1989,6 +2000,18 @@ if (hostEl) {
     }
   }
 
+  function setPanelOpen(open) {
+    state.panelOpen = Boolean(open);
+    if (layoutEl) {
+      layoutEl.classList.toggle("panel-open", state.panelOpen);
+    }
+    if (btnPanelToggle) {
+      btnPanelToggle.classList.toggle("active", state.panelOpen);
+      btnPanelToggle.setAttribute("aria-expanded", state.panelOpen ? "true" : "false");
+    }
+    resizeRenderer();
+  }
+
   function selectMesh(mesh, { focus = true, scrollMobile = false } = {}) {
     state.selectedMesh = mesh || null;
     if (!mesh) {
@@ -2005,11 +2028,8 @@ if (hostEl) {
     renderMeshChips(searchEl ? searchEl.value : "");
     renderDetailPanel(true);
 
-    if (mesh && scrollMobile && window.innerWidth <= 860 && detailBodyEl) {
-      const panelEl = detailBodyEl.closest(".av-panel");
-      if (panelEl) {
-        panelEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
+    if (mesh) {
+      setPanelOpen(true);
     }
   }
 
@@ -2036,6 +2056,7 @@ if (hostEl) {
     state.hiddenMeshes.clear();
     state.isIsolated = false;
     state.wireframe = false;
+    setPanelOpen(false);
     fitCameraToModel(true);
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
@@ -2274,6 +2295,9 @@ if (hostEl) {
     const hit = raycastFromEvent(ev);
     if (hit) {
       selectMesh(hit, { focus: true, scrollMobile: true });
+    } else if (state.selectedMesh || state.panelOpen) {
+      selectMesh(null, { focus: false, scrollMobile: false });
+      setPanelOpen(false);
     }
   });
 
@@ -2355,6 +2379,32 @@ if (hostEl) {
   if (btnIsolate) btnIsolate.addEventListener("click", toggleIsolate);
   if (btnHide) btnHide.addEventListener("click", hideSelectedMesh);
   if (btnReset) btnReset.addEventListener("click", resetViewer);
+  if (btnPanelToggle) {
+    btnPanelToggle.addEventListener("click", () => {
+      setPanelOpen(!state.panelOpen);
+    });
+  }
+  if (btnPanelClose) {
+    btnPanelClose.addEventListener("click", () => {
+      selectMesh(null, { focus: false, scrollMobile: false });
+      setPanelOpen(false);
+    });
+  }
+  if (sheetBackdropEl) {
+    sheetBackdropEl.addEventListener("click", () => {
+      selectMesh(null, { focus: false, scrollMobile: false });
+      setPanelOpen(false);
+    });
+  }
+  if (panelEl) {
+    panelEl.addEventListener("transitionend", resizeRenderer);
+  }
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && state.panelOpen) {
+      selectMesh(null, { focus: false, scrollMobile: false });
+      setPanelOpen(false);
+    }
+  });
   if (btnWireframe) {
     btnWireframe.addEventListener("click", () => {
       state.wireframe = !state.wireframe;
