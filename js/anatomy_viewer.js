@@ -17,8 +17,6 @@ const LOCAL_DEV_MODEL_URL = "assets/models/anatomy.glb";
 const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/gltf/";
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
-const ASCII_GLYPHS = [" ", ".", ":", "-", "=", "+", "*", "#", "%", "@"];
-
 const sb =
   window.__bcSupabase ||
   (typeof window.supabase !== "undefined" && window.supabase.createClient
@@ -88,15 +86,22 @@ const state = {
   isIsolated: false,
   wireframe: false,
   autoRotate: false,
-  renderMode: "ascii",   // "ascii" (default) | "mesh"
+  renderMode: "typo",    // "typo" (default 3D surface typography) | "mesh"
   colorEnabled: false,   // false (default strict monochrome) | true
   loadedSourceKey: null,
-  camAnim: null,         // { pos: Vector3, target: Vector3 }
+  camAnim: null,
   defaultCamPos: new THREE.Vector3(0, 1.35, 3.2),
   defaultTarget: new THREE.Vector3(0, 1.05, 0),
 };
 
-const monoTextureCache = new Map();
+const textTextureCache = new Map();
+const fallbackWhiteTex = (() => {
+  const data = new Uint8Array([255, 255, 255, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+})();
 
 const hostEl = document.getElementById("av-canvas-host");
 if (hostEl) {
@@ -128,7 +133,7 @@ if (hostEl) {
   const signinPasswordEl = document.getElementById("av-signin-password");
   const signoutBtnEl = document.getElementById("btn-av-signout");
 
-  const btnModeAscii = document.getElementById("btn-av-mode-ascii");
+  const btnModeTypo = document.getElementById("btn-av-mode-typo");
   const btnModeMesh = document.getElementById("btn-av-mode-mesh");
   const btnColor = document.getElementById("btn-av-color");
   const btnIsolate = document.getElementById("btn-av-isolate");
@@ -138,25 +143,26 @@ if (hostEl) {
   const btnAutoRotate = document.getElementById("btn-av-autorotate");
 
   // =========================================================
-  // THREE.JS SCENE + GPU POST-PROCESSING ASCII SHADER
+  // THREE.JS SCENE SETUP (CRISP MONOCHROME STUDIO LIGHTING)
   // =========================================================
   const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
 
   const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 100);
   camera.position.copy(state.defaultCamPos);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
-  renderer.setClearColor(0x000000, 0);
+  renderer.toneMapping = THREE.NoToneMapping;
   hostEl.appendChild(renderer.domElement);
+
+  const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.07;
-  controls.minDistance = 0.55;
+  controls.minDistance = 0.4;
   controls.maxDistance = 10;
   controls.target.copy(state.defaultTarget);
   controls.update();
@@ -165,22 +171,7 @@ if (hostEl) {
     state.camAnim = null;
   });
 
-  // High-contrast studio lighting for crisp ASCII shading
-  scene.add(new THREE.AmbientLight(0xd4d4d8, 0.55));
-
-  const keyLight = new THREE.DirectionalLight(0xffffff, 1.75);
-  keyLight.position.set(2.4, 4.0, 3.2);
-  scene.add(keyLight);
-
-  const rimLight = new THREE.DirectionalLight(0xd4d4d8, 1.05);
-  rimLight.position.set(-2.8, 2.5, -2.5);
-  scene.add(rimLight);
-
-  const fillLight = new THREE.DirectionalLight(0x71717a, 0.42);
-  fillLight.position.set(0, -1.8, 2.2);
-  scene.add(fillLight);
-
-  const gridHelper = new THREE.GridHelper(4, 16, 0x262626, 0x121214);
+  const gridHelper = new THREE.GridHelper(4, 16, 0x222228, 0x101014);
   gridHelper.position.y = 0;
   scene.add(gridHelper);
 
@@ -195,112 +186,6 @@ if (hostEl) {
   dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
-
-  function buildAsciiGlyphAtlas() {
-    const count = ASCII_GLYPHS.length;
-    const cellPx = 64;
-    const canvas = document.createElement("canvas");
-    canvas.width = count * cellPx;
-    canvas.height = cellPx;
-    const ctx = canvas.getContext("2d");
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `700 ${Math.floor(cellPx * 0.78)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    ASCII_GLYPHS.forEach((ch, idx) => {
-      if (ch.trim()) {
-        ctx.fillText(ch, idx * cellPx + cellPx * 0.5, cellPx * 0.53);
-      }
-    });
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.generateMipmaps = false;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  const asciiAtlasTex = buildAsciiGlyphAtlas();
-  let rtTarget = new THREE.WebGLRenderTarget(640, 480, {
-    minFilter: THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
-    format: THREE.RGBAFormat,
-  });
-
-  const postUniforms = {
-    tDiffuse: { value: rtTarget.texture },
-    tAtlas: { value: asciiAtlasTex },
-    uResolution: { value: new THREE.Vector2(640, 480) },
-    uCellSize: { value: 8.0 },
-    uCharCount: { value: ASCII_GLYPHS.length },
-    uColorEnabled: { value: 0.0 },
-  };
-
-  const postMaterial = new THREE.ShaderMaterial({
-    uniforms: postUniforms,
-    depthTest: false,
-    depthWrite: false,
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = vec4(position.xy, 0.0, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform sampler2D tDiffuse;
-      uniform sampler2D tAtlas;
-      uniform vec2 uResolution;
-      uniform float uCellSize;
-      uniform float uCharCount;
-      uniform float uColorEnabled;
-      varying vec2 vUv;
-
-      void main() {
-        vec2 pixel = vUv * uResolution;
-        vec2 cellCoord = floor(pixel / uCellSize);
-        vec2 cellLocal = fract(pixel / uCellSize);
-        vec2 cellCenterUv = (cellCoord + 0.5) * uCellSize / uResolution;
-
-        vec4 sceneCol = texture2D(tDiffuse, clamp(cellCenterUv, 0.0, 1.0));
-        if (sceneCol.a < 0.05) {
-          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-          return;
-        }
-
-        // Convert linear render target color to perceptual sRGB for ASCII luminance
-        vec3 srgb = pow(max(sceneCol.rgb, 0.0), vec3(1.0 / 2.2));
-        float lum = dot(srgb, vec3(0.299, 0.587, 0.114));
-        float shaped = clamp(pow(lum, 0.85) * 1.12, 0.0, 1.0);
-
-        // Always pick a visible glyph (>=1) inside the silhouette so edges stay crisp
-        float charIdx = floor(1.0 + shaped * (uCharCount - 2.0) + 0.5);
-        charIdx = clamp(charIdx, 1.0, uCharCount - 1.0);
-
-        vec2 atlasUv = vec2((charIdx + cellLocal.x) / uCharCount, cellLocal.y);
-        float glyphAlpha = texture2D(tAtlas, atlasUv).a;
-
-        vec3 inkColor;
-        if (uColorEnabled > 0.5) {
-          inkColor = clamp(srgb * 1.32 + 0.06, 0.0, 1.0);
-        } else {
-          // Strict monochrome: bright pure #FFFFFF for selected/highlit muscles, dim slate-gray for non-selected
-          float isHighlight = smoothstep(0.78, 0.94, lum);
-          float grayVal = mix(0.22 + shaped * 0.52, 1.0, isHighlight);
-          inkColor = vec3(grayVal);
-        }
-
-        gl_FragColor = vec4(inkColor * glyphAlpha, 1.0);
-      }
-    `,
-  });
-
-  const postScene = new THREE.Scene();
-  const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMaterial));
 
   // =========================================================
   // UTILITIES & SUPABASE READ-ONLY HOOK
@@ -322,6 +207,245 @@ if (hostEl) {
     return Boolean(state.user && state.user.email === ADMIN_EMAIL);
   }
 
+  const NON_MUSCLE_RE =
+    /(cartilage|ligament|tract|eye|teeth|skull|cranium|mandible|clavicle|scapula|sternum|humerus|radius|ulna|femur|tibia|fibula|patella|pelvis|sacrum|coccyx|ischium|rib|carpal|tarsal|phalan|calcaneus|talus|cubo|navicular|cuneiform|capitate|hamate|lunate|pisiform|scaphoid|trapezium|trapezoid|triquetral|metacarpal|metatarsal|^c[1-7]$|^t\d+$|^l[1-5]$)/i;
+
+  function isBoneOrNonMuscle(meshName, origMatName) {
+    const matLow = String(origMatName || "").toLowerCase();
+    if (matLow.includes("skeleton") || matLow.includes("eyeball")) return true;
+    return NON_MUSCLE_RE.test(String(meshName || ""));
+  }
+
+  function getSurfaceLabelForMesh(meshName) {
+    const rec = findMuscleRecord(meshName);
+    if (rec) {
+      const en = String(rec.name_en || meshName.replace(/_/g, " ")).toUpperCase();
+      const ko = String(rec.name_ko || "").trim();
+      return ko ? `${en} · ${ko}` : en;
+    }
+    return String(meshName || "MUSCLE").replace(/_/g, " ").trim().toUpperCase();
+  }
+
+  // =========================================================
+  // 3D SURFACE TYPOGRAPHY TEXTURE + TRIPLANAR SHADER
+  // =========================================================
+  function getMuscleTextTexture(labelText) {
+    const key = String(labelText || "MUSCLE");
+    if (textTextureCache.has(key)) {
+      return textTextureCache.get(key);
+    }
+
+    const W = 512;
+    const H = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+
+    const rows = 5;
+    const rowH = H / rows;
+    const fontSize = 27;
+    ctx.font = `700 ${fontSize}px "Noto Sans KR", "Helvetica Neue", Consolas, monospace`;
+    ctx.fillStyle = "#ffffff";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+
+    const phrase = `${key}   ·   `;
+    const phraseW = Math.max(40, ctx.measureText(phrase).width);
+
+    for (let r = 0; r < rows; r++) {
+      const y = (r + 0.5) * rowH;
+      const offset = ((r * 0.37) % 1) * phraseW;
+      let x = -offset;
+      while (x < W + phraseW) {
+        ctx.fillText(phrase, x, y);
+        x += phraseW;
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = maxAnisotropy;
+    tex.needsUpdate = true;
+
+    textTextureCache.set(key, tex);
+    return tex;
+  }
+
+  function createSurfaceTypoMaterial(mesh, origMat) {
+    const origMap = origMat && origMat.map ? origMat.map : null;
+    const origColor = origMat && origMat.color ? origMat.color.clone() : new THREE.Color(0xb8bcc4);
+    const isBone = isBoneOrNonMuscle(mesh.name, origMat ? origMat.name : "");
+    const label = isBone ? "" : getSurfaceLabelForMesh(mesh.name);
+    const textTex = isBone ? fallbackWhiteTex : getMuscleTextTexture(label);
+
+    const uniforms = {
+      uTextTex: { value: textTex },
+      uOrigTex: { value: origMap || fallbackWhiteTex },
+      uHasOrigTex: { value: origMap ? 1.0 : 0.0 },
+      uOrigColor: { value: origColor },
+      uIsBone: { value: isBone ? 1.0 : 0.0 },
+      uShowTypo: { value: state.renderMode === "typo" ? 1.0 : 0.0 },
+      uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
+      uSelected: { value: 0.0 },
+      uHovered: { value: 0.0 },
+      uDimmed: { value: 0.0 },
+      uTextScale: { value: 9.2 },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms,
+      wireframe: state.wireframe,
+      vertexShader: `
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        varying vec2 vUv;
+
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uTextTex;
+        uniform sampler2D uOrigTex;
+        uniform float uHasOrigTex;
+        uniform vec3 uOrigColor;
+        uniform float uIsBone;
+        uniform float uShowTypo;
+        uniform float uColorEnabled;
+        uniform float uSelected;
+        uniform float uHovered;
+        uniform float uDimmed;
+        uniform float uTextScale;
+
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        varying vec2 vUv;
+
+        float sampleTriplanarText(vec3 p, vec3 n) {
+          vec3 an = abs(n);
+          vec3 w = pow(an, vec3(6.0));
+          w /= max(w.x + w.y + w.z, 0.0001);
+
+          // Flip horizontal axis on back/left faces so text reads left-to-right from every angle
+          float sx = n.z < 0.0 ? -p.x : p.x;
+          float sz = n.x < 0.0 ? p.z : -p.z;
+
+          vec2 aspect = vec2(0.5, 1.0);
+          vec2 uvZ = vec2(sx, p.y) * uTextScale * aspect;
+          vec2 uvX = vec2(sz, p.y) * uTextScale * aspect;
+          vec2 uvY = vec2(p.x, p.z) * uTextScale * aspect;
+
+          float tz = texture2D(uTextTex, uvZ).r;
+          float tx = texture2D(uTextTex, uvX).r;
+          float ty = texture2D(uTextTex, uvY).r;
+
+          return tz * w.z + tx * w.x + ty * w.y;
+        }
+
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+
+          // Crisp 3-point monochrome studio lighting
+          vec3 keyDir = normalize(vec3(0.48, 0.72, 0.86));
+          vec3 fillDir = normalize(vec3(-0.72, 0.12, 0.56));
+          vec3 backDir = normalize(vec3(-0.25, 0.55, -0.82));
+
+          float keyDiff = dot(N, keyDir) * 0.5 + 0.5;
+          keyDiff = pow(keyDiff, 1.35);
+          float fillDiff = max(dot(N, fillDir), 0.0) * 0.34;
+          float backDiff = max(dot(N, backDir), 0.0) * 0.28;
+
+          vec3 H = normalize(keyDir + V);
+          float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.26;
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+
+          float lightScalar = 0.28 + keyDiff * 0.76 + fillDiff + backDiff;
+
+          float textMask = 0.0;
+          if (uShowTypo > 0.5 && uIsBone < 0.5) {
+            textMask = smoothstep(0.18, 0.72, sampleTriplanarText(vWorldPos, N));
+          }
+
+          vec3 finalCol;
+
+          if (uColorEnabled > 0.5) {
+            vec3 texRgb = uHasOrigTex > 0.5 ? texture2D(uOrigTex, vUv).rgb : uOrigColor;
+            vec3 baseColor = texRgb * lightScalar + vec3(spec);
+
+            if (uSelected > 0.5) {
+              baseColor = texRgb * (lightScalar * 1.18) + vec3(spec * 1.2) + vec3(0.28 * fresnel);
+              if (uShowTypo > 0.5 && uIsBone < 0.5) {
+                baseColor = mix(baseColor, vec3(1.0), textMask * 0.82);
+              }
+            } else {
+              if (uDimmed > 0.5) {
+                baseColor *= 0.45;
+              }
+              if (uHovered > 0.5) {
+                baseColor = baseColor * 1.16 + vec3(0.16 * fresnel);
+              }
+              if (uShowTypo > 0.5 && uIsBone < 0.5) {
+                float textMix = uHovered > 0.5 ? 0.65 : (uDimmed > 0.5 ? 0.32 : 0.48);
+                baseColor = mix(baseColor, vec3(0.95), textMask * textMix);
+              }
+            }
+            finalCol = clamp(baseColor, 0.0, 1.0);
+          } else {
+            // Strict monochrome (COLOR : OFF) — ZERO color tint
+            if (uIsBone > 0.5) {
+              float boneBase = uSelected > 0.5 ? 0.42 : (uDimmed > 0.5 ? 0.08 : 0.14);
+              float boneRim = uSelected > 0.5 ? 0.42 : 0.16;
+              float v = boneBase * lightScalar + spec * 0.45 + boneRim * fresnel;
+              finalCol = vec3(clamp(v, 0.0, 1.0));
+            } else if (uSelected > 0.5) {
+              float surf = clamp(0.38 * lightScalar + spec * 0.9, 0.18, 0.62);
+              float rim = 0.52 * fresnel;
+              vec3 surfCol = vec3(surf + rim);
+              vec3 textCol = vec3(1.0);
+              finalCol = mix(surfCol, textCol, textMask * 0.96);
+            } else if (uHovered > 0.5) {
+              float surf = clamp(0.28 * lightScalar + spec * 0.6 + 0.28 * fresnel, 0.10, 0.52);
+              finalCol = mix(vec3(surf), vec3(0.96), textMask * 0.85);
+            } else {
+              float surfTone = uDimmed > 0.5 ? 0.11 : 0.20;
+              float textBrightness = uDimmed > 0.5 ? (0.34 * lightScalar) : clamp(0.76 * lightScalar + 0.14, 0.32, 0.88);
+              float surf = clamp(surfTone * lightScalar + spec * 0.35 + 0.15 * fresnel, 0.04, 0.42);
+              finalCol = mix(vec3(surf), vec3(textBrightness), textMask * (uDimmed > 0.5 ? 0.55 : 0.80));
+            }
+          }
+
+          gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), 1.0);
+        }
+      `,
+    });
+
+    return { mat, isBone };
+  }
+
+  function refreshMuscleSurfaceLabels() {
+    for (const mesh of state.meshes) {
+      if (mesh.userData.isBone) continue;
+      const label = getSurfaceLabelForMesh(mesh.name);
+      if (mesh.userData.surfaceLabel !== label) {
+        mesh.userData.surfaceLabel = label;
+        mesh.material.uniforms.uTextTex.value = getMuscleTextTexture(label);
+      }
+    }
+  }
+
   async function loadMuscleDatabase() {
     if (sb) {
       try {
@@ -337,6 +461,7 @@ if (hostEl) {
             dbStatusEl.textContent = `DB: LIVE (${data.length})`;
             dbStatusEl.classList.add("is-live");
           }
+          refreshMuscleSurfaceLabels();
           renderMeshChips(searchEl ? searchEl.value : "");
           renderDetailPanel(false);
           return;
@@ -349,6 +474,7 @@ if (hostEl) {
     if (dbStatusEl) {
       dbStatusEl.textContent = `DB: DUMMY FALLBACK (${FALLBACK_MUSCLES.length})`;
     }
+    refreshMuscleSurfaceLabels();
   }
 
   function findMuscleRecord(meshName) {
@@ -368,83 +494,20 @@ if (hostEl) {
     return null;
   }
 
-  function getMonochromeTexture(origTex) {
-    if (!origTex || !origTex.image) return null;
-    if (monoTextureCache.has(origTex.uuid)) {
-      return monoTextureCache.get(origTex.uuid);
-    }
-
-    try {
-      const img = origTex.image;
-      const w = img.width || img.naturalWidth || 0;
-      const h = img.height || img.naturalHeight || 0;
-      if (!w || !h) return null;
-
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0, w, h);
-
-      const imgData = ctx.getImageData(0, 0, w, h);
-      const d = imgData.data;
-      for (let i = 0; i < d.length; i += 4) {
-        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        const boosted = Math.round(Math.max(0, Math.min(255, (lum - 128) * 1.24 + 134)));
-        d[i] = boosted;
-        d[i + 1] = boosted;
-        d[i + 2] = boosted;
-      }
-      ctx.putImageData(imgData, 0, 0);
-
-      const monoTex = new THREE.CanvasTexture(canvas);
-      monoTex.flipY = origTex.flipY;
-      monoTex.wrapS = origTex.wrapS;
-      monoTex.wrapT = origTex.wrapT;
-      monoTex.colorSpace = THREE.SRGBColorSpace;
-      monoTex.needsUpdate = true;
-
-      monoTextureCache.set(origTex.uuid, monoTex);
-      return monoTex;
-    } catch (err) {
-      console.warn("[ANATOMY 3D] Monochrome texture synthesis fallback:", err);
-      return null;
-    }
-  }
-
-  function createMonochromeMaterial(tone = 0x9ca3af) {
-    return new THREE.MeshStandardMaterial({
-      color: tone,
-      roughness: 0.65,
-      metalness: 0.08,
-      emissive: new THREE.Color(0x000000),
-      emissiveIntensity: 0.0,
-      wireframe: state.wireframe,
-    });
-  }
-
   function buildDummyAnatomyRig() {
     const rig = new THREE.Group();
     const coreMat = new THREE.MeshStandardMaterial({
+      name: "Skeleton_Mat",
       color: 0x3f3f46,
       roughness: 0.8,
       metalness: 0.05,
     });
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 24, 18), coreMat);
+    head.name = "Skull";
     head.position.set(0, 1.72, 0);
     head.userData.nonInteractive = true;
     rig.add(head);
-
-    const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.72, 16), coreMat);
-    spine.position.set(0, 1.24, -0.02);
-    spine.userData.nonInteractive = true;
-    rig.add(spine);
-
-    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.16), coreMat);
-    pelvis.position.set(0, 0.84, 0);
-    pelvis.userData.nonInteractive = true;
-    rig.add(pelvis);
 
     const parts = [
       { name: "Trapezius", geom: new THREE.ConeGeometry(0.22, 0.24, 20), pos: [0, 1.50, -0.07], rot: [0.18, 0, Math.PI], scale: [1.1, 1.0, 0.45], tone: 0xa1a1aa },
@@ -452,16 +515,13 @@ if (hostEl) {
       { name: "Deltoid_R", geom: new THREE.SphereGeometry(0.095, 20, 16), pos: [-0.26, 1.44, 0.0], rot: [0, 0, 0.25], scale: [0.95, 1.25, 0.95], tone: 0xb4b4bc },
       { name: "Pectoralis_Major_L", geom: new THREE.SphereGeometry(0.12, 22, 16), pos: [0.105, 1.37, 0.095], rot: [0, 0.18, 0], scale: [1.05, 0.78, 0.52], tone: 0xd4d4d8 },
       { name: "Pectoralis_Major_R", geom: new THREE.SphereGeometry(0.12, 22, 16), pos: [-0.105, 1.37, 0.095], rot: [0, -0.18, 0], scale: [1.05, 0.78, 0.52], tone: 0xd4d4d8 },
-      { name: "Latissimus_Dorsi", geom: new THREE.BoxGeometry(0.34, 0.30, 0.08), pos: [0, 1.24, -0.095], rot: [0.06, 0, 0], scale: [1, 1, 1], tone: 0x71717a },
-      { name: "Biceps_Brachii_L", geom: new THREE.CapsuleGeometry(0.052, 0.22, 10, 18), pos: [0.30, 1.20, 0.03], rot: [0.08, 0, -0.10], scale: [1, 1, 1], tone: 0xc4c4cc },
-      { name: "Biceps_Brachii_R", geom: new THREE.CapsuleGeometry(0.052, 0.22, 10, 18), pos: [-0.30, 1.20, 0.03], rot: [0.08, 0, 0.10], scale: [1, 1, 1], tone: 0xc4c4cc },
       { name: "Rectus_Abdominis", geom: new THREE.CapsuleGeometry(0.085, 0.24, 10, 18), pos: [0, 1.08, 0.095], rot: [0, 0, 0], scale: [1.15, 1.0, 0.45], tone: 0xa1a1aa },
       { name: "Rectus_Femoris_L", geom: new THREE.CapsuleGeometry(0.072, 0.34, 10, 18), pos: [0.115, 0.54, 0.04], rot: [0, 0, -0.03], scale: [1, 1, 1], tone: 0xbcbcc4 },
       { name: "Rectus_Femoris_R", geom: new THREE.CapsuleGeometry(0.072, 0.34, 10, 18), pos: [-0.115, 0.54, 0.04], rot: [0, 0, 0.03], scale: [1, 1, 1], tone: 0xbcbcc4 },
     ];
 
     for (const p of parts) {
-      const mesh = new THREE.Mesh(p.geom, createMonochromeMaterial(p.tone));
+      const mesh = new THREE.Mesh(p.geom, new THREE.MeshStandardMaterial({ color: p.tone }));
       mesh.name = p.name;
       mesh.position.set(...p.pos);
       mesh.rotation.set(...p.rot);
@@ -497,21 +557,11 @@ if (hostEl) {
       if (!child.isMesh || child.userData.nonInteractive) return;
       if (!child.name) child.name = `Mesh_${state.meshes.length + 1}`;
 
-      const baseMat = child.material
-        ? (Array.isArray(child.material) ? child.material[0].clone() : child.material.clone())
-        : createMonochromeMaterial(0xa1a1aa);
-
-      if (!baseMat.emissive) baseMat.emissive = new THREE.Color(0x000000);
-      child.material = baseMat;
-
-      const origMap = baseMat.map || null;
-      const monoMap = origMap ? getMonochromeTexture(origMap) : null;
-
-      child.userData.origMap = origMap;
-      child.userData.monoMap = monoMap;
-      child.userData.origColor = baseMat.color ? baseMat.color.clone() : new THREE.Color(0xffffff);
-      child.userData.origEmissive = baseMat.emissive.clone();
-      child.userData.origRoughness = typeof baseMat.roughness === "number" ? baseMat.roughness : 0.65;
+      const origMat = Array.isArray(child.material) ? child.material[0] : child.material;
+      const { mat, isBone } = createSurfaceTypoMaterial(child, origMat);
+      child.material = mat;
+      child.userData.isBone = isBone;
+      child.userData.surfaceLabel = isBone ? "" : getSurfaceLabelForMesh(child.name);
       state.meshes.push(child);
     });
 
@@ -681,14 +731,12 @@ if (hostEl) {
   }
 
   // =========================================================
-  // STRICT MONOCHROME / OPTIONAL COLOR MATERIAL STATE
+  // VISUAL STATE SYNC (TYPO / MESH / STRICT MONO / COLOR)
   // =========================================================
   function applyVisualState() {
     const hasSel = Boolean(state.selectedMesh);
-    const isAscii = state.renderMode === "ascii";
+    const isTypo = state.renderMode === "typo";
     const isColor = state.colorEnabled;
-
-    postUniforms.uColorEnabled.value = isColor ? 1.0 : 0.0;
 
     if (layoutEl) {
       layoutEl.classList.toggle("has-selection", hasSel);
@@ -707,68 +755,23 @@ if (hostEl) {
 
       const mat = mesh.material;
       mat.wireframe = state.wireframe;
-
-      // Strict rule: When COLOR is OFF, NEVER bind origMap (only monochrome map)
-      const targetMap = isColor
-        ? (mesh.userData.origMap || null)
-        : (mesh.userData.monoMap || null);
-
-      if (mat.map !== targetMap) {
-        mat.map = targetMap;
-        mat.needsUpdate = true;
-      }
-
-      if (!isColor) {
-        if (isSelected) {
-          // Pure #FFFFFF high-contrast highlight (zero warm/orange tint)
-          mat.color.setHex(0xffffff);
-          mat.emissive.setHex(0xffffff);
-          mat.emissiveIntensity = 0.85;
-          if (typeof mat.roughness === "number") mat.roughness = 0.35;
-        } else if (isHovered) {
-          mat.color.setHex(0xe4e4e7);
-          mat.emissive.setHex(0x52525b);
-          mat.emissiveIntensity = 0.45;
-          if (typeof mat.roughness === "number") mat.roughness = 0.5;
-        } else {
-          // Dim neutral gray; darkened further when a muscle is selected
-          mat.color.setHex(hasSel ? 0x38383e : 0x8e8e96);
-          mat.emissive.setHex(0x000000);
-          mat.emissiveIntensity = 0.0;
-          if (typeof mat.roughness === "number") mat.roughness = 0.72;
-        }
-      } else {
-        if (isSelected) {
-          mat.color.setHex(0xffffff);
-          mat.emissive.setHex(0x3a2020);
-          mat.emissiveIntensity = 0.34;
-          if (typeof mat.roughness === "number") mat.roughness = 0.45;
-        } else if (isHovered) {
-          mat.color.copy(mesh.userData.origColor);
-          mat.emissive.setHex(0x3f3f46);
-          mat.emissiveIntensity = 0.38;
-          if (typeof mat.roughness === "number") mat.roughness = 0.55;
-        } else {
-          if (hasSel) {
-            mat.color.copy(mesh.userData.origColor).multiplyScalar(0.5);
-          } else {
-            mat.color.copy(mesh.userData.origColor);
-          }
-          mat.emissive.copy(mesh.userData.origEmissive);
-          mat.emissiveIntensity = 0.0;
-          if (typeof mat.roughness === "number") mat.roughness = mesh.userData.origRoughness;
-        }
+      if (mat.uniforms) {
+        mat.uniforms.uShowTypo.value = isTypo ? 1.0 : 0.0;
+        mat.uniforms.uColorEnabled.value = isColor ? 1.0 : 0.0;
+        mat.uniforms.uSelected.value = isSelected ? 1.0 : 0.0;
+        mat.uniforms.uHovered.value = isHovered ? 1.0 : 0.0;
+        mat.uniforms.uDimmed.value = hasSel && !isSelected ? 1.0 : 0.0;
       }
     }
 
-    if (btnModeAscii) btnModeAscii.classList.toggle("active", isAscii);
-    if (btnModeMesh) btnModeMesh.classList.toggle("active", !isAscii);
+    if (btnModeTypo) btnModeTypo.classList.toggle("active", isTypo);
+    if (btnModeMesh) btnModeMesh.classList.toggle("active", !isTypo);
     if (btnColor) {
       btnColor.classList.toggle("active", isColor);
       btnColor.textContent = isColor ? "COLOR : ON" : "COLOR : OFF";
     }
     if (toneBadgeEl) {
-      toneBadgeEl.textContent = `MODE : ${isAscii ? "ASCII" : "MESH"} · COLOR : ${isColor ? "ON" : "OFF"}`;
+      toneBadgeEl.textContent = `MODE : ${isTypo ? "TYPO" : "MESH"} · COLOR : ${isColor ? "ON" : "OFF"}`;
     }
     if (btnIsolate) {
       btnIsolate.disabled = !hasSel;
@@ -880,7 +883,7 @@ if (hostEl) {
       detailBodyEl.innerHTML = `
         <div class="av-empty-state">
           <div class="av-empty-title">SELECT A MUSCLE MESH</div>
-          <p>3D ASCII 뷰포트에서 근육 메쉬를 클릭하거나 상단 칩을 선택하면 해당 근육만 순백 고대비로 강조되며 기시·정지·지배신경·작용 정보가 표시됩니다.</p>
+          <p>3D 인체 표면에 각인된 근육을 클릭하거나 상단 칩을 선택하면 해당 근육만 순백 고대비로 강조되며 기시·정지·지배신경·작용 정보가 표시됩니다.</p>
         </div>
       `;
       return;
@@ -1109,9 +1112,9 @@ if (hostEl) {
     setTimeout(enforceEmptySearchOnBoot, 500);
   }
 
-  if (btnModeAscii) {
-    btnModeAscii.addEventListener("click", () => {
-      state.renderMode = "ascii";
+  if (btnModeTypo) {
+    btnModeTypo.addEventListener("click", () => {
+      state.renderMode = "typo";
       applyVisualState();
     });
   }
@@ -1154,12 +1157,6 @@ if (hostEl) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
-
-    const rtW = Math.max(1, Math.floor(w * dpr));
-    const rtH = Math.max(1, Math.floor(h * dpr));
-    rtTarget.setSize(rtW, rtH);
-    postUniforms.uResolution.value.set(rtW, rtH);
-    postUniforms.uCellSize.value = Math.round((window.innerWidth <= 860 ? 7 : 8) * dpr);
   }
 
   window.resizeAnatomy3dViewer = resizeRenderer;
@@ -1188,23 +1185,14 @@ if (hostEl) {
     }
 
     controls.update();
-
-    if (state.renderMode === "ascii") {
-      gridHelper.visible = false;
-      renderer.setRenderTarget(rtTarget);
-      renderer.clear();
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
-      renderer.render(postScene, postCamera);
-    } else {
-      gridHelper.visible = true;
-      renderer.setRenderTarget(null);
-      renderer.render(scene, camera);
-    }
+    renderer.render(scene, camera);
   }
   animate();
 
   (async () => {
+    if (document.fonts && document.fonts.ready) {
+      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 900))]);
+    }
     await loadMuscleDatabase();
 
     if (sb) {
