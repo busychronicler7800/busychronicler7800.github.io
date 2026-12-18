@@ -33,7 +33,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="styles.css?v=2s" />
   <link rel="stylesheet" href="anatomy_panel.css?v=1" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=5" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=7" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -74,12 +74,20 @@
       <div class="av-embedded-wrap">
         <div class="av-status-bar">
           <div class="av-status-left">
-            <span class="av-kicker">ANATOMY LAB // 3D SURFACE TYPOGRAPHY</span>
+            <span class="av-kicker">ANATOMY LAB // 3D TYPOGRAPHY SCULPTURE</span>
           </div>
           <div class="av-status-wrap">
-            <div class="av-top-controls" role="group" aria-label="렌더링 모드 및 컬러 제어">
+            <div class="av-top-controls" role="group" aria-label="렌더링 모드, 표기 방식 및 컬러 제어">
               <button type="button" class="btn-outline av-top-btn active" id="btn-av-mode-typo">TYPO</button>
               <button type="button" class="btn-outline av-top-btn" id="btn-av-mode-mesh">MESH</button>
+              <span class="av-top-sep" aria-hidden="true"></span>
+              <div class="av-script-controls" id="av-script-controls" role="group" aria-label="근육 표기 모드">
+                <button type="button" class="btn-outline av-top-btn av-script-btn active" id="btn-av-script-ko" data-script="ko">한글</button>
+                <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-hanja" data-script="hanja">한자어</button>
+                <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-eng" data-script="eng">ENG</button>
+                <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-ascii" data-script="ascii">ASCII</button>
+              </div>
+              <span class="av-top-sep" aria-hidden="true"></span>
               <button type="button" class="btn-outline av-top-btn" id="btn-av-color">COLOR : OFF</button>
             </div>
             <span class="av-status-chip" id="av-model-status">INITIALIZING...</span>
@@ -93,13 +101,15 @@
           <section class="av-stage-shell" aria-label="3D 해부학 뷰포트">
             <div id="av-canvas-host" class="av-canvas-host"></div>
 
-            <div class="av-meta-top" aria-hidden="true">
-              <span>3D SURFACE TYPOGRAPHY // RAYCASTER INSPECTOR</span>
-              <span id="av-tone-badge">MODE : TYPO · COLOR : OFF</span>
-            </div>
+            <div class="av-hud-top" aria-hidden="true">
+              <div class="av-meta-top">
+                <span>3D TYPOGRAPHY SCULPTURE // RAYCASTER INSPECTOR</span>
+                <span id="av-tone-badge">MODE : TYPO (한글) · COLOR : OFF</span>
+              </div>
 
-            <div class="av-telemetry" id="av-telemetry" aria-hidden="true">
-              SELECTED : NONE · ISOLATE : OFF · HIDDEN : 0
+              <div class="av-telemetry" id="av-telemetry">
+                SELECTED : NONE · ISOLATE : OFF · HIDDEN : 0
+              </div>
             </div>
 
             <div class="av-hud">
@@ -977,6 +987,6 @@
   <script src="js/footprints.js?v=2k"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=6"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=8"></script>
 </body>
 </html>

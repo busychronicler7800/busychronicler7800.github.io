@@ -68,6 +68,31 @@
   font-weight: 700;
 }
 
+.av-top-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 3px;
+}
+
+.av-script-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.av-script-controls.is-disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.av-script-btn {
+  padding: 4px 8px;
+  letter-spacing: 0.04em;
+}
+
 .av-status-chip {
   font-size: 0.68rem;
   letter-spacing: 0.08em;
@@ -133,31 +158,35 @@
   height: 100% !important;
 }
 
-.av-meta-top {
+.av-hud-top {
   position: absolute;
-  top: 14px;
+  top: 12px;
   left: 16px;
   right: 16px;
   display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.av-meta-top {
+  display: flex;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   font-size: 0.68rem;
   letter-spacing: 0.12em;
   color: var(--muted);
-  pointer-events: none;
   text-transform: uppercase;
 }
 
 .av-telemetry {
-  position: absolute;
-  top: 38px;
-  left: 16px;
-  right: 16px;
   font-size: 0.69rem;
   letter-spacing: 0.08em;
   color: #a1a1aa;
-  pointer-events: none;
   text-transform: uppercase;
+  word-break: break-word;
 }
 
 .av-hud {
@@ -304,6 +333,9 @@
 }
 
 .av-search-input {
+  width: 100%;
+  display: block;
+  box-sizing: border-box;
   margin-bottom: 10px;
   font-size: 0.78rem;
   padding: 8px 10px;
@@ -539,11 +571,14 @@
   }
 
   .av-telemetry {
-    top: 46px;
-    font-size: 0.63rem;
+    font-size: 0.62rem;
   }
 
   .av-hint {
+    display: none;
+  }
+
+  .av-top-sep {
     display: none;
   }
 }
