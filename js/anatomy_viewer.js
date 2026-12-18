@@ -115,6 +115,11 @@ const BONE_TERMS_MAP = {
   fibula: { ko: "종아리뼈", hanja: "비골", en: "FIBULA" },
   cartilage: { ko: "연골", hanja: "연골", en: "CARTILAGE" },
   ligament: { ko: "인대", hanja: "인대", en: "LIGAMENT" },
+  skeleton: { ko: "뼈대골격", hanja: "골격계통", en: "SKELETON" },
+  head: { ko: "머리뼈", hanja: "두개골", en: "SKULL" },
+  tendon: { ko: "힘줄조직", hanja: "건조직", en: "TENDON" },
+  aponeurosis: { ko: "널힘줄", hanja: "건막", en: "APONEUROSIS" },
+  fascia: { ko: "근막조직", hanja: "근막조직", en: "FASCIA" },
 };
 
 const FALLBACK_MUSCLES = [
@@ -400,8 +405,8 @@ if (hostEl) {
       .toUpperCase();
     const engPhrase = formatGlyphPhrase(cleanedEn || (isBone ? "BONE" : "MUSCLE"), true);
     return {
-      ko: isBone ? "뼈 " : engPhrase,
-      hanja: isBone ? "골격 " : engPhrase,
+      ko: isBone ? "뼈대골격 " : engPhrase,
+      hanja: isBone ? "골격계통 " : engPhrase,
       eng: engPhrase,
     };
   }
@@ -574,6 +579,151 @@ if (hostEl) {
     }
 
     const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(vertCount / 3);
+
+    if (triCount > 0 && vertCount > 0) {
+      // Weld UV-seam vertices by quantized world position so smoothing spans seam boundaries
+      const weldId = new Int32Array(vertCount);
+      const keyMap = new Map();
+      let uCount = 0;
+      const uTemp = [];
+      for (let i = 0; i < vertCount; i++) {
+        const px = worldPos[i * 3];
+        const py = worldPos[i * 3 + 1];
+        const pz = worldPos[i * 3 + 2];
+        const key = `${Math.round(px * 10000)}|${Math.round(py * 10000)}|${Math.round(pz * 10000)}`;
+        let id = keyMap.get(key);
+        if (id === undefined) {
+          id = uCount++;
+          keyMap.set(key, id);
+          uTemp.push(px, py, pz);
+        }
+        weldId[i] = id;
+      }
+
+      const uPos = Float32Array.from(uTemp);
+      const uPosNext = new Float32Array(uCount * 3);
+      const adj = Array.from({ length: uCount }, () => []);
+      const addEdge = (a, b) => {
+        if (a === b) return;
+        const listA = adj[a];
+        if (!listA.includes(b)) listA.push(b);
+        const listB = adj[b];
+        if (!listB.includes(a)) listB.push(a);
+      };
+
+      for (let t = 0; t < triCount; t++) {
+        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+        const w0 = weldId[i0], w1 = weldId[i1], w2 = weldId[i2];
+        addEdge(w0, w1);
+        addEdge(w1, w2);
+        addEdge(w2, w0);
+      }
+
+      // 2 passes of Taubin smoothing (shrink-free) to eliminate lumpy/bumpy high-freq artifacts
+      const runPosStep = (factor) => {
+        for (let u = 0; u < uCount; u++) {
+          const nb = adj[u];
+          const b = u * 3;
+          if (nb.length < 2) {
+            uPosNext[b] = uPos[b];
+            uPosNext[b + 1] = uPos[b + 1];
+            uPosNext[b + 2] = uPos[b + 2];
+            continue;
+          }
+          let sx = 0, sy = 0, sz = 0;
+          for (let k = 0; k < nb.length; k++) {
+            const j = nb[k] * 3;
+            sx += uPos[j];
+            sy += uPos[j + 1];
+            sz += uPos[j + 2];
+          }
+          const inv = 1 / nb.length;
+          uPosNext[b] = uPos[b] + factor * (sx * inv - uPos[b]);
+          uPosNext[b + 1] = uPos[b + 1] + factor * (sy * inv - uPos[b + 1]);
+          uPosNext[b + 2] = uPos[b + 2] + factor * (sz * inv - uPos[b + 2]);
+        }
+        uPos.set(uPosNext);
+      };
+
+      for (let pass = 0; pass < 2; pass++) {
+        runPosStep(0.34);
+        runPosStep(-0.32);
+      }
+
+      for (let i = 0; i < vertCount; i++) {
+        const b = weldId[i] * 3;
+        worldPos[i * 3] = uPos[b];
+        worldPos[i * 3 + 1] = uPos[b + 1];
+        worldPos[i * 3 + 2] = uPos[b + 2];
+      }
+
+      // Recompute area-weighted normals from smoothed triangles across welded vertices
+      const uNorm = new Float32Array(uCount * 3);
+      for (let t = 0; t < triCount; t++) {
+        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+        const w0 = weldId[i0], w1 = weldId[i1], w2 = weldId[i2];
+        const b0 = w0 * 3, b1 = w1 * 3, b2 = w2 * 3;
+        const e1x = uPos[b1] - uPos[b0], e1y = uPos[b1 + 1] - uPos[b0 + 1], e1z = uPos[b1 + 2] - uPos[b0 + 2];
+        const e2x = uPos[b2] - uPos[b0], e2y = uPos[b2 + 1] - uPos[b0 + 1], e2z = uPos[b2 + 2] - uPos[b0 + 2];
+        const fx = e1y * e2z - e1z * e2y;
+        const fy = e1z * e2x - e1x * e2z;
+        const fz = e1x * e2y - e1y * e2x;
+        uNorm[b0] += fx; uNorm[b0 + 1] += fy; uNorm[b0 + 2] += fz;
+        uNorm[b1] += fx; uNorm[b1 + 1] += fy; uNorm[b1 + 2] += fz;
+        uNorm[b2] += fx; uNorm[b2 + 1] += fy; uNorm[b2 + 2] += fz;
+      }
+      for (let u = 0; u < uCount; u++) {
+        const b = u * 3;
+        const len = Math.hypot(uNorm[b], uNorm[b + 1], uNorm[b + 2]);
+        if (len > 1e-8) {
+          uNorm[b] /= len; uNorm[b + 1] /= len; uNorm[b + 2] /= len;
+        }
+      }
+
+      // 4 passes of Laplacian normal smoothing for silky sculptural contours
+      const uNormNext = new Float32Array(uCount * 3);
+      for (let pass = 0; pass < 4; pass++) {
+        for (let u = 0; u < uCount; u++) {
+          const nb = adj[u];
+          const b = u * 3;
+          if (nb.length === 0) {
+            uNormNext[b] = uNorm[b]; uNormNext[b + 1] = uNorm[b + 1]; uNormNext[b + 2] = uNorm[b + 2];
+            continue;
+          }
+          let nx = 0, ny = 0, nz = 0;
+          for (let k = 0; k < nb.length; k++) {
+            const j = nb[k] * 3;
+            nx += uNorm[j]; ny += uNorm[j + 1]; nz += uNorm[j + 2];
+          }
+          const inv = 1 / nb.length;
+          const mx = uNorm[b] * 0.40 + (nx * inv) * 0.60;
+          const my = uNorm[b + 1] * 0.40 + (ny * inv) * 0.60;
+          const mz = uNorm[b + 2] * 0.40 + (nz * inv) * 0.60;
+          const ml = Math.hypot(mx, my, mz);
+          if (ml > 1e-8) {
+            uNormNext[b] = mx / ml; uNormNext[b + 1] = my / ml; uNormNext[b + 2] = mz / ml;
+          } else {
+            uNormNext[b] = uNorm[b]; uNormNext[b + 1] = uNorm[b + 1]; uNormNext[b + 2] = uNorm[b + 2];
+          }
+        }
+        uNorm.set(uNormNext);
+      }
+
+      for (let i = 0; i < vertCount; i++) {
+        const b = weldId[i] * 3;
+        const len = Math.hypot(uNorm[b], uNorm[b + 1], uNorm[b + 2]);
+        if (len > 1e-8) {
+          worldNorm[i * 3] = uNorm[b];
+          worldNorm[i * 3 + 1] = uNorm[b + 1];
+          worldNorm[i * 3 + 2] = uNorm[b + 2];
+        }
+      }
+    }
+
     return { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount };
   }
 
@@ -581,11 +731,11 @@ if (hostEl) {
     const { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount } = surfData;
     if (!worldPos || vertCount === 0 || triCount === 0) return [];
 
-    // Finer, denser micro-typography grid pitch
-    const stepRow = isBone ? (mobile ? 0.0080 : 0.0058) : (mobile ? 0.0052 : 0.0036);
-    const stepCol = isBone ? (mobile ? 0.0070 : 0.0052) : (mobile ? 0.0046 : 0.0032);
-    const normalOffset = isBone ? 0.0010 : 0.0013;
-    const minGap = stepCol * 0.62;
+    // Identical uniform micro-typography grid pitch for BOTH skull/bones and muscles
+    const stepRow = mobile ? 0.0048 : 0.0036;
+    const stepCol = mobile ? 0.0044 : 0.0033;
+    const normalOffset = 0.0008;
+    const minGap = stepCol * 0.70;
 
     const getVert = (idx) => ({
       x: worldPos[idx * 3],
@@ -689,7 +839,7 @@ if (hostEl) {
       const cy = e1z * e2x - e1x * e2z;
       const cz = e1x * e2y - e1y * e2x;
       const area2 = Math.hypot(cx, cy, cz);
-      if (area2 > 1e-8 && Math.abs(cy) / area2 > 0.78) {
+      if (area2 > 1e-8 && Math.abs(cy) / area2 > 0.50) {
         const minZ = Math.min(A.z, B.z, C.z);
         const maxZ = Math.max(A.z, B.z, C.z);
         const rzMin = Math.ceil(minZ / stepRow);
@@ -1124,22 +1274,21 @@ if (hostEl) {
           vIsBone = aMeshMeta.y;
 
           float dist = max(0.08, -mvPosition.z);
-          float boneScale = aMeshMeta.y > 0.5 ? 0.78 : 1.0;
-          float ptSize = clamp((uWorldSize * boneScale * uProjectionScale * uDpr) / dist, 1.3 * uDpr, 21.0 * uDpr);
+          float ptSize = clamp((uWorldSize * uProjectionScale * uDpr) / dist, 1.3 * uDpr, 21.0 * uDpr);
           gl_PointSize = (ndotv < -0.06) ? 0.0 : ptSize;
 
-          // Raking studio key light + deep sculptural shading (rich shadows, zero harsh glare)
-          vec3 keyDir = normalize(vec3(-0.68, 0.58, 0.44));
-          vec3 fillDir = normalize(vec3(0.72, -0.25, 0.25));
+          // Balanced softbox studio lighting (clear form & readable shadows, zero black crush)
+          vec3 keyDir = normalize(vec3(-0.36, 0.48, 0.80));
+          vec3 fillDir = normalize(vec3(0.58, 0.16, 0.65));
 
           float lambert = max(dot(N, keyDir), 0.0);
-          float tightWrap = pow(clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0), 2.4);
-          float diff = lambert * 0.80 + tightWrap * 0.20;
-          float fill = max(dot(N, fillDir), 0.0) * 0.07;
-          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.0);
+          float wrapKey = clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0);
+          float diff = mix(lambert, wrapKey * wrapKey, 0.58);
+          float fill = max(dot(N, fillDir), 0.0) * 0.28;
+          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.6);
 
           vRim = rim;
-          vShade = pow(clamp(diff * 0.92 + fill + rim * 0.14, 0.0, 1.0), 1.42);
+          vShade = pow(clamp(0.16 + diff * 0.68 + fill + rim * 0.14, 0.0, 1.0), 0.96);
         }
       `,
       fragmentShader: `
@@ -1194,43 +1343,44 @@ if (hostEl) {
           if (uColorEnabled > 0.5) {
             float gray = dot(vColor, vec3(0.299, 0.587, 0.114));
             vec3 mutedRgb = mix(vec3(gray), vColor, 0.64);
-            vec3 shadedCol = mutedRgb * mix(0.05, 0.84, vShade) + vec3(vRim * 0.10);
+            vec3 shadedCol = mutedRgb * mix(0.22, 0.92, vShade) + vec3(vRim * 0.10);
 
             if (isSelected > 0.5) {
-              outCol = mix(shadedCol * 1.18, vec3(0.92), 0.10 + vRim * 0.22);
-              alpha = glyph * edgeFade * mix(0.36, 0.96, vShade);
+              outCol = mix(shadedCol * 1.15, vec3(0.96), 0.12 + vRim * 0.22);
+              alpha = glyph * edgeFade * mix(0.76, 1.0, vShade);
             } else if (isDimmed > 0.5) {
-              outCol = shadedCol * 0.24;
-              alpha = glyph * edgeFade * mix(0.14, 0.56, vShade);
+              outCol = shadedCol * 0.34;
+              alpha = glyph * edgeFade * mix(0.30, 0.64, vShade);
             } else if (vIsBone > 0.5) {
-              outCol = shadedCol * 0.28;
-              alpha = glyph * edgeFade * mix(0.14, 0.42, vShade);
+              outCol = shadedCol * 0.82;
+              alpha = glyph * edgeFade * mix(0.56, 0.90, smoothstep(0.0, 0.72, vShade));
             } else if (isHovered > 0.5) {
-              outCol = shadedCol * 1.12 + vec3(vRim * 0.14);
-              alpha = glyph * edgeFade * mix(0.28, 0.92, vShade);
+              outCol = shadedCol * 1.10 + vec3(vRim * 0.12);
+              alpha = glyph * edgeFade * mix(0.72, 0.98, vShade);
             } else {
               outCol = shadedCol;
-              alpha = glyph * edgeFade * mix(0.22, 0.88, smoothstep(0.02, 0.70, vShade));
+              alpha = glyph * edgeFade * mix(0.62, 0.96, smoothstep(0.0, 0.72, vShade));
             }
           } else {
-            // Muted matte monochrome (deep sculptural grooves + restrained matte silver highlights)
+            // Balanced studio monochrome (clean soft shadows + readable silver highlights across skull & body)
             if (isSelected > 0.5) {
-              float selLum = mix(0.10, 0.88, clamp(vShade * 1.15 + vRim * 0.34, 0.0, 1.0));
+              float selLum = mix(0.36, 0.98, clamp(vShade * 1.08 + vRim * 0.24, 0.0, 1.0));
               outCol = vec3(selLum);
-              alpha = glyph * edgeFade * mix(0.34, 0.96, vShade);
+              alpha = glyph * edgeFade * mix(0.76, 1.0, vShade);
             } else if (isHovered > 0.5) {
-              outCol = vec3(mix(0.08, 0.74, vShade));
-              alpha = glyph * edgeFade * mix(0.28, 0.92, vShade);
+              outCol = vec3(mix(0.32, 0.90, vShade));
+              alpha = glyph * edgeFade * mix(0.72, 0.98, vShade);
             } else if (vIsBone > 0.5) {
-              float bMax = isDimmed > 0.5 ? 0.10 : 0.18;
-              outCol = vec3(mix(0.03, bMax, vShade));
-              alpha = glyph * edgeFade * mix(0.14, 0.42, vShade);
+              float bMin = isDimmed > 0.5 ? 0.09 : 0.24;
+              float bMax = isDimmed > 0.5 ? 0.26 : 0.74;
+              outCol = vec3(mix(bMin, bMax, vShade));
+              alpha = glyph * edgeFade * mix(isDimmed > 0.5 ? 0.28 : 0.58, isDimmed > 0.5 ? 0.60 : 0.92, smoothstep(0.0, 0.72, vShade));
             } else if (isDimmed > 0.5) {
-              outCol = vec3(mix(0.03, 0.18, vShade));
-              alpha = glyph * edgeFade * mix(0.14, 0.56, vShade);
+              outCol = vec3(mix(0.10, 0.30, vShade));
+              alpha = glyph * edgeFade * mix(0.30, 0.64, vShade);
             } else {
-              outCol = vec3(mix(0.05, 0.64, vShade));
-              alpha = glyph * edgeFade * mix(0.22, 0.88, smoothstep(0.02, 0.70, vShade));
+              outCol = vec3(mix(0.26, 0.82, vShade));
+              alpha = glyph * edgeFade * mix(0.62, 0.96, smoothstep(0.0, 0.72, vShade));
             }
           }
 
@@ -1298,19 +1448,19 @@ if (hostEl) {
         void main() {
           vec3 N = normalize(vWorldNormal);
           vec3 V = normalize(cameraPosition - vWorldPos);
-          vec3 keyDir = normalize(vec3(-0.68, 0.58, 0.44));
-          vec3 fillDir = normalize(vec3(0.72, -0.25, 0.25));
-          vec3 backDir = normalize(vec3(0.25, 0.45, -0.82));
+          vec3 keyDir = normalize(vec3(-0.36, 0.48, 0.80));
+          vec3 fillDir = normalize(vec3(0.58, 0.16, 0.65));
+          vec3 backDir = normalize(vec3(0.20, 0.45, -0.82));
 
           float lambert = max(dot(N, keyDir), 0.0);
-          float wrap = pow(clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0), 2.4);
-          float keyDiff = lambert * 0.80 + wrap * 0.20;
-          float fillDiff = max(dot(N, fillDir), 0.0) * 0.08;
-          float backDiff = max(dot(N, backDir), 0.0) * 0.10;
+          float wrap = clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0);
+          float keyDiff = mix(lambert, wrap * wrap, 0.58);
+          float fillDiff = max(dot(N, fillDir), 0.0) * 0.26;
+          float backDiff = max(dot(N, backDir), 0.0) * 0.14;
           vec3 H = normalize(keyDir + V);
-          float spec = pow(max(dot(N, H), 0.0), 26.0) * 0.12;
-          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
-          float lightScalar = pow(clamp(0.06 + keyDiff * 0.86 + fillDiff + backDiff, 0.0, 1.0), 1.32);
+          float spec = pow(max(dot(N, H), 0.0), 26.0) * 0.10;
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.6);
+          float lightScalar = pow(clamp(0.18 + keyDiff * 0.66 + fillDiff + backDiff, 0.0, 1.0), 0.96);
 
           vec3 col;
           if (uColorEnabled > 0.5) {
@@ -1319,14 +1469,14 @@ if (hostEl) {
             vec3 mutedRgb = mix(vec3(g), texRgb, 0.68);
             col = mutedRgb * lightScalar + vec3(spec * 0.7);
             if (uSelected > 0.5) col = col * 1.18 + vec3(0.22 * fresnel);
-            else if (uDimmed > 0.5) col *= 0.26;
+            else if (uDimmed > 0.5) col *= 0.30;
             else if (uHovered > 0.5) col = col * 1.10 + vec3(0.12 * fresnel);
           } else {
-            float baseTone = uIsBone > 0.5 ? 0.18 : 0.64;
-            if (uSelected > 0.5) baseTone = 0.86;
-            else if (uHovered > 0.5) baseTone = 0.74;
-            else if (uDimmed > 0.5) baseTone *= 0.26;
-            float v = 0.04 + baseTone * lightScalar + spec * (uSelected > 0.5 ? 0.9 : 0.4) + (uSelected > 0.5 ? 0.24 : 0.09) * fresnel;
+            float baseTone = uIsBone > 0.5 ? 0.66 : 0.78;
+            if (uSelected > 0.5) baseTone = 0.92;
+            else if (uHovered > 0.5) baseTone = 0.84;
+            else if (uDimmed > 0.5) baseTone *= 0.32;
+            float v = 0.08 + baseTone * lightScalar + spec * (uSelected > 0.5 ? 0.8 : 0.35) + (uSelected > 0.5 ? 0.22 : 0.10) * fresnel;
             col = vec3(v);
           }
           gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
