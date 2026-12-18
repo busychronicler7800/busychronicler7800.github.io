@@ -9,7 +9,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 window.__bcSupabase = sb;
 let currentUser = null;
 let currentUserProfile = null;
-let currentReportSubTab = "morningbrief";
+let currentReportSubTab = "stocks";
 let cachedArchives = [];
 let cooldownInterval = null;
 

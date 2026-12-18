@@ -120,8 +120,45 @@ STOCK_SCHEMA = {
             },
         },
         "strategy_action": {"type": "STRING"},
+        "daily_catalyst": {"type": "STRING"},
+        "recommended_stocks": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "ticker": {"type": "STRING"},
+                    "name": {"type": "STRING"},
+                    "market": {"type": "STRING"},
+                    "catalyst": {"type": "STRING"},
+                    "reason": {"type": "STRING"},
+                },
+                "required": ["ticker", "name", "market", "catalyst", "reason"],
+            },
+        },
+        "recommended_etfs": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "ticker": {"type": "STRING"},
+                    "name": {"type": "STRING"},
+                    "market": {"type": "STRING"},
+                    "category": {"type": "STRING"},
+                    "reason": {"type": "STRING"},
+                },
+                "required": ["ticker", "name", "market", "category", "reason"],
+            },
+        },
     },
-    "required": ["headline", "macro_comment", "holding_comments", "strategy_action"],
+    "required": [
+        "headline",
+        "macro_comment",
+        "holding_comments",
+        "strategy_action",
+        "daily_catalyst",
+        "recommended_stocks",
+        "recommended_etfs",
+    ],
 }
 
 EXHIBITION_SCHEMA = {
@@ -1396,6 +1433,52 @@ def compute_holding_valuation(
     }
 
 
+def normalize_daily_picks(result: dict) -> dict:
+    """당일 특이점 기반 추천 단일주 3종 및 ETF 3종 응답을 정규화한다."""
+    catalyst = normalize_comment_line(str(result.get("daily_catalyst") or ""))
+    stocks_out = []
+    for entry in (result.get("recommended_stocks") or [])[:3]:
+        if not isinstance(entry, dict):
+            continue
+        ticker = str(entry.get("ticker") or "").strip()
+        name = str(entry.get("name") or "").strip()
+        market = str(entry.get("market") or "").strip().upper()
+        cat = normalize_comment_line(str(entry.get("catalyst") or ""))
+        reason = normalize_comment_line(str(entry.get("reason") or ""))
+        if ticker or name:
+            stocks_out.append({
+                "ticker": ticker or name,
+                "name": name or ticker,
+                "market": market or "US",
+                "catalyst": cat,
+                "reason": reason,
+            })
+
+    etfs_out = []
+    for entry in (result.get("recommended_etfs") or [])[:3]:
+        if not isinstance(entry, dict):
+            continue
+        ticker = str(entry.get("ticker") or "").strip()
+        name = str(entry.get("name") or "").strip()
+        market = str(entry.get("market") or "").strip().upper()
+        category = normalize_comment_line(str(entry.get("category") or ""))
+        reason = normalize_comment_line(str(entry.get("reason") or ""))
+        if ticker or name:
+            etfs_out.append({
+                "ticker": ticker or name,
+                "name": name or ticker,
+                "market": market or "US",
+                "category": category,
+                "reason": reason,
+            })
+
+    return {
+        "daily_catalyst": catalyst,
+        "recommended_stocks": stocks_out,
+        "recommended_etfs": etfs_out,
+    }
+
+
 def run_stock_report(requested_slot: str = "AUTO"):
     now_kst = datetime.now(KST)
     today_str = now_kst.strftime("%Y-%m-%d")
@@ -1645,7 +1728,8 @@ def run_stock_report(requested_slot: str = "AUTO"):
 기준 시각: {today_str} ({weekday_ko}) {time_hm} KST
 현재 세션: [{slot}] {slot_info['label']}
 세션 분석 초점: {slot_info['focus']}
-규칙: 한국어 고밀도 평문 작성. 제공 데이터 외 수치·사실 창작 금지. 마크다운 기호(**, ##) 절대 금지. 모든 불릿(•), 하위항목(-), 시사점(→)은 반드시 실제 줄바꿈(\\n)으로 구분하라.
+투자자 운용 원칙: 해외 위탁종합 + 중개형 ISA 병행, 장기 우상향 ETF 적립식 + 대형 단일주 매수, 단일 종목 비중 40% 이하 유지.
+규칙: 한국어 고밀도 평문 작성. 보유 계좌 수치는 제공 데이터 외 창작 금지. 마크다운 기호(**, ##) 절대 금지. 모든 불릿(•), 하위항목(-), 시사점(→)은 반드시 실제 줄바꿈(\\n)으로 구분하라.
 
 [거시 지표]
 {macro_compact}
@@ -1672,9 +1756,13 @@ def run_stock_report(requested_slot: str = "AUTO"):
    [B. 다음 업데이트 전 체크포인트]
    • 체크 항목 1~2건
    → 최종 실행 한 줄 결론
+5. daily_catalyst: 오늘 장 특이점(거시 지표·섹터 로테이션·수급·단일주 급등락/실적 이슈) 핵심 요약 2~3문장.
+6. recommended_stocks: 오늘 장 특이점과 실적·모멘텀 분석을 바탕으로 주목할 단일주 정확히 3종목 (미국·국내 대형/핵심주 중심, 현재 보유 종목과 중복 최소화). 각 항목에 ticker, name, market("US" 또는 "KR"), catalyst(당일 핵심 이슈 1구절), reason(선정 근거 및 리스크·체크포인트 1~2문장) 작성.
+7. recommended_etfs: 오늘 장세 대응 및 기존 포트폴리오(해외 위탁 + 중개형 ISA) 보완에 적합한 ETF 정확히 3종목 (지수·배당·섹터·채권/헤지 등 역할 분산). 각 항목에 ticker, name, market("US" 또는 "KR"), category(역할 분류), reason(장세 기반 추천 근거 및 보완 역할 1~2문장) 작성.
 """
 
     result, used_model = call_gemini_json(prompt, response_schema=STOCK_SCHEMA)
+    portfolio_snapshot["daily_picks"] = normalize_daily_picks(result)
 
     market_summary = assemble_market_summary(
         sync_notice=sync_status["notice"],
@@ -1745,7 +1833,7 @@ def run_morning_brief(force_exhibition: bool = False):
 
     prompt = f"""너는 개인 웹 허브(busychronicler7800.github.io)의 수석 아키텍트 겸 뉴스 큐레이터다.
 기준 시각: {today_str} ({weekday_ko}) 07:00 KST.
-주식·포트폴리오는 별도 탭(04. STOCKS)으로 분리되었으므로, 모닝 브리핑은 프로젝트 전략·글로벌 뉴스·날씨에만 집중하라.
+주식·포트폴리오는 별도 탭(01. STOCKS)으로 분리되었으므로, 모닝 브리핑은 프로젝트 전략·글로벌 뉴스·날씨에만 집중하라.
 마크다운 기호(**, ##) 절대 금지. 모든 불릿(•), 하위항목(-), 시사점(→)은 반드시 실제 줄바꿈(\\n)으로 구분하라.
 
 {dynamic_context}

@@ -961,10 +961,170 @@ select:focus {
   grid-column: 1 / -1;
 }
 
+.chart-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.chart-head-row h3 {
+  margin: 0;
+}
+
+.chart-mode-group {
+  display: flex;
+  gap: 6px;
+}
+
+.chart-mode-btn {
+  background: transparent;
+  border: 1px solid #2e2e34;
+  color: #9ca3af;
+  font-size: 0.69rem;
+  letter-spacing: 0.04em;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.chart-mode-btn:hover {
+  border-color: #6b6b74;
+  color: #e4e4e7;
+}
+
+.chart-mode-btn.active {
+  border-color: #ffffff;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  font-weight: 600;
+}
+
 .chart-canvas-wrap {
   position: relative;
   height: 220px;
   width: 100%;
+}
+
+.chart-canvas-wrap.chart-canvas-tall {
+  height: 300px;
+}
+
+.picks-catalyst {
+  border: 1px solid #2a2a30;
+  background: rgba(255, 255, 255, 0.025);
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  font-size: 0.85rem;
+  color: #e4e4e7;
+  line-height: 1.6;
+}
+
+.picks-catalyst-k {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  margin-right: 6px;
+}
+
+.picks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.picks-col-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #9ca3af;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #222226;
+}
+
+.picks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pick-item {
+  border: 1px solid #202026;
+  background: rgba(255, 255, 255, 0.015);
+  padding: 12px 13px;
+  transition: border-color 0.15s ease;
+}
+
+.pick-item:hover {
+  border-color: #3a3a42;
+}
+
+.pick-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.pick-title-wrap {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.pick-ticker {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.02em;
+}
+
+.pick-name {
+  font-size: 0.78rem;
+  color: #b4b4bc;
+}
+
+.pick-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pick-tag {
+  font-size: 0.66rem;
+  padding: 1px 6px;
+  border: 1px solid #2e2e34;
+  color: #c4c4cc;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.pick-reason {
+  font-size: 0.81rem;
+  color: #d4d4d8;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.picks-footnote {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid #1b1b1f;
+  font-size: 0.72rem;
+  color: #7c7c85;
+}
+
+.picks-empty {
+  font-size: 0.82rem;
+  color: #888892;
+  padding: 10px 0;
 }
 
 .brief-stack {
@@ -2155,6 +2315,14 @@ html, body {
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .chart-canvas-wrap.chart-canvas-tall {
+    height: 240px;
+  }
+
+  .picks-grid {
+    grid-template-columns: 1fr;
   }
 
   /* 02. ARCHIVE 모바일 가독성 */
