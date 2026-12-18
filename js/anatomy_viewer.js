@@ -264,7 +264,7 @@ if (hostEl) {
   controls.rotateSpeed = 0.78;
   controls.zoomSpeed = 0.88;
   controls.panSpeed = 0.82;
-  controls.minDistance = 0.16;
+  controls.minDistance = 0.10;
   controls.maxDistance = 9.0;
   controls.target.copy(state.defaultTarget);
   controls.update();
@@ -581,10 +581,10 @@ if (hostEl) {
     const { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount } = surfData;
     if (!worldPos || vertCount === 0 || triCount === 0) return [];
 
-    // 40-50% smaller, much denser grid pitch
-    const stepRow = isBone ? (mobile ? 0.0096 : 0.0072) : (mobile ? 0.0064 : 0.0046);
-    const stepCol = isBone ? (mobile ? 0.0086 : 0.0064) : (mobile ? 0.0056 : 0.0041);
-    const normalOffset = isBone ? 0.0012 : 0.0016;
+    // Finer, denser micro-typography grid pitch
+    const stepRow = isBone ? (mobile ? 0.0080 : 0.0058) : (mobile ? 0.0052 : 0.0036);
+    const stepCol = isBone ? (mobile ? 0.0070 : 0.0052) : (mobile ? 0.0046 : 0.0032);
+    const normalOffset = isBone ? 0.0010 : 0.0013;
     const minGap = stepCol * 0.62;
 
     const getVert = (idx) => ({
@@ -1061,8 +1061,8 @@ if (hostEl) {
 
     fillMergedPointCharIndices(meshes, charIdxAttr, atlas);
 
-    // 40-50% smaller micro-typography sizing
-    const worldSize = mobile ? 0.0074 : 0.0052;
+    // Finer & smaller micro-typography sizing
+    const worldSize = mobile ? 0.0056 : 0.0038;
     const h = hostEl.clientHeight || 700;
     const fovRad = (camera.fov * Math.PI) / 180;
     const projScale = h / (2 * Math.tan(fovRad / 2));
@@ -1125,7 +1125,7 @@ if (hostEl) {
 
           float dist = max(0.08, -mvPosition.z);
           float boneScale = aMeshMeta.y > 0.5 ? 0.78 : 1.0;
-          float ptSize = clamp((uWorldSize * boneScale * uProjectionScale * uDpr) / dist, 1.8 * uDpr, 28.0 * uDpr);
+          float ptSize = clamp((uWorldSize * boneScale * uProjectionScale * uDpr) / dist, 1.3 * uDpr, 21.0 * uDpr);
           gl_PointSize = (ndotv < -0.06) ? 0.0 : ptSize;
 
           // Silky Half-Lambert wrap lighting (soft muscle gradation, zero blown-out glare)
