@@ -33,7 +33,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="styles.css?v=2u" />
   <link rel="stylesheet" href="anatomy_panel.css?v=1" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=3" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=8" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -74,9 +74,22 @@
       <div class="av-embedded-wrap">
         <div class="av-status-bar">
           <div class="av-status-left">
-            <span class="av-kicker">ANATOMY LAB // MONOCHROME 3D MESH VIEWER</span>
+            <span class="av-kicker">ANATOMY LAB // 3D SCULPTURE</span>
           </div>
           <div class="av-status-wrap">
+            <div class="av-top-controls" role="group" aria-label="렌더링 모드, 표기 방식 및 컬러 제어">
+              <button type="button" class="btn-outline av-top-btn active" id="btn-av-mode-typo">TYPO</button>
+              <button type="button" class="btn-outline av-top-btn" id="btn-av-mode-mesh">MESH</button>
+              <span class="av-top-sep" aria-hidden="true"></span>
+              <div class="av-script-controls" id="av-script-controls" role="group" aria-label="근육 표기 모드">
+                <button type="button" class="btn-outline av-top-btn av-script-btn active" id="btn-av-script-ko" data-script="ko">한글</button>
+                <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-hanja" data-script="hanja">한자어</button>
+                <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-eng" data-script="eng">ENG</button>
+                <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-ascii" data-script="ascii">ASCII</button>
+              </div>
+              <span class="av-top-sep" aria-hidden="true"></span>
+              <button type="button" class="btn-outline av-top-btn" id="btn-av-color">COLOR : OFF</button>
+            </div>
             <span class="av-status-chip" id="av-model-status">INITIALIZING...</span>
             <span class="av-status-chip" id="av-db-status">DB: CHECKING</span>
             <span class="av-status-chip" id="av-mesh-counter">MESHES : 0</span>
@@ -88,18 +101,19 @@
           <section class="av-stage-shell" aria-label="3D 해부학 뷰포트">
             <div id="av-canvas-host" class="av-canvas-host"></div>
 
-            <div class="av-meta-top" aria-hidden="true">
-              <span>MONOCHROME SLATE // RAYCASTER INSPECTOR</span>
-              <span id="av-tone-badge">TONE : MONOCHROME</span>
-            </div>
+            <div class="av-hud-top" aria-hidden="true">
+              <div class="av-meta-top">
+                <span>3D TYPOGRAPHY SCULPTURE // RAYCASTER INSPECTOR</span>
+                <span id="av-tone-badge">MODE : TYPO (한글) · COLOR : OFF</span>
+              </div>
 
-            <div class="av-telemetry" id="av-telemetry" aria-hidden="true">
-              SELECTED : NONE · ISOLATE : OFF · HIDDEN : 0
+              <div class="av-telemetry" id="av-telemetry">
+                SELECTED : NONE · ISOLATE : OFF · HIDDEN : 0
+              </div>
             </div>
 
             <div class="av-hud">
               <div class="av-controls">
-                <button type="button" class="btn-outline active" id="btn-av-tone">TONE : MONO</button>
                 <button type="button" class="btn-outline" id="btn-av-isolate" disabled>ISOLATE : OFF</button>
                 <button type="button" class="btn-outline" id="btn-av-hide" disabled>HIDE</button>
                 <button type="button" class="btn-outline" id="btn-av-reset">RESET</button>
@@ -118,11 +132,18 @@
 
             <div class="av-picker">
               <input
-                type="text"
+                type="search"
                 id="av-search"
+                name="muscle_filter_query"
                 class="av-search-input"
                 placeholder="근육 또는 메쉬명 검색 (예: 대흉근, Deltoid, Trapezius)..."
                 autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+                data-lpignore="true"
+                data-form-type="other"
+                readonly
               />
               <div class="av-chips" id="av-mesh-chips"></div>
             </div>
@@ -966,6 +987,6 @@
   <script src="js/footprints.js?v=2k"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=4"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=13"></script>
 </body>
 </html>

@@ -17,6 +17,8 @@ const LOCAL_DEV_MODEL_URL = "assets/models/anatomy.glb";
 const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/gltf/";
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
+const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
+
 const sb =
   window.__bcSupabase ||
   (typeof window.supabase !== "undefined" && window.supabase.createClient
@@ -31,12 +33,97 @@ const REGION_LABELS = {
   LOWER_LIMB: "LOWER LIMB · 하지",
 };
 
+// 26 Core DB Muscles + Key Surface Muscles (신용어 한글 / 구용어 한자어 / 영문명)
+const MUSCLE_TERMS_MAP = {
+  pectoralis_major: { ko: "큰가슴근", hanja: "대흉근", en: "PECTORALIS MAJOR" },
+  pectoralis_minor: { ko: "작은가슴근", hanja: "소흉근", en: "PECTORALIS MINOR" },
+  deltoid: { ko: "어깨세모근", hanja: "삼각근", en: "DELTOID" },
+  trapezius: { ko: "등세모근", hanja: "승모근", en: "TRAPEZIUS" },
+  sternocleidomastoid: { ko: "목빗근", hanja: "흉쇄유돌근", en: "STERNOCLEIDOMASTOID" },
+  levator_scapulae: { ko: "어깨올림근", hanja: "견갑거근", en: "LEVATOR SCAPULAE" },
+  supraspinatus: { ko: "가시위근", hanja: "극상근", en: "SUPRASPINATUS" },
+  infraspinatus: { ko: "가시아래근", hanja: "극하근", en: "INFRASPINATUS" },
+  teres_minor: { ko: "작은원근", hanja: "소원근", en: "TERES MINOR" },
+  subscapularis: { ko: "어깨밑근", hanja: "견갑하근", en: "SUBSCAPULARIS" },
+  biceps_brachii: { ko: "위팔두갈래근", hanja: "상완이두근", en: "BICEPS BRACHII" },
+  triceps_brachii: { ko: "위팔세갈래근", hanja: "상완삼두근", en: "TRICEPS BRACHII" },
+  brachioradialis: { ko: "위팔노근", hanja: "상완요골근", en: "BRACHIORADIALIS" },
+  latissimus_dorsi: { ko: "넓은등근", hanja: "광배근", en: "LATISSIMUS DORSI" },
+  serratus_anterior: { ko: "앞톱니근", hanja: "전거근", en: "SERRATUS ANTERIOR" },
+  rhomboid_major: { ko: "큰마름근", hanja: "대능형근", en: "RHOMBOID MAJOR" },
+  rectus_abdominis: { ko: "배곧은근", hanja: "복직근", en: "RECTUS ABDOMINIS" },
+  erector_spinae: { ko: "척주세움근", hanja: "척추기립근", en: "ERECTOR SPINAE" },
+  iliopsoas: { ko: "엉덩허리근", hanja: "장요근", en: "ILIOPSOAS" },
+  gluteus_maximus: { ko: "큰볼기근", hanja: "대둔근", en: "GLUTEUS MAXIMUS" },
+  gluteus_medius: { ko: "중간볼기근", hanja: "중둔근", en: "GLUTEUS MEDIUS" },
+  piriformis: { ko: "궁둥구멍근", hanja: "이상근", en: "PIRIFORMIS" },
+  rectus_femoris: { ko: "넙다리곧은근", hanja: "대퇴직근", en: "RECTUS FEMORIS" },
+  biceps_femoris: { ko: "넙다리두갈래근", hanja: "대퇴이두근", en: "BICEPS FEMORIS" },
+  gastrocnemius: { ko: "장딴지근", hanja: "비복근", en: "GASTROCNEMIUS" },
+  tibialis_anterior: { ko: "앞정강근", hanja: "전경골근", en: "TIBIALIS ANTERIOR" },
+  // Key additional surface muscles
+  external_oblique: { ko: "배바깥빗근", hanja: "외복사근", en: "EXTERNAL OBLIQUE" },
+  internal_oblique: { ko: "배속빗근", hanja: "내복사근", en: "INTERNAL OBLIQUE" },
+  sartorius: { ko: "넙다리빗근", hanja: "봉공근", en: "SARTORIUS" },
+  vastus_lateralis: { ko: "가쪽넓은근", hanja: "외측광근", en: "VASTUS LATERALIS" },
+  vastus_medialis: { ko: "안쪽넓은근", hanja: "내측광근", en: "VASTUS MEDIALIS" },
+  soleus: { ko: "가자미근", hanja: "가자미근", en: "SOLEUS" },
+  teres_major: { ko: "큰원근", hanja: "대원근", en: "TERES MAJOR" },
+  tensor_fasciae_latae: { ko: "넙다리근막긴장근", hanja: "대퇴근막장근", en: "TENSOR FASCIAE LATAE" },
+  gracilis: { ko: "두덩정강근", hanja: "박근", en: "GRACILIS" },
+  adductor_longus: { ko: "긴모음근", hanja: "장내전근", en: "ADDUCTOR LONGUS" },
+  adductor_magnus: { ko: "큰모음근", hanja: "대내전근", en: "ADDUCTOR MAGNUS" },
+  pectineus: { ko: "두덩근", hanja: "치골근", en: "PECTINEUS" },
+  semitendinosus: { ko: "반힘줄근", hanja: "반건양근", en: "SEMITENDINOSUS" },
+  semimembranosus: { ko: "반막근", hanja: "반막양근", en: "SEMIMEMBRANOSUS" },
+  fibularis_longus: { ko: "긴종아리근", hanja: "장비골근", en: "FIBULARIS LONGUS" },
+  peroneus_longus: { ko: "긴종아리근", hanja: "장비골근", en: "PERONEUS LONGUS" },
+  extensor_digitorum_longus: { ko: "긴발가락폄근", hanja: "장지신근", en: "EXTENSOR DIGITORUM LONGUS" },
+  flexor_carpi_radialis: { ko: "노쪽손목굽힘근", hanja: "요측수근굴근", en: "FLEXOR CARPI RADIALIS" },
+  flexor_carpi_ulnaris: { ko: "자쪽손목굽힘근", hanja: "척측수근굴근", en: "FLEXOR CARPI ULNARIS" },
+  extensor_carpi_radialis: { ko: "노쪽손목폄근", hanja: "요측수근신근", en: "EXTENSOR CARPI RADIALIS" },
+  extensor_digitorum: { ko: "손가락폄근", hanja: "지신근", en: "EXTENSOR DIGITORUM" },
+  pronator_teres: { ko: "원엎침근", hanja: "원회내근", en: "PRONATOR TERES" },
+  brachialis: { ko: "위팔근", hanja: "상완근", en: "BRACHIALIS" },
+  coracobrachialis: { ko: "부리위팔근", hanja: "오훼완근", en: "CORACOBRACHIALIS" },
+  temporalis: { ko: "관자근", hanja: "측두근", en: "TEMPORALIS" },
+  masseter: { ko: "깨물근", hanja: "교근", en: "MASSETER" },
+  frontalis: { ko: "이마근", hanja: "전두근", en: "FRONTALIS" },
+  orbicularis_oculi: { ko: "눈둘레근", hanja: "안륜근", en: "ORBICULARIS OCULI" },
+  orbicularis_oris: { ko: "입둘레근", hanja: "구륜근", en: "ORBICULARIS ORIS" },
+  platysma: { ko: "넓은목근", hanja: "광경근", en: "PLATYSMA" },
+  splenius_capitis: { ko: "머리널판근", hanja: "두판상근", en: "SPLENIUS CAPITIS" },
+  rhomboid_minor: { ko: "작은마름근", hanja: "소능형근", en: "RHOMBOID MINOR" },
+};
+
+const BONE_TERMS_MAP = {
+  skull: { ko: "머리뼈", hanja: "두개골", en: "SKULL" },
+  cranium: { ko: "머리뼈", hanja: "두개골", en: "CRANIUM" },
+  mandible: { ko: "아래턱뼈", hanja: "하악골", en: "MANDIBLE" },
+  clavicle: { ko: "빗장뼈", hanja: "쇄골", en: "CLAVICLE" },
+  sternum: { ko: "복장뼈", hanja: "흉골", en: "STERNUM" },
+  scapula: { ko: "어깨뼈", hanja: "견갑골", en: "SCAPULA" },
+  humerus: { ko: "위팔뼈", hanja: "상완골", en: "HUMERUS" },
+  radius: { ko: "노뼈", hanja: "요골", en: "RADIUS" },
+  ulna: { ko: "자뼈", hanja: "척골", en: "ULNA" },
+  rib: { ko: "갈비뼈", hanja: "늑골", en: "RIB" },
+  pelvis: { ko: "골반뼈", hanja: "골반", en: "PELVIS" },
+  sacrum: { ko: "엉치뼈", hanja: "천골", en: "SACRUM" },
+  femur: { ko: "넙다리뼈", hanja: "대퇴골", en: "FEMUR" },
+  patella: { ko: "무릎뼈", hanja: "슬개골", en: "PATELLA" },
+  tibia: { ko: "정강뼈", hanja: "경골", en: "TIBIA" },
+  fibula: { ko: "종아리뼈", hanja: "비골", en: "FIBULA" },
+  cartilage: { ko: "연골", hanja: "연골", en: "CARTILAGE" },
+  ligament: { ko: "인대", hanja: "인대", en: "LIGAMENT" },
+};
+
 const FALLBACK_MUSCLES = [
   {
     mesh_key: "trapezius",
     mesh_aliases: ["Trapezius", "Trapezius_L", "Trapezius_R"],
     region: "TRUNK",
     name_ko: "승모근",
+    other_names: "등세모근",
     name_en: "Trapezius",
     name_latin: "M. trapezius",
     origin: "후두골 외후두융기, 항인대, C7~T12 극돌기",
@@ -50,6 +137,7 @@ const FALLBACK_MUSCLES = [
     mesh_aliases: ["Deltoid_Anterior_Middle_Posterior", "Deltoid_L", "Deltoid_R", "Deltoid"],
     region: "SHOULDER",
     name_ko: "삼각근",
+    other_names: "어깨세모근",
     name_en: "Deltoid",
     name_latin: "M. deltoideus",
     origin: "쇄골 외측 1/3(전부), 견봉(중부), 견갑극(후부)",
@@ -63,6 +151,7 @@ const FALLBACK_MUSCLES = [
     mesh_aliases: ["Pectoralis_Major_Clavicular_Sternocostal_Abdominal", "Pectoralis_Major"],
     region: "TRUNK",
     name_ko: "대흉근",
+    other_names: "큰가슴근 · 흉근",
     name_en: "Pectoralis Major",
     name_latin: "M. pectoralis major",
     origin: "쇄골 내측 1/2, 흉골, 제1~6 늑연골",
@@ -86,16 +175,34 @@ const state = {
   isIsolated: false,
   wireframe: false,
   autoRotate: false,
-  renderTone: "mono",
+  renderMode: "typo",    // "typo" (row-ordered micro-typography) | "mesh"
+  scriptMode: "ko",      // "ko" (한글) | "hanja" (한자어) | "eng" (ENG) | "ascii" (ASCII)
+  colorEnabled: false,   // false (default strict monochrome) | true
+  atlasInfo: null,       // { texture, gridSize, charMap }
+  mergedPoints: null,    // single draw-call THREE.Points
+  mergedOccMesh: null,   // single draw-call depth occlusion mesh
+  meshStateData: null,   // Uint8Array(256 * 4)
+  meshStateTex: null,    // THREE.DataTexture(256 x 1)
+  totalPointCount: 0,
   loadedSourceKey: null,
+  camAnim: null,
   defaultCamPos: new THREE.Vector3(0, 1.35, 3.2),
   defaultTarget: new THREE.Vector3(0, 1.05, 0),
 };
 
-const monoTextureCache = new Map();
+const fallbackWhiteTex = (() => {
+  const data = new Uint8Array([255, 255, 255, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+const textureSamplerCache = new WeakMap();
 
 const hostEl = document.getElementById("av-canvas-host");
 if (hostEl) {
+  const layoutEl = hostEl.closest(".av-layout");
   const modelStatusEl = document.getElementById("av-model-status");
   const dbStatusEl = document.getElementById("av-db-status");
   const meshCounterEl = document.getElementById("av-mesh-counter");
@@ -123,7 +230,11 @@ if (hostEl) {
   const signinPasswordEl = document.getElementById("av-signin-password");
   const signoutBtnEl = document.getElementById("btn-av-signout");
 
-  const btnTone = document.getElementById("btn-av-tone");
+  const btnModeTypo = document.getElementById("btn-av-mode-typo");
+  const btnModeMesh = document.getElementById("btn-av-mode-mesh");
+  const scriptControlsEl = document.getElementById("av-script-controls");
+  const scriptButtons = Array.from(document.querySelectorAll(".av-script-btn"));
+  const btnColor = document.getElementById("btn-av-color");
   const btnIsolate = document.getElementById("btn-av-isolate");
   const btnHide = document.getElementById("btn-av-hide");
   const btnReset = document.getElementById("btn-av-reset");
@@ -131,57 +242,66 @@ if (hostEl) {
   const btnAutoRotate = document.getElementById("btn-av-autorotate");
 
   // =========================================================
-  // THREE.JS SCENE SETUP (MONOCHROME STUDIO LIGHTING)
+  // THREE.JS SCENE SETUP (PURE #000000 SCULPTURE STAGE)
   // =========================================================
   const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
 
   const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 100);
   camera.position.copy(state.defaultCamPos);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMapping = THREE.NoToneMapping;
   hostEl.appendChild(renderer.domElement);
+
+  const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.07;
-  controls.minDistance = 0.6;
-  controls.maxDistance = 10;
+  controls.dampingFactor = 0.08;
+  controls.rotateSpeed = 0.78;
+  controls.zoomSpeed = 0.88;
+  controls.panSpeed = 0.82;
+  controls.minDistance = 0.10;
+  controls.maxDistance = 9.0;
   controls.target.copy(state.defaultTarget);
   controls.update();
 
-  scene.add(new THREE.AmbientLight(0xd4d4d8, 0.68));
+  controls.addEventListener("start", () => {
+    state.camAnim = null;
+  });
 
-  const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
-  keyLight.position.set(2.5, 4.2, 3.2);
-  scene.add(keyLight);
-
-  const rimLight = new THREE.DirectionalLight(0xa1a1aa, 0.95);
-  rimLight.position.set(-3.0, 2.5, -2.5);
-  scene.add(rimLight);
-
-  const fillLight = new THREE.DirectionalLight(0x71717a, 0.48);
-  fillLight.position.set(0, -2.0, 2.0);
-  scene.add(fillLight);
-
-  const gridHelper = new THREE.GridHelper(4, 16, 0x262626, 0x121214);
+  const gridHelper = new THREE.GridHelper(4, 16, 0x16161a, 0x0b0b0e);
   gridHelper.position.y = 0;
   scene.add(gridHelper);
 
+  // Original picking meshes live in modelRoot (layer 1 in TYPO mode); single merged glyph & occlusion objects live in pointsRoot (layer 0).
   const modelRoot = new THREE.Group();
   scene.add(modelRoot);
 
+  const pointsRoot = new THREE.Group();
+  scene.add(pointsRoot);
+
   const raycaster = new THREE.Raycaster();
+  raycaster.layers.enable(1);
   const pointer = new THREE.Vector2();
   let pointerDownPos = { x: 0, y: 0 };
+  let isPointerDragging = false;
+  let lastHoverCheckTime = 0;
 
   const dracoLoader = new DRACOLoader();
   dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
+
+  // =========================================================
+  // UTILITIES & MUSCLE TERMINOLOGY
+  // =========================================================
+  function isMobileViewport() {
+    return window.innerWidth <= 860 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "");
+  }
 
   function escHtml(str) {
     return String(str || "")
@@ -200,33 +320,13 @@ if (hostEl) {
     return Boolean(state.user && state.user.email === ADMIN_EMAIL);
   }
 
-  async function loadMuscleDatabase() {
-    if (sb) {
-      try {
-        const { data, error } = await sb
-          .from("anatomy_muscles")
-          .select("*")
-          .order("region", { ascending: true })
-          .order("name_ko", { ascending: true });
+  const NON_MUSCLE_RE =
+    /(cartilage|ligament|tract|eye|teeth|skull|cranium|mandible|clavicle|scapula|sternum|humerus|radius|ulna|femur|tibia|fibula|patella|pelvis|sacrum|coccyx|ischium|rib|carpal|tarsal|phalan|calcaneus|talus|cubo|navicular|cuneiform|capitate|hamate|lunate|pisiform|scaphoid|trapezium|trapezoid|triquetral|metacarpal|metatarsal|^c[1-7]$|^t\d+$|^l[1-5]$)/i;
 
-        if (!error && Array.isArray(data) && data.length > 0) {
-          state.musclesData = data;
-          if (dbStatusEl) {
-            dbStatusEl.textContent = `DB: LIVE (${data.length})`;
-            dbStatusEl.classList.add("is-live");
-          }
-          renderMeshChips(searchEl ? searchEl.value : "");
-          renderDetailPanel();
-          return;
-        }
-      } catch (err) {
-        console.warn("[ANATOMY 3D] Supabase fallback triggered:", err);
-      }
-    }
-    state.musclesData = FALLBACK_MUSCLES;
-    if (dbStatusEl) {
-      dbStatusEl.textContent = `DB: DUMMY FALLBACK (${FALLBACK_MUSCLES.length})`;
-    }
+  function isBoneOrNonMuscle(meshName, origMatName) {
+    const matLow = String(origMatName || "").toLowerCase();
+    if (matLow.includes("skeleton") || matLow.includes("eyeball")) return true;
+    return NON_MUSCLE_RE.test(String(meshName || ""));
   }
 
   function findMuscleRecord(meshName) {
@@ -246,102 +346,1105 @@ if (hostEl) {
     return null;
   }
 
-  function getMonochromeTexture(origTex) {
-    if (!origTex || !origTex.image) return null;
-    if (monoTextureCache.has(origTex.uuid)) {
-      return monoTextureCache.get(origTex.uuid);
+  function formatGlyphPhrase(raw, isEnglish = false) {
+    let s = String(raw || "")
+      .replace(/[.·]+/g, " ")
+      .trim();
+    if (!s) return " ";
+    if (isEnglish) {
+      s = s.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+    } else {
+      s = s.replace(/\s+/g, "");
+    }
+    if (!s) return " ";
+    return s.endsWith(" ") ? s : `${s} `;
+  }
+
+  function getMeshTermSet(meshName, isBone = false) {
+    const rec = isBone ? null : findMuscleRecord(meshName);
+    if (rec) {
+      const mk = normKey(rec.mesh_key);
+      const mapEntry = MUSCLE_TERMS_MAP[mk];
+      const hanjaRaw = String(rec.name_ko || (mapEntry && mapEntry.hanja) || "").trim();
+      const koParsed = String(rec.other_names || "").split(/[·(]/)[0].trim();
+      const koRaw = koParsed || (mapEntry && mapEntry.ko) || hanjaRaw;
+      const enRaw = String(rec.name_en || (mapEntry && mapEntry.en) || meshName.replace(/_/g, " ")).trim();
+      return {
+        ko: formatGlyphPhrase(koRaw, false),
+        hanja: formatGlyphPhrase(hanjaRaw || koRaw, false),
+        eng: formatGlyphPhrase(enRaw, true),
+      };
     }
 
-    try {
-      const img = origTex.image;
-      const w = img.width || img.naturalWidth || 0;
-      const h = img.height || img.naturalHeight || 0;
-      if (!w || !h) return null;
-
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0, w, h);
-
-      const imgData = ctx.getImageData(0, 0, w, h);
-      const d = imgData.data;
-      for (let i = 0; i < d.length; i += 4) {
-        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        const boosted = Math.max(0, Math.min(255, (lum - 128) * 1.18 + 136));
-        d[i] = Math.round(boosted * 0.96);
-        d[i + 1] = Math.round(boosted * 0.98);
-        d[i + 2] = Math.round(Math.min(255, boosted * 1.03));
+    const nMesh = normKey(meshName);
+    const dict = isBone ? BONE_TERMS_MAP : MUSCLE_TERMS_MAP;
+    let bestKey = null;
+    for (const k of Object.keys(dict)) {
+      if (nMesh.includes(k)) {
+        if (!bestKey || k.length > bestKey.length) bestKey = k;
       }
-      ctx.putImageData(imgData, 0, 0);
+    }
+    if (bestKey) {
+      const t = dict[bestKey];
+      return {
+        ko: formatGlyphPhrase(t.ko, false),
+        hanja: formatGlyphPhrase(t.hanja, false),
+        eng: formatGlyphPhrase(t.en, true),
+      };
+    }
 
-      const monoTex = new THREE.CanvasTexture(canvas);
-      monoTex.flipY = origTex.flipY;
-      monoTex.wrapS = origTex.wrapS;
-      monoTex.wrapT = origTex.wrapT;
-      monoTex.colorSpace = THREE.SRGBColorSpace;
-      monoTex.needsUpdate = true;
+    const cleanedEn = String(meshName || (isBone ? "BONE" : "MUSCLE"))
+      .replace(/_[LR]$/i, "")
+      .replace(/_/g, " ")
+      .trim()
+      .toUpperCase();
+    const engPhrase = formatGlyphPhrase(cleanedEn || (isBone ? "BONE" : "MUSCLE"), true);
+    return {
+      ko: isBone ? "뼈 " : engPhrase,
+      hanja: isBone ? "골격 " : engPhrase,
+      eng: engPhrase,
+    };
+  }
 
-      monoTextureCache.set(origTex.uuid, monoTex);
-      return monoTex;
-    } catch (err) {
-      console.warn("[ANATOMY 3D] Monochrome texture synthesis fallback:", err);
-      return null;
+  // =========================================================
+  // UNIFIED GLYPH ATLAS (INDEX 0 = BLANK SPACE, ZERO DOTS)
+  // =========================================================
+  function buildGlyphAtlas(meshes) {
+    const chars = [];
+    const charMap = new Map();
+
+    const addChar = (ch) => {
+      if (!ch || charMap.has(ch)) return charMap.get(ch);
+      const idx = chars.length;
+      chars.push(ch);
+      charMap.set(ch, idx);
+      return idx;
+    };
+
+    // Index 0 MUST remain blank transparent space (clean word gap, no dots)
+    addChar(" ");
+
+    // Indices 1..7 are clean non-dot ASCII density symbols
+    for (const ch of ASCII_RAMP) addChar(ch);
+
+    // Latin uppercase + digits (no '.' or '·')
+    for (const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
+      addChar(ch);
+    }
+
+    // Collect every unique Korean / Hanja character used across loaded meshes
+    for (const mesh of meshes) {
+      const terms = getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
+      mesh.userData.terms = terms;
+      for (const ch of terms.ko) addChar(ch);
+      for (const ch of terms.hanja) addChar(ch);
+      for (const ch of terms.eng) addChar(ch);
+    }
+
+    const total = chars.length;
+    const gridSize = total <= 256 ? 16 : Math.ceil(Math.sqrt(total));
+    const cellSize = gridSize <= 16 ? 64 : 48;
+    const canvas = document.createElement("canvas");
+    canvas.width = gridSize * cellSize;
+    canvas.height = gridSize * cellSize;
+
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    for (let i = 1; i < chars.length; i++) {
+      const ch = chars[i];
+      const col = i % gridSize;
+      const row = Math.floor(i / gridSize);
+      const cx = col * cellSize + cellSize / 2;
+      const cy = row * cellSize + cellSize / 2 + 1;
+
+      const isHangul = /[\uAC00-\uD7A3]/.test(ch);
+      if (isHangul) {
+        ctx.font = `600 ${Math.floor(cellSize * 0.72)}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
+      } else {
+        ctx.font = `600 ${Math.floor(cellSize * 0.74)}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
+      }
+      ctx.fillText(ch, cx, cy);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.flipY = false;
+    texture.generateMipmaps = true;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.anisotropy = maxAnisotropy;
+    texture.needsUpdate = true;
+
+    return { texture, gridSize, charMap };
+  }
+
+  // =========================================================
+  // ORIGINAL TEXTURE SAMPLER (FOR COLOR : ON)
+  // =========================================================
+  function getTextureSampler(tex) {
+    if (!tex || !tex.image) return null;
+    if (textureSamplerCache.has(tex)) return textureSamplerCache.get(tex);
+
+    const img = tex.image;
+    const iw = img.width || img.videoWidth || 0;
+    const ih = img.height || img.videoHeight || 0;
+    if (!iw || !ih) return null;
+
+    const maxDim = 512;
+    const scale = Math.min(1, maxDim / Math.max(iw, ih));
+    const w = Math.max(1, Math.round(iw * scale));
+    const h = Math.max(1, Math.round(ih * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const sampler = {
+      data: ctx.getImageData(0, 0, w, h).data,
+      width: w,
+      height: h,
+      flipY: Boolean(tex.flipY),
+    };
+    textureSamplerCache.set(tex, sampler);
+    return sampler;
+  }
+
+  function sampleTexColor(sampler, u, v, fallbackColor) {
+    if (!sampler) return [fallbackColor.r, fallbackColor.g, fallbackColor.b];
+    const uu = ((u % 1) + 1) % 1;
+    const vv = ((v % 1) + 1) % 1;
+    const py = sampler.flipY
+      ? Math.min(sampler.height - 1, Math.max(0, Math.floor((1 - vv) * (sampler.height - 1))))
+      : Math.min(sampler.height - 1, Math.max(0, Math.floor(vv * (sampler.height - 1))));
+    const px = Math.min(sampler.width - 1, Math.max(0, Math.floor(uu * (sampler.width - 1))));
+    const idx = (py * sampler.width + px) * 4;
+    return [
+      sampler.data[idx] / 255,
+      sampler.data[idx + 1] / 255,
+      sampler.data[idx + 2] / 255,
+    ];
+  }
+
+  // =========================================================
+  // ROW-ORDERED CONTOUR SLICING + MERGED SINGLE-DRAW-CALL ENGINE
+  // =========================================================
+  function extractMeshWorldData(mesh) {
+    const geom = mesh.geometry;
+    if (!geom || !geom.attributes.position) {
+      return { worldPos: null, worldNorm: null, uvAttr: null, indexAttr: null, vertCount: 0, triCount: 0 };
+    }
+
+    const posAttr = geom.attributes.position;
+    let normAttr = geom.attributes.normal;
+    if (!normAttr) {
+      geom.computeVertexNormals();
+      normAttr = geom.attributes.normal;
+    }
+    const uvAttr = geom.attributes.uv;
+    const indexAttr = geom.index;
+
+    const matW = mesh.matrixWorld;
+    const normMat = new THREE.Matrix3().getNormalMatrix(matW);
+
+    const vertCount = posAttr.count;
+    const worldPos = new Float32Array(vertCount * 3);
+    const worldNorm = new Float32Array(vertCount * 3);
+    const vTmp = new THREE.Vector3();
+    const nTmp = new THREE.Vector3();
+
+    for (let i = 0; i < vertCount; i++) {
+      vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(matW);
+      worldPos[i * 3] = vTmp.x;
+      worldPos[i * 3 + 1] = vTmp.y;
+      worldPos[i * 3 + 2] = vTmp.z;
+
+      if (normAttr) {
+        nTmp.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
+      } else {
+        nTmp.set(0, 1, 0);
+      }
+      worldNorm[i * 3] = nTmp.x;
+      worldNorm[i * 3 + 1] = nTmp.y;
+      worldNorm[i * 3 + 2] = nTmp.z;
+    }
+
+    const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(vertCount / 3);
+    return { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount };
+  }
+
+  function sampleMeshContourRows(mesh, surfData, isBone, mobile, texSampler, origColor) {
+    const { worldPos, worldNorm, uvAttr, indexAttr, vertCount, triCount } = surfData;
+    if (!worldPos || vertCount === 0 || triCount === 0) return [];
+
+    // Finer, denser micro-typography grid pitch
+    const stepRow = isBone ? (mobile ? 0.0080 : 0.0058) : (mobile ? 0.0052 : 0.0036);
+    const stepCol = isBone ? (mobile ? 0.0070 : 0.0052) : (mobile ? 0.0046 : 0.0032);
+    const normalOffset = isBone ? 0.0010 : 0.0013;
+    const minGap = stepCol * 0.62;
+
+    const getVert = (idx) => ({
+      x: worldPos[idx * 3],
+      y: worldPos[idx * 3 + 1],
+      z: worldPos[idx * 3 + 2],
+      nx: worldNorm[idx * 3],
+      ny: worldNorm[idx * 3 + 1],
+      nz: worldNorm[idx * 3 + 2],
+      u: uvAttr ? uvAttr.getX(idx) : 0.5,
+      v: uvAttr ? uvAttr.getY(idx) : 0.5,
+    });
+
+    // Canonical edge intersection guarantees identical (x, z) across shared triangle edges for polyline stitching
+    const intersectEdgeY = (pA, pB, planeY) => {
+      const a = pA.y <= pB.y ? pA : pB;
+      const b = pA.y <= pB.y ? pB : pA;
+      const dy = b.y - a.y;
+      if (dy < 1e-8) return null;
+      if (planeY < a.y - 1e-7 || planeY > b.y + 1e-7) return null;
+      const t = Math.max(0, Math.min(1, (planeY - a.y) / dy));
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: planeY,
+        z: a.z + (b.z - a.z) * t,
+        nx: a.nx + (b.nx - a.nx) * t,
+        ny: a.ny + (b.ny - a.ny) * t,
+        nz: a.nz + (b.nz - a.nz) * t,
+        u: a.u + (b.u - a.u) * t,
+        v: a.v + (b.v - a.v) * t,
+      };
+    };
+
+    const rowSegments = new Map();
+    const flatCapsPoints = [];
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+      const A = getVert(i0);
+      const B = getVert(i1);
+      const C = getVert(i2);
+
+      const minY = Math.min(A.y, B.y, C.y);
+      const maxY = Math.max(A.y, B.y, C.y);
+      const rMin = Math.ceil(minY / stepRow);
+      const rMax = Math.floor(maxY / stepRow);
+
+      for (let r = rMin; r <= rMax; r++) {
+        const planeY = r * stepRow;
+        const hits = [];
+        const hAB = intersectEdgeY(A, B, planeY);
+        const hBC = intersectEdgeY(B, C, planeY);
+        const hCA = intersectEdgeY(C, A, planeY);
+        if (hAB) hits.push(hAB);
+        if (hBC) hits.push(hBC);
+        if (hCA) hits.push(hCA);
+        if (hits.length < 2) continue;
+
+        let P0 = hits[0];
+        let P1 = hits[1];
+        if (hits.length > 2) {
+          let bestD2 = -1;
+          for (let a = 0; a < hits.length; a++) {
+            for (let b = a + 1; b < hits.length; b++) {
+              const d2 = (hits[a].x - hits[b].x) ** 2 + (hits[a].z - hits[b].z) ** 2;
+              if (d2 > bestD2) {
+                bestD2 = d2;
+                P0 = hits[a];
+                P1 = hits[b];
+              }
+            }
+          }
+        }
+
+        const segLen = Math.hypot(P1.x - P0.x, P1.z - P0.z);
+        if (segLen < 1e-6) continue;
+
+        // Orient every segment left-to-right along tangent (up x outwardNormal = (nz, 0, -nx))
+        const avgNx = (P0.nx + P1.nx) * 0.5;
+        const avgNz = (P0.nz + P1.nz) * 0.5;
+        const dotRight = (P1.x - P0.x) * avgNz + (P1.z - P0.z) * -avgNx;
+        if (dotRight < 0) {
+          const tmp = P0;
+          P0 = P1;
+          P1 = tmp;
+        }
+
+        let list = rowSegments.get(r);
+        if (!list) {
+          list = [];
+          rowSegments.set(r, list);
+        }
+        list.push({ p0: P0, p1: P1, len: segLen });
+      }
+
+      // Fill horizontal caps (clavicle/deltoid tops, crown) left-to-right along X
+      const e1x = B.x - A.x, e1y = B.y - A.y, e1z = B.z - A.z;
+      const e2x = C.x - A.x, e2y = C.y - A.y, e2z = C.z - A.z;
+      const cx = e1y * e2z - e1z * e2y;
+      const cy = e1z * e2x - e1x * e2z;
+      const cz = e1x * e2y - e1y * e2x;
+      const area2 = Math.hypot(cx, cy, cz);
+      if (area2 > 1e-8 && Math.abs(cy) / area2 > 0.78) {
+        const minZ = Math.min(A.z, B.z, C.z);
+        const maxZ = Math.max(A.z, B.z, C.z);
+        const rzMin = Math.ceil(minZ / stepRow);
+        const rzMax = Math.floor(maxZ / stepRow);
+        const edges = [[A, B], [B, C], [C, A]];
+        for (let rz = rzMin; rz <= rzMax; rz++) {
+          const planeZ = rz * stepRow;
+          const hits = [];
+          for (let e = 0; e < 3; e++) {
+            const eA = edges[e][0].z <= edges[e][1].z ? edges[e][0] : edges[e][1];
+            const eB = edges[e][0].z <= edges[e][1].z ? edges[e][1] : edges[e][0];
+            const dz = eB.z - eA.z;
+            if (dz < 1e-8 || planeZ < eA.z - 1e-7 || planeZ > eB.z + 1e-7) continue;
+            const tc = Math.max(0, Math.min(1, (planeZ - eA.z) / dz));
+            hits.push({
+              x: eA.x + (eB.x - eA.x) * tc,
+              y: eA.y + (eB.y - eA.y) * tc,
+              z: planeZ,
+              nx: eA.nx + (eB.nx - eA.nx) * tc,
+              ny: eA.ny + (eB.ny - eA.ny) * tc,
+              nz: eA.nz + (eB.nz - eA.nz) * tc,
+              u: eA.u + (eB.u - eA.u) * tc,
+              v: eA.v + (eB.v - eA.v) * tc,
+            });
+          }
+          if (hits.length < 2) continue;
+          let H0 = hits[0], H1 = hits[1];
+          if (H1.x < H0.x) { const tmp = H0; H0 = H1; H1 = tmp; }
+          const sl = Math.hypot(H1.x - H0.x, H1.y - H0.y);
+          const steps = Math.max(1, Math.round(sl / stepCol));
+          for (let s = 0; s <= steps; s++) {
+            const ts = s / steps;
+            flatCapsPoints.push({
+              x: H0.x + (H1.x - H0.x) * ts,
+              y: H0.y + (H1.y - H0.y) * ts,
+              z: planeZ,
+              nx: H0.nx + (H1.nx - H0.nx) * ts,
+              ny: H0.ny + (H1.ny - H0.ny) * ts,
+              nz: H0.nz + (H1.nz - H0.nz) * ts,
+              u: H0.u + (H1.u - H0.u) * ts,
+              v: H0.v + (H1.v - H0.v) * ts,
+              col: s,
+            });
+          }
+        }
+      }
+    }
+
+    const occupied = new Set();
+    const points = [];
+
+    const pushPoint = (p, colIdx) => {
+      const nl = Math.hypot(p.nx, p.ny, p.nz);
+      if (nl < 1e-6) return false;
+      const ux = p.nx / nl;
+      const uy = p.ny / nl;
+      const uz = p.nz / nl;
+      const ox = p.x + ux * normalOffset;
+      const oy = p.y + uy * normalOffset;
+      const oz = p.z + uz * normalOffset;
+
+      const gx = Math.round(ox / minGap);
+      const gy = Math.round(oy / minGap);
+      const gz = Math.round(oz / minGap);
+      const cellKey = `${gx}|${gy}|${gz}`;
+      if (occupied.has(cellKey)) return false;
+      occupied.add(cellKey);
+
+      const rgb = sampleTexColor(texSampler, p.u, p.v, origColor);
+      points.push({
+        x: ox,
+        y: oy,
+        z: oz,
+        nx: ux,
+        ny: uy,
+        nz: uz,
+        r: rgb[0],
+        g: rgb[1],
+        b: rgb[2],
+        col: colIdx,
+      });
+      return true;
+    };
+
+    const ptKey = (p) => `${Math.round(p.x * 2000)},${Math.round(p.z * 2000)}`;
+
+    // Stitch row segments into continuous left-to-right contour chains and resample at uniform stepCol
+    const sortedRows = Array.from(rowSegments.keys()).sort((a, b) => b - a);
+    for (const r of sortedRows) {
+      const segs = rowSegments.get(r);
+      const nSeg = segs.length;
+      if (nSeg === 0) continue;
+
+      const outAdj = new Map();
+      const inSet = new Set();
+      for (let i = 0; i < nSeg; i++) {
+        const sk = ptKey(segs[i].p0);
+        const ek = ptKey(segs[i].p1);
+        let arr = outAdj.get(sk);
+        if (!arr) {
+          arr = [];
+          outAdj.set(sk, arr);
+        }
+        arr.push(i);
+        inSet.add(ek);
+      }
+
+      const used = new Uint8Array(nSeg);
+      const chains = [];
+
+      const traceFrom = (startIdx) => {
+        const chain = [];
+        let cur = startIdx;
+        while (cur !== -1 && !used[cur]) {
+          used[cur] = 1;
+          chain.push(segs[cur]);
+          const ek = ptKey(segs[cur].p1);
+          const nextList = outAdj.get(ek);
+          let nextIdx = -1;
+          if (nextList) {
+            for (let j = 0; j < nextList.length; j++) {
+              if (!used[nextList[j]]) {
+                nextIdx = nextList[j];
+                break;
+              }
+            }
+          }
+          cur = nextIdx;
+        }
+        if (chain.length > 0) chains.push(chain);
+      };
+
+      // Open chains first (exact left edges), then closed loops
+      for (let i = 0; i < nSeg; i++) {
+        if (!used[i] && !inSet.has(ptKey(segs[i].p0))) traceFrom(i);
+      }
+      for (let i = 0; i < nSeg; i++) {
+        if (!used[i]) traceFrom(i);
+      }
+
+      for (const chain of chains) {
+        let totalLen = 0;
+        for (const s of chain) totalLen += s.len;
+        if (totalLen < stepCol * 0.45) continue;
+
+        let segIdx = 0;
+        let segStartDist = 0;
+        let colCursor = 0;
+
+        for (let d = 0; d <= totalLen + 1e-6; d += stepCol) {
+          const targetD = Math.min(d, totalLen);
+          while (segIdx < chain.length - 1 && segStartDist + chain[segIdx].len < targetD) {
+            segStartDist += chain[segIdx].len;
+            segIdx++;
+          }
+          const seg = chain[segIdx];
+          const tLocal = seg.len > 1e-7 ? Math.max(0, Math.min(1, (targetD - segStartDist) / seg.len)) : 0;
+          const a = seg.p0;
+          const b = seg.p1;
+          pushPoint({
+            x: a.x + (b.x - a.x) * tLocal,
+            y: a.y + (b.y - a.y) * tLocal,
+            z: a.z + (b.z - a.z) * tLocal,
+            nx: a.nx + (b.nx - a.nx) * tLocal,
+            ny: a.ny + (b.ny - a.ny) * tLocal,
+            nz: a.nz + (b.nz - a.nz) * tLocal,
+            u: a.u + (b.u - a.u) * tLocal,
+            v: a.v + (b.v - a.v) * tLocal,
+          }, colCursor++);
+        }
+      }
+    }
+
+    // Add horizontal cap points without overwriting already occupied cells
+    for (const cp of flatCapsPoints) {
+      pushPoint(cp, cp.col);
+    }
+
+    // Fallback for tiny meshes (< 12 points)
+    if (points.length < 12) {
+      const fallbackPts = [];
+      for (let i = 0; i < vertCount; i++) {
+        fallbackPts.push(getVert(i));
+      }
+      fallbackPts.sort((a, b) => (Math.abs(b.y - a.y) > stepRow ? b.y - a.y : a.x - b.x));
+      for (let i = 0; i < fallbackPts.length; i++) {
+        pushPoint(fallbackPts[i], i);
+      }
+    }
+
+    return points;
+  }
+
+  function fillMergedPointCharIndices(meshes, charIdxAttr, atlas) {
+    if (!charIdxAttr || !atlas) return;
+    const arr = charIdxAttr.array;
+
+    const toIdxArr = (phrase) => {
+      const out = [];
+      for (const ch of phrase) {
+        const idx = atlas.charMap.get(ch);
+        if (idx !== undefined) out.push(idx);
+      }
+      return out.length > 0 ? out : [0];
+    };
+
+    for (const mesh of meshes) {
+      const pts = mesh.userData.sampledPoints;
+      const offset = mesh.userData.pointOffset || 0;
+      const count = mesh.userData.pointCount || 0;
+      if (!pts || count === 0) continue;
+
+      const terms = getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
+      mesh.userData.terms = terms;
+
+      const koArr = toIdxArr(terms.ko);
+      const hanjaArr = toIdxArr(terms.hanja);
+      const engArr = toIdxArr(terms.eng);
+
+      for (let i = 0; i < count; i++) {
+        const col = pts[i].col || 0;
+        const base = (offset + i) * 3;
+        arr[base] = koArr[col % koArr.length];
+        arr[base + 1] = hanjaArr[col % hanjaArr.length];
+        arr[base + 2] = engArr[col % engArr.length];
+      }
+    }
+    charIdxAttr.needsUpdate = true;
+  }
+
+  function buildMergedTypoObjects(meshes, totalPoints, totalTris, atlas, mobile) {
+    // 1. State DataTexture (256x1 RGBA: R=visible, G=selected, B=hovered, A=dimmed)
+    const stateData = new Uint8Array(256 * 4);
+    for (let i = 0; i < meshes.length && i < 256; i++) {
+      stateData[i * 4] = 255;
+    }
+    const stateTex = new THREE.DataTexture(stateData, 256, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+    stateTex.minFilter = THREE.NearestFilter;
+    stateTex.magFilter = THREE.NearestFilter;
+    stateTex.generateMipmaps = false;
+    stateTex.needsUpdate = true;
+    state.meshStateData = stateData;
+    state.meshStateTex = stateTex;
+
+    // 2. Merged Depth-Occlusion Geometry (1 single draw call for all 237 Z-buffer occluders)
+    const occPositions = new Float32Array(totalTris * 9);
+    const occMeshIds = new Float32Array(totalTris * 3);
+    let occTriCursor = 0;
+
+    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+      const mesh = meshes[mIdx];
+      const sd = mesh.userData.surfData;
+      if (!sd || !sd.worldPos || sd.triCount === 0) continue;
+      const { worldPos, indexAttr, triCount } = sd;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+        const pBase = occTriCursor * 9;
+        occPositions[pBase] = worldPos[i0 * 3];
+        occPositions[pBase + 1] = worldPos[i0 * 3 + 1];
+        occPositions[pBase + 2] = worldPos[i0 * 3 + 2];
+        occPositions[pBase + 3] = worldPos[i1 * 3];
+        occPositions[pBase + 4] = worldPos[i1 * 3 + 1];
+        occPositions[pBase + 5] = worldPos[i1 * 3 + 2];
+        occPositions[pBase + 6] = worldPos[i2 * 3];
+        occPositions[pBase + 7] = worldPos[i2 * 3 + 1];
+        occPositions[pBase + 8] = worldPos[i2 * 3 + 2];
+
+        const idBase = occTriCursor * 3;
+        occMeshIds[idBase] = mIdx;
+        occMeshIds[idBase + 1] = mIdx;
+        occMeshIds[idBase + 2] = mIdx;
+        occTriCursor++;
+      }
+      mesh.userData.surfData = null; // free temporary geometry arrays
+    }
+
+    const occGeom = new THREE.BufferGeometry();
+    occGeom.setAttribute("position", new THREE.BufferAttribute(occPositions.subarray(0, occTriCursor * 9), 3));
+    occGeom.setAttribute("aMeshId", new THREE.BufferAttribute(occMeshIds.subarray(0, occTriCursor * 3), 1));
+
+    const occVertexShader = `
+      attribute float aMeshId;
+      uniform sampler2D uMeshStateTex;
+      void main() {
+        float vis = texture2D(uMeshStateTex, vec2((aMeshId + 0.5) / 256.0, 0.5)).r;
+        if (vis < 0.5) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `;
+
+    const occMatSolid = new THREE.ShaderMaterial({
+      uniforms: { uMeshStateTex: { value: stateTex } },
+      vertexShader: occVertexShader,
+      fragmentShader: `void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }`,
+      colorWrite: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
+    });
+
+    const occMatWire = new THREE.ShaderMaterial({
+      uniforms: { uMeshStateTex: { value: stateTex } },
+      vertexShader: occVertexShader,
+      fragmentShader: `void main() { gl_FragColor = vec4(0.16, 0.16, 0.19, 1.0); }`,
+      wireframe: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+
+    const mergedOccMesh = new THREE.Mesh(occGeom, state.wireframe ? occMatWire : occMatSolid);
+    mergedOccMesh.name = "ANATOMY_MERGED_OCCLUDER";
+    mergedOccMesh.renderOrder = 1;
+    mergedOccMesh.frustumCulled = false;
+    mergedOccMesh.userData.occMatSolid = occMatSolid;
+    mergedOccMesh.userData.occMatWire = occMatWire;
+    state.mergedOccMesh = mergedOccMesh;
+    pointsRoot.add(mergedOccMesh);
+
+    // 3. Merged Point-Glyph Geometry (1 single draw call for all glyphs)
+    const positions = new Float32Array(totalPoints * 3);
+    const normals = new Float32Array(totalPoints * 3);
+    const colors = new Float32Array(totalPoints * 3);
+    const charIdx = new Float32Array(totalPoints * 3);
+    const meshMeta = new Float32Array(totalPoints * 2);
+
+    let ptCursor = 0;
+    for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+      const mesh = meshes[mIdx];
+      const pts = mesh.userData.sampledPoints || [];
+      const isBoneFlag = mesh.userData.isBone ? 1.0 : 0.0;
+      mesh.userData.pointOffset = ptCursor;
+      mesh.userData.pointCount = pts.length;
+
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const i3 = (ptCursor + i) * 3;
+        positions[i3] = p.x;
+        positions[i3 + 1] = p.y;
+        positions[i3 + 2] = p.z;
+        normals[i3] = p.nx;
+        normals[i3 + 1] = p.ny;
+        normals[i3 + 2] = p.nz;
+        colors[i3] = p.r;
+        colors[i3 + 1] = p.g;
+        colors[i3 + 2] = p.b;
+
+        const i2 = (ptCursor + i) * 2;
+        meshMeta[i2] = mIdx;
+        meshMeta[i2 + 1] = isBoneFlag;
+      }
+      ptCursor += pts.length;
+    }
+
+    const ptGeom = new THREE.BufferGeometry();
+    ptGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    ptGeom.setAttribute("aNormal", new THREE.BufferAttribute(normals, 3));
+    ptGeom.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+    const charIdxAttr = new THREE.BufferAttribute(charIdx, 3);
+    ptGeom.setAttribute("aCharIdx", charIdxAttr);
+    ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(meshMeta, 2));
+
+    fillMergedPointCharIndices(meshes, charIdxAttr, atlas);
+
+    // Finer & smaller micro-typography sizing
+    const worldSize = mobile ? 0.0056 : 0.0038;
+    const h = hostEl.clientHeight || 700;
+    const fovRad = (camera.fov * Math.PI) / 180;
+    const projScale = h / (2 * Math.tan(fovRad / 2));
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+    const scriptNum =
+      state.scriptMode === "hanja" ? 1.0 :
+      state.scriptMode === "eng" ? 2.0 :
+      state.scriptMode === "ascii" ? 3.0 : 0.0;
+
+    const ptMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uAtlas: { value: atlas.texture },
+        uGridSize: { value: atlas.gridSize },
+        uMeshStateTex: { value: stateTex },
+        uWorldSize: { value: worldSize },
+        uProjectionScale: { value: projScale },
+        uDpr: { value: dpr },
+        uScriptMode: { value: scriptNum },
+        uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
+      },
+      vertexShader: `
+        attribute vec3 aNormal;
+        attribute vec3 aCharIdx;
+        attribute vec3 aColor;
+        attribute vec2 aMeshMeta;
+
+        uniform sampler2D uMeshStateTex;
+        uniform float uWorldSize;
+        uniform float uProjectionScale;
+        uniform float uDpr;
+
+        varying vec3 vCharIdx;
+        varying vec3 vColor;
+        varying vec4 vMeshState;
+        varying float vIsBone;
+        varying float vShade;
+        varying float vRim;
+        varying float vFacing;
+
+        void main() {
+          vec4 mState = texture2D(uMeshStateTex, vec2((aMeshMeta.x + 0.5) / 256.0, 0.5));
+          vMeshState = mState;
+          if (mState.r < 0.5) {
+            gl_PointSize = 0.0;
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+          }
+
+          vec3 N = normalize(normalMatrix * aNormal);
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+
+          vec3 V = normalize(-mvPosition.xyz);
+          float ndotv = dot(N, V);
+          vFacing = ndotv;
+          vCharIdx = aCharIdx;
+          vColor = aColor;
+          vIsBone = aMeshMeta.y;
+
+          float dist = max(0.08, -mvPosition.z);
+          float boneScale = aMeshMeta.y > 0.5 ? 0.78 : 1.0;
+          float ptSize = clamp((uWorldSize * boneScale * uProjectionScale * uDpr) / dist, 1.3 * uDpr, 21.0 * uDpr);
+          gl_PointSize = (ndotv < -0.06) ? 0.0 : ptSize;
+
+          // Raking studio key light + deep sculptural shading (rich shadows, zero harsh glare)
+          vec3 keyDir = normalize(vec3(-0.68, 0.58, 0.44));
+          vec3 fillDir = normalize(vec3(0.72, -0.25, 0.25));
+
+          float lambert = max(dot(N, keyDir), 0.0);
+          float tightWrap = pow(clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0), 2.4);
+          float diff = lambert * 0.80 + tightWrap * 0.20;
+          float fill = max(dot(N, fillDir), 0.0) * 0.07;
+          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.0);
+
+          vRim = rim;
+          vShade = pow(clamp(diff * 0.92 + fill + rim * 0.14, 0.0, 1.0), 1.42);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uAtlas;
+        uniform float uGridSize;
+        uniform float uScriptMode;
+        uniform float uColorEnabled;
+
+        varying vec3 vCharIdx;
+        varying vec3 vColor;
+        varying vec4 vMeshState;
+        varying float vIsBone;
+        varying float vShade;
+        varying float vRim;
+        varying float vFacing;
+
+        void main() {
+          float edgeFade = smoothstep(-0.04, 0.22, vFacing);
+          if (edgeFade <= 0.005) discard;
+
+          float charIdx = vCharIdx.x;
+          if (uScriptMode > 2.5) {
+            // Non-dot ASCII ramp indices 1..7 (- = + * # % @)
+            charIdx = 1.0 + clamp(floor(vShade * 6.99), 0.0, 6.0);
+          } else if (uScriptMode > 1.5) {
+            charIdx = vCharIdx.z;
+          } else if (uScriptMode > 0.5) {
+            charIdx = vCharIdx.y;
+          }
+
+          // Atlas index 0 is transparent blank space (clean gap, no dots)
+          if (charIdx < 0.5) discard;
+
+          float col = mod(charIdx, uGridSize);
+          float row = floor(charIdx / uGridSize);
+          vec2 localCoord = mix(vec2(0.03), vec2(0.97), gl_PointCoord);
+          vec2 uv = vec2(
+            (col + localCoord.x) / uGridSize,
+            (row + localCoord.y) / uGridSize
+          );
+
+          float glyph = texture2D(uAtlas, uv).a;
+          if (glyph < 0.03) discard;
+
+          float isSelected = step(0.5, vMeshState.g);
+          float isHovered = step(0.5, vMeshState.b);
+          float isDimmed = step(0.5, vMeshState.a);
+
+          vec3 outCol;
+          float alpha;
+
+          if (uColorEnabled > 0.5) {
+            float gray = dot(vColor, vec3(0.299, 0.587, 0.114));
+            vec3 mutedRgb = mix(vec3(gray), vColor, 0.64);
+            vec3 shadedCol = mutedRgb * mix(0.05, 0.84, vShade) + vec3(vRim * 0.10);
+
+            if (isSelected > 0.5) {
+              outCol = mix(shadedCol * 1.18, vec3(0.92), 0.10 + vRim * 0.22);
+              alpha = glyph * edgeFade * mix(0.36, 0.96, vShade);
+            } else if (isDimmed > 0.5) {
+              outCol = shadedCol * 0.24;
+              alpha = glyph * edgeFade * mix(0.14, 0.56, vShade);
+            } else if (vIsBone > 0.5) {
+              outCol = shadedCol * 0.28;
+              alpha = glyph * edgeFade * mix(0.14, 0.42, vShade);
+            } else if (isHovered > 0.5) {
+              outCol = shadedCol * 1.12 + vec3(vRim * 0.14);
+              alpha = glyph * edgeFade * mix(0.28, 0.92, vShade);
+            } else {
+              outCol = shadedCol;
+              alpha = glyph * edgeFade * mix(0.22, 0.88, smoothstep(0.02, 0.70, vShade));
+            }
+          } else {
+            // Muted matte monochrome (deep sculptural grooves + restrained matte silver highlights)
+            if (isSelected > 0.5) {
+              float selLum = mix(0.10, 0.88, clamp(vShade * 1.15 + vRim * 0.34, 0.0, 1.0));
+              outCol = vec3(selLum);
+              alpha = glyph * edgeFade * mix(0.34, 0.96, vShade);
+            } else if (isHovered > 0.5) {
+              outCol = vec3(mix(0.08, 0.74, vShade));
+              alpha = glyph * edgeFade * mix(0.28, 0.92, vShade);
+            } else if (vIsBone > 0.5) {
+              float bMax = isDimmed > 0.5 ? 0.10 : 0.18;
+              outCol = vec3(mix(0.03, bMax, vShade));
+              alpha = glyph * edgeFade * mix(0.14, 0.42, vShade);
+            } else if (isDimmed > 0.5) {
+              outCol = vec3(mix(0.03, 0.18, vShade));
+              alpha = glyph * edgeFade * mix(0.14, 0.56, vShade);
+            } else {
+              outCol = vec3(mix(0.05, 0.64, vShade));
+              alpha = glyph * edgeFade * mix(0.22, 0.88, smoothstep(0.02, 0.70, vShade));
+            }
+          }
+
+          if (alpha < 0.015) discard;
+          gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+    });
+
+    const mergedPoints = new THREE.Points(ptGeom, ptMat);
+    mergedPoints.name = "ANATOMY_MERGED_GLYPHS";
+    mergedPoints.renderOrder = 2;
+    mergedPoints.frustumCulled = false;
+    state.mergedPoints = mergedPoints;
+    pointsRoot.add(mergedPoints);
+  }
+
+  // Fallback clean solid material for [ MESH ] inspection mode
+  function createSolidMeshViewMaterial(mesh, origMat) {
+    const origMap = origMat && origMat.map ? origMat.map : null;
+    const origColor = origMat && origMat.color ? origMat.color.clone() : new THREE.Color(0xb8bcc4);
+    const isBone = Boolean(mesh.userData.isBone);
+
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uOrigTex: { value: origMap || fallbackWhiteTex },
+        uHasOrigTex: { value: origMap ? 1.0 : 0.0 },
+        uOrigColor: { value: origColor },
+        uIsBone: { value: isBone ? 1.0 : 0.0 },
+        uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
+        uSelected: { value: 0.0 },
+        uHovered: { value: 0.0 },
+        uDimmed: { value: 0.0 },
+      },
+      wireframe: state.wireframe,
+      vertexShader: `
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uOrigTex;
+        uniform float uHasOrigTex;
+        uniform vec3 uOrigColor;
+        uniform float uIsBone;
+        uniform float uColorEnabled;
+        uniform float uSelected;
+        uniform float uHovered;
+        uniform float uDimmed;
+
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        varying vec2 vUv;
+
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 keyDir = normalize(vec3(-0.68, 0.58, 0.44));
+          vec3 fillDir = normalize(vec3(0.72, -0.25, 0.25));
+          vec3 backDir = normalize(vec3(0.25, 0.45, -0.82));
+
+          float lambert = max(dot(N, keyDir), 0.0);
+          float wrap = pow(clamp(dot(N, keyDir) * 0.5 + 0.5, 0.0, 1.0), 2.4);
+          float keyDiff = lambert * 0.80 + wrap * 0.20;
+          float fillDiff = max(dot(N, fillDir), 0.0) * 0.08;
+          float backDiff = max(dot(N, backDir), 0.0) * 0.10;
+          vec3 H = normalize(keyDir + V);
+          float spec = pow(max(dot(N, H), 0.0), 26.0) * 0.12;
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+          float lightScalar = pow(clamp(0.06 + keyDiff * 0.86 + fillDiff + backDiff, 0.0, 1.0), 1.32);
+
+          vec3 col;
+          if (uColorEnabled > 0.5) {
+            vec3 texRgb = uHasOrigTex > 0.5 ? texture2D(uOrigTex, vUv).rgb : uOrigColor;
+            float g = dot(texRgb, vec3(0.299, 0.587, 0.114));
+            vec3 mutedRgb = mix(vec3(g), texRgb, 0.68);
+            col = mutedRgb * lightScalar + vec3(spec * 0.7);
+            if (uSelected > 0.5) col = col * 1.18 + vec3(0.22 * fresnel);
+            else if (uDimmed > 0.5) col *= 0.26;
+            else if (uHovered > 0.5) col = col * 1.10 + vec3(0.12 * fresnel);
+          } else {
+            float baseTone = uIsBone > 0.5 ? 0.18 : 0.64;
+            if (uSelected > 0.5) baseTone = 0.86;
+            else if (uHovered > 0.5) baseTone = 0.74;
+            else if (uDimmed > 0.5) baseTone *= 0.26;
+            float v = 0.04 + baseTone * lightScalar + spec * (uSelected > 0.5 ? 0.9 : 0.4) + (uSelected > 0.5 ? 0.24 : 0.09) * fresnel;
+            col = vec3(v);
+          }
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        }
+      `,
+    });
+  }
+
+  function clearSceneAssets() {
+    if (state.atlasInfo && state.atlasInfo.texture) {
+      state.atlasInfo.texture.dispose();
+      state.atlasInfo = null;
+    }
+    if (state.meshStateTex) {
+      state.meshStateTex.dispose();
+      state.meshStateTex = null;
+      state.meshStateData = null;
+    }
+    if (state.mergedOccMesh) {
+      const m = state.mergedOccMesh;
+      if (m.userData.occMatSolid) m.userData.occMatSolid.dispose();
+      if (m.userData.occMatWire) m.userData.occMatWire.dispose();
+      if (m.geometry) m.geometry.dispose();
+      state.mergedOccMesh = null;
+    }
+    if (state.mergedPoints) {
+      if (state.mergedPoints.geometry) state.mergedPoints.geometry.dispose();
+      if (state.mergedPoints.material) state.mergedPoints.material.dispose();
+      state.mergedPoints = null;
+    }
+    state.totalPointCount = 0;
+
+    while (pointsRoot.children.length > 0) {
+      const child = pointsRoot.children[0];
+      pointsRoot.remove(child);
+    }
+    while (modelRoot.children.length > 0) {
+      modelRoot.remove(modelRoot.children[0]);
     }
   }
 
-  function createMonochromeMaterial(tone = 0x9ca3af) {
-    return new THREE.MeshStandardMaterial({
-      color: tone,
-      roughness: 0.65,
-      metalness: 0.08,
-      emissive: new THREE.Color(0x000000),
-      emissiveIntensity: 0.0,
-      wireframe: state.wireframe,
-    });
+  function rebuildAllGlyphIndices() {
+    if (!state.meshes.length || !state.mergedPoints) return;
+    if (state.atlasInfo && state.atlasInfo.texture) {
+      state.atlasInfo.texture.dispose();
+    }
+    const atlas = buildGlyphAtlas(state.meshes);
+    state.atlasInfo = atlas;
+
+    const charIdxAttr = state.mergedPoints.geometry.attributes.aCharIdx;
+    fillMergedPointCharIndices(state.meshes, charIdxAttr, atlas);
+
+    state.mergedPoints.material.uniforms.uAtlas.value = atlas.texture;
+    state.mergedPoints.material.uniforms.uGridSize.value = atlas.gridSize;
+  }
+
+  // =========================================================
+  // SUPABASE READ-ONLY HOOK
+  // =========================================================
+  async function loadMuscleDatabase() {
+    if (sb) {
+      try {
+        const { data, error } = await sb
+          .from("anatomy_muscles")
+          .select("*")
+          .order("region", { ascending: true })
+          .order("name_ko", { ascending: true });
+
+        if (!error && Array.isArray(data) && data.length > 0) {
+          state.musclesData = data;
+          if (dbStatusEl) {
+            dbStatusEl.textContent = `DB: LIVE (${data.length})`;
+            dbStatusEl.classList.add("is-live");
+          }
+          if (state.meshes.length > 0) {
+            rebuildAllGlyphIndices();
+          }
+          renderMeshChips(searchEl ? searchEl.value : "");
+          renderDetailPanel(false);
+          return;
+        }
+      } catch (err) {
+        console.warn("[ANATOMY 3D] Supabase fallback triggered:", err);
+      }
+    }
+    state.musclesData = FALLBACK_MUSCLES;
+    if (dbStatusEl) {
+      dbStatusEl.textContent = `DB: DUMMY FALLBACK (${FALLBACK_MUSCLES.length})`;
+    }
   }
 
   function buildDummyAnatomyRig() {
     const rig = new THREE.Group();
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x222226,
-      roughness: 0.85,
+      name: "Skeleton_Mat",
+      color: 0x3f3f46,
+      roughness: 0.8,
       metalness: 0.05,
-      transparent: true,
-      opacity: 0.55,
     });
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 24, 18), coreMat);
+    head.name = "Skull";
     head.position.set(0, 1.72, 0);
-    head.userData.nonInteractive = true;
     rig.add(head);
 
-    const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.72, 16), coreMat);
-    spine.position.set(0, 1.24, -0.02);
-    spine.userData.nonInteractive = true;
-    rig.add(spine);
-
-    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.16), coreMat);
-    pelvis.position.set(0, 0.84, 0);
-    pelvis.userData.nonInteractive = true;
-    rig.add(pelvis);
-
     const parts = [
-      { name: "Trapezius", geom: new THREE.ConeGeometry(0.22, 0.24, 20), pos: [0, 1.50, -0.07], rot: [0.18, 0, Math.PI], scale: [1.1, 1.0, 0.45], tone: 0xa1a1aa },
-      { name: "Deltoid_L", geom: new THREE.SphereGeometry(0.095, 20, 16), pos: [0.26, 1.44, 0.0], rot: [0, 0, -0.25], scale: [0.95, 1.25, 0.95], tone: 0xb4b4bc },
-      { name: "Deltoid_R", geom: new THREE.SphereGeometry(0.095, 20, 16), pos: [-0.26, 1.44, 0.0], rot: [0, 0, 0.25], scale: [0.95, 1.25, 0.95], tone: 0xb4b4bc },
-      { name: "Pectoralis_Major_L", geom: new THREE.SphereGeometry(0.12, 22, 16), pos: [0.105, 1.37, 0.095], rot: [0, 0.18, 0], scale: [1.05, 0.78, 0.52], tone: 0xd4d4d8 },
-      { name: "Pectoralis_Major_R", geom: new THREE.SphereGeometry(0.12, 22, 16), pos: [-0.105, 1.37, 0.095], rot: [0, -0.18, 0], scale: [1.05, 0.78, 0.52], tone: 0xd4d4d8 },
-      { name: "Latissimus_Dorsi", geom: new THREE.BoxGeometry(0.34, 0.30, 0.08), pos: [0, 1.24, -0.095], rot: [0.06, 0, 0], scale: [1, 1, 1], tone: 0x71717a },
-      { name: "Biceps_Brachii_L", geom: new THREE.CapsuleGeometry(0.052, 0.22, 10, 18), pos: [0.30, 1.20, 0.03], rot: [0.08, 0, -0.10], scale: [1, 1, 1], tone: 0xc4c4cc },
-      { name: "Biceps_Brachii_R", geom: new THREE.CapsuleGeometry(0.052, 0.22, 10, 18), pos: [-0.30, 1.20, 0.03], rot: [0.08, 0, 0.10], scale: [1, 1, 1], tone: 0xc4c4cc },
-      { name: "Rectus_Abdominis", geom: new THREE.CapsuleGeometry(0.085, 0.24, 10, 18), pos: [0, 1.08, 0.095], rot: [0, 0, 0], scale: [1.15, 1.0, 0.45], tone: 0xa1a1aa },
-      { name: "Rectus_Femoris_L", geom: new THREE.CapsuleGeometry(0.072, 0.34, 10, 18), pos: [0.115, 0.54, 0.04], rot: [0, 0, -0.03], scale: [1, 1, 1], tone: 0xbcbcc4 },
-      { name: "Rectus_Femoris_R", geom: new THREE.CapsuleGeometry(0.072, 0.34, 10, 18), pos: [-0.115, 0.54, 0.04], rot: [0, 0, 0.03], scale: [1, 1, 1], tone: 0xbcbcc4 },
+      { name: "Trapezius", geom: new THREE.ConeGeometry(0.22, 0.24, 24), pos: [0, 1.50, -0.07], rot: [0.18, 0, Math.PI], scale: [1.1, 1.0, 0.45], tone: 0xa1a1aa },
+      { name: "Deltoid_L", geom: new THREE.SphereGeometry(0.095, 24, 18), pos: [0.26, 1.44, 0.0], rot: [0, 0, -0.25], scale: [0.95, 1.25, 0.95], tone: 0xb4b4bc },
+      { name: "Deltoid_R", geom: new THREE.SphereGeometry(0.095, 24, 18), pos: [-0.26, 1.44, 0.0], rot: [0, 0, 0.25], scale: [0.95, 1.25, 0.95], tone: 0xb4b4bc },
+      { name: "Pectoralis_Major_L", geom: new THREE.SphereGeometry(0.12, 24, 18), pos: [0.105, 1.37, 0.095], rot: [0, 0.18, 0], scale: [1.05, 0.78, 0.52], tone: 0xd4d4d8 },
+      { name: "Pectoralis_Major_R", geom: new THREE.SphereGeometry(0.12, 24, 18), pos: [-0.105, 1.37, 0.095], rot: [0, -0.18, 0], scale: [1.05, 0.78, 0.52], tone: 0xd4d4d8 },
+      { name: "Rectus_Abdominis", geom: new THREE.CapsuleGeometry(0.085, 0.24, 12, 20), pos: [0, 1.08, 0.095], rot: [0, 0, 0], scale: [1.15, 1.0, 0.45], tone: 0xa1a1aa },
+      { name: "Rectus_Femoris_L", geom: new THREE.CapsuleGeometry(0.072, 0.34, 12, 20), pos: [0.115, 0.54, 0.04], rot: [0, 0, -0.03], scale: [1, 1, 1], tone: 0xbcbcc4 },
+      { name: "Rectus_Femoris_R", geom: new THREE.CapsuleGeometry(0.072, 0.34, 12, 20), pos: [-0.115, 0.54, 0.04], rot: [0, 0, 0.03], scale: [1, 1, 1], tone: 0xbcbcc4 },
     ];
 
     for (const p of parts) {
-      const mesh = new THREE.Mesh(p.geom, createMonochromeMaterial(p.tone));
+      const mesh = new THREE.Mesh(p.geom, new THREE.MeshStandardMaterial({ color: p.tone }));
       mesh.name = p.name;
       mesh.position.set(...p.pos);
       mesh.rotation.set(...p.rot);
@@ -352,9 +1455,7 @@ if (hostEl) {
   }
 
   function registerLoadedObject(rootObj, label, isLiveModel = false) {
-    while (modelRoot.children.length > 0) {
-      modelRoot.remove(modelRoot.children[0]);
-    }
+    clearSceneAssets();
     modelRoot.add(rootObj);
 
     const box = new THREE.Box3().setFromObject(rootObj);
@@ -372,28 +1473,48 @@ if (hostEl) {
       rootObj.position.y -= scaledBox.min.y;
     }
 
-    state.meshes = [];
+    rootObj.updateMatrixWorld(true);
+
+    const rawMeshes = [];
     rootObj.traverse((child) => {
       if (!child.isMesh || child.userData.nonInteractive) return;
-      if (!child.name) child.name = `Mesh_${state.meshes.length + 1}`;
-
-      const baseMat = child.material
-        ? (Array.isArray(child.material) ? child.material[0].clone() : child.material.clone())
-        : createMonochromeMaterial(0xa1a1aa);
-
-      if (!baseMat.emissive) baseMat.emissive = new THREE.Color(0x000000);
-      child.material = baseMat;
-
-      const origMap = baseMat.map || null;
-      const monoMap = origMap ? getMonochromeTexture(origMap) : null;
-
-      child.userData.origMap = origMap;
-      child.userData.monoMap = monoMap;
-      child.userData.origColor = baseMat.color ? baseMat.color.clone() : new THREE.Color(0xffffff);
-      child.userData.origEmissive = baseMat.emissive.clone();
-      child.userData.origRoughness = typeof baseMat.roughness === "number" ? baseMat.roughness : 0.65;
-      state.meshes.push(child);
+      if (!child.name) child.name = `Mesh_${rawMeshes.length + 1}`;
+      const origMat = Array.isArray(child.material) ? child.material[0] : child.material;
+      const isBone = isBoneOrNonMuscle(child.name, origMat ? origMat.name : "");
+      child.userData.isBone = isBone;
+      child.userData.origMat = origMat;
+      child.userData.meshViewMat = createSolidMeshViewMaterial(child, origMat);
+      child.material = child.userData.meshViewMat;
+      child.userData.meshIndex = rawMeshes.length;
+      child.layers.set(1);
+      rawMeshes.push(child);
     });
+
+    state.meshes = rawMeshes;
+    const atlas = buildGlyphAtlas(rawMeshes);
+    state.atlasInfo = atlas;
+
+    const mobile = isMobileViewport();
+    let totalPoints = 0;
+    let totalTris = 0;
+
+    for (const mesh of rawMeshes) {
+      const surf = extractMeshWorldData(mesh);
+      mesh.userData.surfData = surf;
+      totalTris += surf.triCount;
+
+      const origMat = mesh.userData.origMat;
+      const origMap = origMat && origMat.map ? origMat.map : null;
+      const origColor = origMat && origMat.color ? origMat.color : new THREE.Color(0xc2483f);
+      const sampler = origMap ? getTextureSampler(origMap) : null;
+
+      const pts = sampleMeshContourRows(mesh, surf, mesh.userData.isBone, mobile, sampler, origColor);
+      mesh.userData.sampledPoints = pts;
+      totalPoints += pts.length;
+    }
+
+    state.totalPointCount = totalPoints;
+    buildMergedTypoObjects(rawMeshes, totalPoints, totalTris, atlas, mobile);
 
     state.selectedMesh = null;
     state.hoveredMesh = null;
@@ -405,27 +1526,60 @@ if (hostEl) {
       modelStatusEl.classList.toggle("is-live", isLiveModel);
     }
     if (meshCounterEl) {
-      meshCounterEl.textContent = `MESHES : ${state.meshes.length}`;
+      meshCounterEl.textContent = `${state.meshes.length} MESH · ${Math.round(totalPoints / 1000)}K`;
     }
 
-    fitCameraToModel();
+    resizeRenderer();
+    fitCameraToModel(false);
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
-    renderDetailPanel();
+    renderDetailPanel(false);
   }
 
-  function fitCameraToModel() {
+  function fitCameraToModel(smooth = false) {
     const box = new THREE.Box3().setFromObject(modelRoot);
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
     box.getCenter(center);
     box.getSize(size);
     const maxDim = Math.max(size.x, size.y, size.z, 1.5);
-    state.defaultTarget.copy(center);
-    state.defaultCamPos.set(center.x, center.y + maxDim * 0.12, center.z + maxDim * 1.9);
-    camera.position.copy(state.defaultCamPos);
-    controls.target.copy(state.defaultTarget);
-    controls.update();
+    state.defaultTarget.set(center.x, center.y - maxDim * 0.02, center.z);
+    state.defaultCamPos.set(center.x, center.y + maxDim * 0.06, center.z + maxDim * 2.25);
+    if (smooth) {
+      state.camAnim = {
+        pos: state.defaultCamPos.clone(),
+        target: state.defaultTarget.clone(),
+      };
+    } else {
+      state.camAnim = null;
+      camera.position.copy(state.defaultCamPos);
+      controls.target.copy(state.defaultTarget);
+      controls.update();
+    }
+  }
+
+  function focusCameraOnMesh(mesh) {
+    if (!mesh) return;
+    const box = new THREE.Box3().setFromObject(mesh);
+    if (box.isEmpty()) return;
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    const maxDim = Math.max(size.x, size.y, size.z, 0.25);
+
+    const offset = camera.position.clone().sub(controls.target);
+    const curDist = offset.length();
+    const targetDist = Math.min(curDist, Math.max(1.15, maxDim * 3.0));
+    if (curDist > 0.001) {
+      offset.multiplyScalar(targetDist / curDist);
+    } else {
+      offset.set(0, 0.08, targetDist);
+    }
+    state.camAnim = {
+      target: center,
+      pos: center.clone().add(offset),
+    };
   }
 
   function showLockOverlay(title, desc, showSignIn = true) {
@@ -433,9 +1587,7 @@ if (hostEl) {
       registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG", false);
       return;
     }
-    while (modelRoot.children.length > 0) {
-      modelRoot.remove(modelRoot.children[0]);
-    }
+    clearSceneAssets();
     state.meshes = [];
     state.selectedMesh = null;
     state.hoveredMesh = null;
@@ -454,7 +1606,7 @@ if (hostEl) {
     if (meshCounterEl) meshCounterEl.textContent = "MESHES : 0";
     applyVisualState();
     renderMeshChips("");
-    renderDetailPanel();
+    renderDetailPanel(false);
   }
 
   function hideLockOverlay() {
@@ -500,11 +1652,7 @@ if (hostEl) {
     state.loadedSourceKey = sourceKey;
 
     if (forceLocked) {
-      showLockOverlay(
-        "ADMIN AUTHENTICATION REQUIRED",
-        "잠금 미리보기 모드입니다.",
-        !isAdminUser()
-      );
+      showLockOverlay("ADMIN AUTHENTICATION REQUIRED", "잠금 미리보기 모드입니다.", !isAdminUser());
       return;
     }
 
@@ -527,7 +1675,7 @@ if (hostEl) {
           .createSignedUrl(STORAGE_MODEL_PATH, SIGNED_URL_TTL_SEC);
 
         if (!error && data && data.signedUrl) {
-          loadGlbFromUrl(data.signedUrl, "MODEL: ANATOMY 3D (LIVE)", true);
+          loadGlbFromUrl(data.signedUrl, "MODEL: LIVE", true);
           return;
         }
         console.warn("[ANATOMY 3D] Signed URL unavailable:", error ? error.message : "empty response");
@@ -543,11 +1691,34 @@ if (hostEl) {
     }
   }
 
+  // =========================================================
+  // VISUAL STATE SYNC (TYPO / MESH / 4 SCRIPTS / MONO / COLOR)
+  // =========================================================
+  const SCRIPT_LABEL_MAP = {
+    ko: "한글",
+    hanja: "한자어",
+    eng: "ENG",
+    ascii: "ASCII",
+  };
+
   function applyVisualState() {
     const hasSel = Boolean(state.selectedMesh);
-    const isMono = state.renderTone === "mono";
+    const isTypo = state.renderMode === "typo";
+    const isColor = state.colorEnabled;
+    const scriptNum =
+      state.scriptMode === "hanja" ? 1.0 :
+      state.scriptMode === "eng" ? 2.0 :
+      state.scriptMode === "ascii" ? 3.0 : 0.0;
 
-    for (const mesh of state.meshes) {
+    if (layoutEl) {
+      layoutEl.classList.toggle("has-selection", hasSel);
+    }
+
+    const stateData = state.meshStateData;
+    const stateTex = state.meshStateTex;
+
+    for (let i = 0; i < state.meshes.length; i++) {
+      const mesh = state.meshes[i];
       const isSelected = mesh === state.selectedMesh;
       const isHovered = mesh === state.hoveredMesh;
       const isHidden = state.hiddenMeshes.has(mesh.name);
@@ -558,57 +1729,65 @@ if (hostEl) {
         mesh.visible = !isHidden;
       }
 
-      const mat = mesh.material;
-      mat.wireframe = state.wireframe;
-
-      const targetMap = isMono
-        ? (isSelected && mesh.userData.origMap ? mesh.userData.origMap : (mesh.userData.monoMap || mesh.userData.origMap || null))
-        : (mesh.userData.origMap || null);
-
-      if (mat.map !== targetMap) {
-        mat.map = targetMap;
-        mat.needsUpdate = true;
+      if (stateData && i < 256) {
+        const b = i * 4;
+        stateData[b] = mesh.visible ? 255 : 0;
+        stateData[b + 1] = isSelected ? 255 : 0;
+        stateData[b + 2] = isHovered ? 255 : 0;
+        stateData[b + 3] = hasSel && !isSelected ? 255 : 0;
       }
 
-      if (isSelected) {
-        mat.color.setHex(0xffffff);
-        mat.emissive.setHex(isMono ? 0x3b1f1f : 0x45454d);
-        mat.emissiveIntensity = isMono ? 0.34 : 0.42;
-        if (typeof mat.roughness === "number") mat.roughness = 0.45;
-      } else if (isHovered) {
-        if (isMono) {
-          mat.color.setHex(0xe4e4e7);
-          mat.emissive.setHex(0x27272a);
-          mat.emissiveIntensity = 0.35;
-        } else {
-          mat.color.copy(mesh.userData.origColor);
-          mat.emissive.setHex(0x3f3f46);
-          mat.emissiveIntensity = 0.42;
-        }
-        if (typeof mat.roughness === "number") mat.roughness = 0.55;
-      } else if (isMono) {
-        mat.color.setHex(hasSel ? 0x5c616a : 0x9fa5b0);
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0.0;
-        if (typeof mat.roughness === "number") mat.roughness = 0.74;
+      if (isTypo) {
+        mesh.layers.set(1);
       } else {
-        if (hasSel) {
-          mat.color.copy(mesh.userData.origColor).multiplyScalar(0.55);
-        } else {
-          mat.color.copy(mesh.userData.origColor);
+        mesh.layers.set(0);
+        const mvMat = mesh.userData.meshViewMat;
+        if (mvMat) {
+          mesh.material = mvMat;
+          mvMat.wireframe = state.wireframe;
+          mvMat.uniforms.uColorEnabled.value = isColor ? 1.0 : 0.0;
+          mvMat.uniforms.uSelected.value = isSelected ? 1.0 : 0.0;
+          mvMat.uniforms.uHovered.value = isHovered ? 1.0 : 0.0;
+          mvMat.uniforms.uDimmed.value = hasSel && !isSelected ? 1.0 : 0.0;
         }
-        mat.emissive.copy(mesh.userData.origEmissive);
-        mat.emissiveIntensity = 0.0;
-        if (typeof mat.roughness === "number") mat.roughness = mesh.userData.origRoughness;
       }
     }
 
-    if (btnTone) {
-      btnTone.classList.toggle("active", isMono);
-      btnTone.textContent = isMono ? "TONE : MONO" : "TONE : REAL";
+    if (stateTex) {
+      stateTex.needsUpdate = true;
+    }
+
+    if (state.mergedOccMesh) {
+      state.mergedOccMesh.visible = isTypo;
+      state.mergedOccMesh.material = state.wireframe
+        ? state.mergedOccMesh.userData.occMatWire
+        : state.mergedOccMesh.userData.occMatSolid;
+    }
+
+    if (state.mergedPoints) {
+      state.mergedPoints.visible = isTypo;
+      const u = state.mergedPoints.material.uniforms;
+      u.uScriptMode.value = scriptNum;
+      u.uColorEnabled.value = isColor ? 1.0 : 0.0;
+    }
+
+    if (btnModeTypo) btnModeTypo.classList.toggle("active", isTypo);
+    if (btnModeMesh) btnModeMesh.classList.toggle("active", !isTypo);
+
+    if (scriptControlsEl) {
+      scriptControlsEl.classList.toggle("is-disabled", !isTypo);
+    }
+    for (const btn of scriptButtons) {
+      btn.classList.toggle("active", btn.getAttribute("data-script") === state.scriptMode);
+    }
+
+    if (btnColor) {
+      btnColor.classList.toggle("active", isColor);
+      btnColor.textContent = isColor ? "COLOR : ON" : "COLOR : OFF";
     }
     if (toneBadgeEl) {
-      toneBadgeEl.textContent = isMono ? "TONE : MONOCHROME" : "TONE : REALISTIC";
+      const modeDesc = isTypo ? `TYPO (${SCRIPT_LABEL_MAP[state.scriptMode] || "한글"})` : "MESH";
+      toneBadgeEl.textContent = `MODE : ${modeDesc} · COLOR : ${isColor ? "ON" : "OFF"}`;
     }
     if (btnIsolate) {
       btnIsolate.disabled = !hasSel;
@@ -632,23 +1811,35 @@ if (hostEl) {
     }
   }
 
-  function selectMesh(mesh) {
+  function selectMesh(mesh, { focus = true, scrollMobile = false } = {}) {
     state.selectedMesh = mesh || null;
     if (!mesh) {
       state.isIsolated = false;
     } else if (state.hiddenMeshes.has(mesh.name)) {
       state.hiddenMeshes.delete(mesh.name);
     }
+
+    if (mesh && focus) {
+      focusCameraOnMesh(mesh);
+    }
+
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
-    renderDetailPanel();
+    renderDetailPanel(true);
+
+    if (mesh && scrollMobile && window.innerWidth <= 860 && detailBodyEl) {
+      const panelEl = detailBodyEl.closest(".av-panel");
+      if (panelEl) {
+        panelEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
   }
 
   function toggleIsolate() {
     if (!state.selectedMesh) return;
     state.isIsolated = !state.isIsolated;
     applyVisualState();
-    renderDetailPanel();
+    renderDetailPanel(false);
   }
 
   function hideSelectedMesh() {
@@ -658,7 +1849,7 @@ if (hostEl) {
     state.selectedMesh = null;
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
-    renderDetailPanel();
+    renderDetailPanel(true);
   }
 
   function resetViewer() {
@@ -667,10 +1858,10 @@ if (hostEl) {
     state.hiddenMeshes.clear();
     state.isIsolated = false;
     state.wireframe = false;
-    fitCameraToModel();
+    fitCameraToModel(true);
     applyVisualState();
     renderMeshChips(searchEl ? searchEl.value : "");
-    renderDetailPanel();
+    renderDetailPanel(true);
   }
 
   function renderMeshChips(filterText = "") {
@@ -682,6 +1873,7 @@ if (hostEl) {
       return (
         mesh.name.toLowerCase().includes(q) ||
         (rec && (rec.name_ko || "").toLowerCase().includes(q)) ||
+        (rec && (rec.other_names || "").toLowerCase().includes(q)) ||
         (rec && (rec.name_en || "").toLowerCase().includes(q))
       );
     });
@@ -702,13 +1894,13 @@ if (hostEl) {
       .join("");
   }
 
-  function renderDetailPanel() {
+  function renderDetailPanel(animate = false) {
     if (!detailBodyEl) return;
     if (!state.selectedMesh) {
       detailBodyEl.innerHTML = `
         <div class="av-empty-state">
           <div class="av-empty-title">SELECT A MUSCLE MESH</div>
-          <p>3D 뷰포트에서 근육 메쉬를 클릭하거나 상단 칩을 선택하면 해당 근육만 선명하게 강조되며 기시·정지·지배신경·작용 정보가 표시됩니다.</p>
+          <p>독립 문자로 조형된 3D 근육을 클릭하거나 상단 칩을 선택하면 해당 근육만 순백 고대비로 강조되며 기시·정지·지배신경·작용 정보가 표시됩니다.</p>
         </div>
       `;
       return;
@@ -717,6 +1909,7 @@ if (hostEl) {
     const meshName = state.selectedMesh.name;
     const rec = findMuscleRecord(meshName);
     const regionLabel = rec ? (REGION_LABELS[rec.region] || rec.region || "ANATOMY") : "UNMAPPED MESH";
+    const newKo = rec && rec.other_names ? String(rec.other_names).split(/[·(]/)[0].trim() : "";
 
     const specs = rec
       ? [
@@ -734,37 +1927,47 @@ if (hostEl) {
           },
         ];
 
+    const koDisplay = rec ? (newKo && newKo !== rec.name_ko ? `${newKo} (${rec.name_ko})` : rec.name_ko) : meshName;
+
     detailBodyEl.innerHTML = `
-      <div class="av-detail-top">
-        <span class="av-region-tag">${escHtml(regionLabel)}</span>
-        <div class="av-name-ko">${escHtml(rec ? rec.name_ko : meshName)}</div>
-        ${rec ? `<div class="av-name-en">${escHtml(rec.name_en)}${rec.name_latin ? ` · ${escHtml(rec.name_latin)}` : ""}</div>` : ""}
-        <div class="av-mesh-tag">MESH ID : ${escHtml(meshName)}</div>
-      </div>
-
-      <div class="av-panel-actions">
-        <button type="button" class="btn-outline ${state.isIsolated ? "active" : ""}" data-action="isolate">
-          ${state.isIsolated ? "ISOLATE : ON" : "ISOLATE"}
-        </button>
-        <button type="button" class="btn-outline" data-action="hide">HIDE MESH</button>
-        <button type="button" class="btn-outline" data-action="reset">RESET ALL</button>
-      </div>
-
-      <div class="av-spec-list">
-        ${specs
-          .map(
-            (s) => `
-          <div class="av-spec-item ${s.clinical ? "clinical" : ""}">
-            <div class="av-spec-label">${escHtml(s.label)}</div>
-            <div class="av-spec-val">${escHtml(String(s.val).replace(/\\n/g, "\n")).replace(/\n/g, "<br />")}</div>
+      <div class="${animate ? "av-detail-view" : ""}">
+        <div class="av-detail-top">
+          <div class="av-detail-head-row">
+            <span class="av-region-tag">${escHtml(regionLabel)}</span>
+            <button type="button" class="btn-sm" data-action="deselect">← OVERVIEW</button>
           </div>
-        `
-          )
-          .join("")}
+          <div class="av-name-ko">${escHtml(koDisplay)}</div>
+          ${rec ? `<div class="av-name-en">${escHtml(rec.name_en)}${rec.name_latin ? ` · ${escHtml(rec.name_latin)}` : ""}</div>` : ""}
+          <div class="av-mesh-tag">MESH ID : ${escHtml(meshName)}</div>
+        </div>
+
+        <div class="av-panel-actions">
+          <button type="button" class="btn-outline ${state.isIsolated ? "active" : ""}" data-action="isolate">
+            ${state.isIsolated ? "ISOLATE : ON" : "ISOLATE"}
+          </button>
+          <button type="button" class="btn-outline" data-action="hide">HIDE MESH</button>
+          <button type="button" class="btn-outline" data-action="reset">RESET ALL</button>
+        </div>
+
+        <div class="av-spec-list">
+          ${specs
+            .map(
+              (s) => `
+            <div class="av-spec-item ${s.clinical ? "clinical" : ""}">
+              <div class="av-spec-label">${escHtml(s.label)}</div>
+              <div class="av-spec-val">${escHtml(String(s.val).replace(/\\n/g, "\n")).replace(/\n/g, "<br />")}</div>
+            </div>
+          `
+            )
+            .join("")}
+        </div>
       </div>
     `;
   }
 
+  // =========================================================
+  // AUTH MODAL & SUPABASE SESSION SYNC
+  // =========================================================
   function updateAuthUI(user) {
     state.user = user || null;
     const admin = isAdminUser();
@@ -846,22 +2049,37 @@ if (hostEl) {
     });
   }
 
+  // =========================================================
+  // EVENTS (RAYCASTER + SEARCH AUTOFILL GUARD + CONTROLS)
+  // =========================================================
   function raycastFromEvent(ev) {
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
-    const visibleMeshes = state.meshes.filter((m) => m.visible);
-    const hits = raycaster.intersectObjects(visibleMeshes, false);
-    return hits.length > 0 ? hits[0].object : null;
+    const hits = raycaster.intersectObjects(modelRoot.children, true);
+    for (let i = 0; i < hits.length; i++) {
+      const obj = hits[i].object;
+      if (obj.isMesh && obj.visible) return obj;
+    }
+    return null;
   }
 
   renderer.domElement.addEventListener("pointerdown", (ev) => {
+    isPointerDragging = true;
     pointerDownPos = { x: ev.clientX, y: ev.clientY };
   });
 
+  window.addEventListener("pointerup", () => {
+    isPointerDragging = false;
+  });
+
   renderer.domElement.addEventListener("pointermove", (ev) => {
-    if (state.meshes.length === 0) return;
+    if (isPointerDragging || state.meshes.length === 0) return;
+    const now = performance.now();
+    if (now - lastHoverCheckTime < 32) return;
+    lastHoverCheckTime = now;
+
     const hit = raycastFromEvent(ev);
     if (hit !== state.hoveredMesh) {
       state.hoveredMesh = hit;
@@ -871,11 +2089,14 @@ if (hostEl) {
   });
 
   renderer.domElement.addEventListener("pointerup", (ev) => {
+    isPointerDragging = false;
     if (state.meshes.length === 0) return;
     const dist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
     if (dist > 6) return;
     const hit = raycastFromEvent(ev);
-    if (hit) selectMesh(hit);
+    if (hit) {
+      selectMesh(hit, { focus: true, scrollMobile: true });
+    }
   });
 
   if (chipsEl) {
@@ -884,7 +2105,7 @@ if (hostEl) {
       if (!btn) return;
       const targetName = btn.getAttribute("data-mesh-name");
       const mesh = state.meshes.find((m) => m.name === targetName);
-      if (mesh) selectMesh(mesh);
+      if (mesh) selectMesh(mesh, { focus: true, scrollMobile: false });
     });
   }
 
@@ -896,13 +2117,60 @@ if (hostEl) {
       if (act === "isolate") toggleIsolate();
       else if (act === "hide") hideSelectedMesh();
       else if (act === "reset") resetViewer();
+      else if (act === "deselect") {
+        selectMesh(null, { focus: false, scrollMobile: false });
+        fitCameraToModel(true);
+      }
     });
   }
 
-  if (searchEl) searchEl.addEventListener("input", (ev) => renderMeshChips(ev.target.value));
-  if (btnTone) {
-    btnTone.addEventListener("click", () => {
-      state.renderTone = state.renderTone === "mono" ? "realistic" : "mono";
+  if (searchEl) {
+    const unlockSearchInput = () => {
+      if (searchEl.hasAttribute("readonly")) {
+        searchEl.removeAttribute("readonly");
+      }
+    };
+    searchEl.addEventListener("pointerdown", unlockSearchInput);
+    searchEl.addEventListener("focus", unlockSearchInput);
+    searchEl.addEventListener("input", (ev) => renderMeshChips(ev.target.value));
+
+    const enforceEmptySearchOnBoot = () => {
+      if (document.activeElement !== searchEl && searchEl.value) {
+        searchEl.value = "";
+        renderMeshChips("");
+      }
+    };
+    enforceEmptySearchOnBoot();
+    setTimeout(enforceEmptySearchOnBoot, 150);
+    setTimeout(enforceEmptySearchOnBoot, 500);
+  }
+
+  if (btnModeTypo) {
+    btnModeTypo.addEventListener("click", () => {
+      state.renderMode = "typo";
+      applyVisualState();
+    });
+  }
+  if (btnModeMesh) {
+    btnModeMesh.addEventListener("click", () => {
+      state.renderMode = "mesh";
+      applyVisualState();
+    });
+  }
+  for (const btn of scriptButtons) {
+    btn.addEventListener("click", () => {
+      const nextScript = btn.getAttribute("data-script");
+      if (!nextScript) return;
+      state.scriptMode = nextScript;
+      if (state.renderMode !== "typo") {
+        state.renderMode = "typo";
+      }
+      applyVisualState();
+    });
+  }
+  if (btnColor) {
+    btnColor.addEventListener("click", () => {
+      state.colorEnabled = !state.colorEnabled;
       applyVisualState();
     });
   }
@@ -928,9 +2196,18 @@ if (hostEl) {
     const w = hostEl.clientWidth;
     const h = hostEl.clientHeight;
     if (!w || !h) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    renderer.setPixelRatio(dpr);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+
+    const fovRad = (camera.fov * Math.PI) / 180;
+    const projScale = h / (2 * Math.tan(fovRad / 2));
+    if (state.mergedPoints && state.mergedPoints.material && state.mergedPoints.material.uniforms) {
+      state.mergedPoints.material.uniforms.uProjectionScale.value = projScale;
+      state.mergedPoints.material.uniforms.uDpr.value = dpr;
+    }
   }
 
   window.resizeAnatomy3dViewer = resizeRenderer;
@@ -940,16 +2217,54 @@ if (hostEl) {
   }
   resizeRenderer();
 
+  let perfFrameCount = 0;
+  let perfLastSample = performance.now();
+  window.__avPerf = { fps: 0, drawCalls: 0, points: 0, meshes: 0 };
+
   function animate() {
     requestAnimationFrame(animate);
     const parentSec = hostEl.closest(".section");
     if (parentSec && !parentSec.classList.contains("active")) return;
+
+    if (state.camAnim) {
+      camera.position.lerp(state.camAnim.pos, 0.14);
+      controls.target.lerp(state.camAnim.target, 0.14);
+      if (
+        camera.position.distanceTo(state.camAnim.pos) < 0.004 &&
+        controls.target.distanceTo(state.camAnim.target) < 0.004
+      ) {
+        camera.position.copy(state.camAnim.pos);
+        controls.target.copy(state.camAnim.target);
+        state.camAnim = null;
+      }
+    }
+
     controls.update();
     renderer.render(scene, camera);
+
+    perfFrameCount++;
+    const now = performance.now();
+    const elapsed = now - perfLastSample;
+    if (elapsed >= 450) {
+      const fps = Math.round((perfFrameCount * 1000) / elapsed);
+      const drawCalls = renderer.info.render.calls;
+      window.__avPerf.fps = fps;
+      window.__avPerf.drawCalls = drawCalls;
+      window.__avPerf.points = state.totalPointCount;
+      window.__avPerf.meshes = state.meshes.length;
+      hostEl.dataset.fps = String(fps);
+      hostEl.dataset.drawCalls = String(drawCalls);
+      hostEl.dataset.points = String(state.totalPointCount);
+      perfFrameCount = 0;
+      perfLastSample = now;
+    }
   }
   animate();
 
   (async () => {
+    if (document.fonts && document.fonts.ready) {
+      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 900))]);
+    }
     await loadMuscleDatabase();
 
     if (sb) {
