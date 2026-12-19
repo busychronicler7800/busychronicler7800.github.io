@@ -33,7 +33,7 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=3a" />
+  <link rel="stylesheet" href="styles.css?v=3c" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
   <link rel="stylesheet" href="anatomy_viewer.css?v=11" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -215,21 +215,24 @@
     <!-- 02. ARCHIVE -->
     <section id="sec-archive" class="section">
       <div class="box" id="admin-archive-box" style="display:none;">
-        <h2>ADMIN : PUBLISH ARCHIVE</h2>
+        <div class="arc-admin-head">
+          <h2 style="margin:0; padding:0; border:none;">ADMIN : PUBLISH ARCHIVE</h2>
+          <button type="button" class="btn-outline" id="btn-arc-exif-backfill" onclick="runArchiveExifBackfillUI()">EXIF 일괄 동기화</button>
+        </div>
+        <div id="arc-backfill-status" class="arc-backfill-status" style="display:none;"></div>
         <div class="form-row-3">
           <div class="form-group" style="margin:0;">
-            <label>RECORD DATE (기록 날짜)</label>
-            <input type="date" id="arc-date" />
+            <label>RECORD DATES (다중 날짜 선택 · 추가/제거)</label>
+            <div class="arc-dates-input-row">
+              <input type="date" id="arc-date" />
+              <button type="button" class="btn-outline arc-add-date-btn" onclick="addArchiveDateChip('arc')">+ 추가</button>
+            </div>
+            <div id="arc-dates-chips" class="arc-dates-chips"></div>
           </div>
           <div class="form-group" style="margin:0;">
-            <label>CATEGORY (분류)</label>
-            <select id="arc-category">
-              <option value="TRAVEL">여행 (TRAVEL)</option>
-              <option value="EXHIBITION">전시회 (EXHIBITION)</option>
-              <option value="STUDY">공부·물리치료 (STUDY)</option>
-              <option value="WORK">3D·작업 (WORK)</option>
-              <option value="DAILY" selected>일상 (DAILY)</option>
-            </select>
+            <label>CATEGORY (직접 입력 또는 제안 선택)</label>
+            <input type="text" id="arc-category" list="arc-category-datalist" placeholder="예: 전시회, 여행, 일상, 작업..." maxlength="32" value="DAILY" />
+            <datalist id="arc-category-datalist"></datalist>
           </div>
           <div class="form-group" style="margin:0;">
             <label>LOCATION (장소 — 선택)</label>
@@ -271,8 +274,8 @@
             <div id="arc-thumb-hint" style="margin-top:4px; font-size:0.72rem; color:var(--muted);"></div>
           </div>
           <div class="form-group" style="margin:0;">
-            <label>IMAGES (갤러리 사진 · 다중 선택)</label>
-            <input type="file" id="arc-file" accept="image/*" multiple onchange="updateArchiveFileHint('arc-file', 'arc-file-hint')" />
+            <label>MEDIA (사진 · 30초 이하 동영상 다중 선택)</label>
+            <input type="file" id="arc-file" accept="image/*,video/mp4,video/webm,video/quicktime" multiple onchange="updateArchiveFileHint('arc-file', 'arc-file-hint')" />
             <div id="arc-file-hint" style="margin-top:4px; font-size:0.72rem; color:var(--muted);"></div>
           </div>
         </div>
@@ -293,11 +296,6 @@
         <div class="arc-toolbar">
           <div class="arc-cat-group" id="arc-category-filters">
             <button type="button" class="btn-outline active" data-cat="ALL" onclick="setArchiveCategory('ALL')">전체</button>
-            <button type="button" class="btn-outline" data-cat="TRAVEL" onclick="setArchiveCategory('TRAVEL')">여행</button>
-            <button type="button" class="btn-outline" data-cat="EXHIBITION" onclick="setArchiveCategory('EXHIBITION')">전시회</button>
-            <button type="button" class="btn-outline" data-cat="STUDY" onclick="setArchiveCategory('STUDY')">공부·물리치료</button>
-            <button type="button" class="btn-outline" data-cat="WORK" onclick="setArchiveCategory('WORK')">3D·작업</button>
-            <button type="button" class="btn-outline" data-cat="DAILY" onclick="setArchiveCategory('DAILY')">일상</button>
           </div>
           <select id="arc-sort-select" style="width:auto;" onchange="setArchiveSort(this.value)">
             <option value="desc">기록 날짜 최신순</option>
@@ -1030,25 +1028,23 @@
   </div>
 
   <!-- ARCHIVE EDIT MODAL -->
-  <div id="archive-edit-modal" class="modal-backdrop">
+  <div id="archive-edit-modal" class="modal-backdrop" onclick="if (event.target === this) closeArchiveEditModal()">
     <div class="modal-box">
       <h2>EDIT ARCHIVE ENTRY</h2>
       <input type="hidden" id="edit-arc-id" />
       <input type="hidden" id="edit-arc-cover-url" />
       <div class="form-row">
         <div class="form-group" style="margin:0;">
-          <label>RECORD DATE (기록 날짜)</label>
-          <input type="date" id="edit-arc-date" />
+          <label>RECORD DATES (다중 날짜 선택)</label>
+          <div class="arc-dates-input-row">
+            <input type="date" id="edit-arc-date" />
+            <button type="button" class="btn-outline arc-add-date-btn" onclick="addArchiveDateChip('edit-arc')">+ 추가</button>
+          </div>
+          <div id="edit-arc-dates-chips" class="arc-dates-chips"></div>
         </div>
         <div class="form-group" style="margin:0;">
-          <label>CATEGORY</label>
-          <select id="edit-arc-category">
-            <option value="TRAVEL">여행 (TRAVEL)</option>
-            <option value="EXHIBITION">전시회 (EXHIBITION)</option>
-            <option value="STUDY">공부·물리치료 (STUDY)</option>
-            <option value="WORK">3D·작업 (WORK)</option>
-            <option value="DAILY">일상 (DAILY)</option>
-          </select>
+          <label>CATEGORY (직접 입력 또는 선택)</label>
+          <input type="text" id="edit-arc-category" list="arc-category-datalist" maxlength="32" placeholder="카테고리 입력" />
         </div>
       </div>
       <div class="form-group">
@@ -1088,8 +1084,10 @@
         <textarea id="edit-arc-desc" rows="4"></textarea>
       </div>
       <div class="form-group">
-        <label>COVER THUMBNAIL (대표 썸네일 선택 — 클릭하여 지정)</label>
-        <div id="edit-arc-thumb-grid" class="arc-edit-thumb-grid"></div>
+        <label>MEDIA MANAGER (개별 삭제 · 교체 · 순서 변경 · 대표 썸네일 지정)</label>
+        <div id="edit-arc-media-list" class="arc-edit-media-list"></div>
+        <input type="file" id="edit-arc-replace-file" accept="image/*,video/mp4,video/webm,video/quicktime" style="display:none;" onchange="handleEditArchiveReplaceSelected(this)" />
+        <div id="edit-arc-thumb-grid" class="arc-edit-thumb-grid" style="display:none;"></div>
         <div style="margin-top:8px;">
           <label style="margin-bottom:4px;">OR UPLOAD NEW COVER THUMBNAIL (새 대표 썸네일 직접 업로드 · 선택)</label>
           <input type="file" id="edit-arc-thumb-file" accept="image/*" onchange="updateArchiveFileHint('edit-arc-thumb-file', 'edit-arc-thumb-hint', true)" />
@@ -1097,8 +1095,8 @@
         </div>
       </div>
       <div class="form-group">
-        <label>ADD / REPLACE IMAGES (다중 선택 가능 — 비워두면 기존 사진 유지)</label>
-        <input type="file" id="edit-arc-file" accept="image/*" multiple onchange="updateArchiveFileHint('edit-arc-file', 'edit-arc-file-hint')" />
+        <label>ADD / REPLACE MEDIA (사진 · 30초 이하 동영상 다중 선택)</label>
+        <input type="file" id="edit-arc-file" accept="image/*,video/mp4,video/webm,video/quicktime" multiple onchange="updateArchiveFileHint('edit-arc-file', 'edit-arc-file-hint')" />
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:6px;">
           <span id="edit-arc-current-info" style="font-size:0.72rem; color:var(--muted);"></span>
           <label style="display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; text-transform:none; color:#cccccc;">
@@ -1129,6 +1127,7 @@
       <div class="arc-lightbox-stage">
         <button type="button" class="arc-lb-nav prev" id="lb-prev" onclick="stepArchiveLightbox(-1)">‹</button>
         <img id="lb-img" src="" alt="" />
+        <video id="lb-video" class="arc-lb-video" muted loop playsinline controls preload="metadata" style="display:none;"></video>
         <button type="button" class="arc-lb-nav next" id="lb-next" onclick="stepArchiveLightbox(1)">›</button>
       </div>
       <div id="lb-thumbs" class="arc-lb-thumbs"></div>
@@ -1193,10 +1192,10 @@
     <span>MINIMAL MONOCHROME ARCHIVE</span>
   </footer>
 
-  <script src="js/app.js?v=2y"></script>
+  <script src="js/app.js?v=2z"></script>
   <script src="js/report.js?v=3a"></script>
   <script src="js/korea_dot_grid.js?v=2"></script>
-  <script src="js/footprints.js?v=3b"></script>
+  <script src="js/footprints.js?v=3c"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
   <script type="module" src="js/anatomy_viewer.js?v=29"></script>

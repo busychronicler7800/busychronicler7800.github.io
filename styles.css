@@ -3197,6 +3197,20 @@ html, body {
   margin-bottom: 12px;
 }
 
+.arc-gps-row input[type="number"] {
+  background: #0a0a0c;
+  color: #f4f4f5;
+  border: 1px solid var(--line);
+  padding: 9px 12px;
+  width: 100%;
+  font-family: inherit;
+  font-size: 0.84rem;
+}
+
+.arc-gps-row input[type="number"]::placeholder {
+  color: #666666;
+}
+
 .arc-gps-chip {
   display: inline-block;
   margin-left: 6px;
@@ -3523,6 +3537,210 @@ html, body {
   font-size: 0.72rem;
   color: #8b8b94;
   line-height: 1.4;
+}
+
+.fp-insp-place-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.fp-insp-feat-chip {
+  font-size: 0.62rem;
+  padding: 1px 6px;
+  border: 1px solid #2e2e36;
+  background: #0d0d11;
+  color: #c4c4cc;
+  letter-spacing: 0.03em;
+}
+
+.fp-insp-cnt-chip {
+  font-size: 0.62rem;
+  padding: 1px 6px;
+  border: 1px solid #52525b;
+  background: rgba(255, 255, 255, 0.05);
+  color: #f4f4f5;
+  letter-spacing: 0.03em;
+}
+
+/* ARCHIVE ADMIN UPGRADES: MULTI-DATE, MEDIA MANAGER, VIDEO, BACKFILL */
+.arc-admin-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.arc-backfill-status {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid #2b2b32;
+  background: #08080b;
+  font-size: 0.75rem;
+  color: #d4d4d8;
+  line-height: 1.5;
+}
+
+.arc-dates-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.arc-dates-input-row input[type="date"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.arc-add-date-btn {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.arc-dates-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.arc-date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid #3f3f46;
+  background: #0b0b0e;
+  color: #e4e4e7;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+}
+
+.arc-date-chip button {
+  background: transparent;
+  border: none;
+  color: #8b8b94;
+  cursor: pointer;
+  font-size: 0.72rem;
+  padding: 0;
+  line-height: 1;
+}
+
+.arc-date-chip button:hover {
+  color: #ffffff;
+}
+
+.arc-slide-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000000;
+  display: block;
+}
+
+.arc-lb-video {
+  max-width: 100%;
+  max-height: 70vh;
+  background: #000000;
+  border: 1px solid #222226;
+}
+
+.arc-video-badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 2px 6px;
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  background: rgba(0, 0, 0, 0.78);
+  border: 1px solid #ffffff;
+  color: #ffffff;
+  pointer-events: none;
+}
+
+.arc-edit-media-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 8px;
+}
+
+.arc-edit-media-card {
+  border: 1px solid #26262c;
+  background: #08080b;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.arc-edit-media-card.is-cover {
+  border-color: #ffffff;
+}
+
+.arc-edit-media-preview {
+  position: relative;
+  width: 100%;
+  height: 82px;
+  background: #000000;
+  overflow: hidden;
+}
+
+.arc-edit-media-preview img,
+.arc-edit-media-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.arc-edit-media-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}
+
+.arc-edit-media-actions button {
+  padding: 3px 2px;
+  font-size: 0.6rem;
+  background: #0f0f13;
+  border: 1px solid #2d2d35;
+  color: #d4d4d8;
+  cursor: pointer;
+}
+
+.arc-edit-media-actions button:hover {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.arc-edit-media-actions button.is-danger:hover {
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+.arc-edit-media-cover-btn {
+  width: 100%;
+  padding: 3px 4px;
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  background: #0f0f13;
+  border: 1px solid #2d2d35;
+  color: #a1a1aa;
+  cursor: pointer;
+}
+
+.arc-edit-media-cover-btn.active {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #000000;
+  font-weight: 700;
 }
 
 .fp-insp-gmap-btn {

@@ -1686,6 +1686,62 @@ function fpExtractArchiveCellIds(archiveItem) {
   return out;
 }
 
+// =========================================================
+// PROXIMITY HIGH-FREQUENCY CLUSTERING (80-150m MERGE)
+// =========================================================
+function fpClusterHighFreqPoints(points, radiusMeters = 120, minHighFreq = 3) {
+  if (!Array.isArray(points) || points.length === 0) return [];
+  const clusters = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const la = Number(p.lat), ln = Number(p.lng);
+    const w = Math.max(1, Number(p.weight) || 1);
+    if (!Number.isFinite(la) || !Number.isFinite(ln)) continue;
+
+    let merged = null;
+    for (let j = 0; j < clusters.length; j++) {
+      const c = clusters[j];
+      if (fpHaversineMeters(c.lat, c.lng, la, ln) <= radiusMeters) {
+        merged = c;
+        break;
+      }
+    }
+    if (merged) {
+      const nextW = merged.weight + w;
+      merged.lat = (merged.lat * merged.weight + la * w) / nextW;
+      merged.lng = (merged.lng * merged.weight + ln * w) / nextW;
+      merged.weight = nextW;
+      if (p.source && p.source !== merged.source) merged.source = "both";
+    } else {
+      clusters.push({ lat: la, lng: ln, weight: w, source: p.source || "timeline" });
+    }
+  }
+
+  // Second pass: merge adjacent high-frequency clusters whose weighted centroids drifted within radiusMeters
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < clusters.length; i++) {
+      if (clusters[i].weight < minHighFreq) continue;
+      for (let j = i + 1; j < clusters.length; j++) {
+        if (clusters[j].weight < minHighFreq) continue;
+        if (fpHaversineMeters(clusters[i].lat, clusters[i].lng, clusters[j].lat, clusters[j].lng) <= radiusMeters) {
+          const nw = clusters[i].weight + clusters[j].weight;
+          clusters[i].lat = (clusters[i].lat * clusters[i].weight + clusters[j].lat * clusters[j].weight) / nw;
+          clusters[i].lng = (clusters[i].lng * clusters[i].weight + clusters[j].lng * clusters[j].weight) / nw;
+          clusters[i].weight = nw;
+          if (clusters[j].source !== clusters[i].source) clusters[i].source = "both";
+          clusters.splice(j, 1);
+          changed = true;
+          break;
+        }
+      }
+      if (changed) break;
+    }
+  }
+  return clusters;
+}
+
 function fpBuildPointPool(dotRows, archives, visits, activities) {
   const grid = window.KOREA_DOT_GRID;
   const pool = [];
@@ -1712,8 +1768,9 @@ function fpBuildPointPool(dotRows, archives, visits, activities) {
       const coord = grid.cellIdToCoord(row.cell_id);
       if (!coord) return;
       const lv = Math.min(10, Math.max(1, Number(row.visit_level) || 1));
-      // Approximate weight from stored level so higher levels stay brightly separated across zoom levels
-      const weight = lv >= 10 ? 110 : lv >= 9 ? 75 : lv >= 8 ? 45 : lv >= 7 ? 26 : lv >= 6 ? 15 : lv >= 5 ? 9 : lv >= 4 ? 6 : lv >= 3 ? 3 : lv === 2 ? 2 : 1;
+      const weight = (Number(row.visit_count) > 0)
+        ? Number(row.visit_count)
+        : (lv >= 10 ? 110 : lv >= 9 ? 75 : lv >= 8 ? 45 : lv >= 7 ? 26 : lv >= 6 ? 15 : lv >= 5 ? 9 : lv >= 4 ? 6 : lv >= 3 ? 3 : lv === 2 ? 2 : 1);
       const src = row.source_flags === "archive" ? "archive" : "timeline";
       pool.push({ lat: coord.lat, lng: coord.lng, weight, source: src });
     });
@@ -1739,7 +1796,8 @@ function fpBuildPointPool(dotRows, archives, visits, activities) {
     });
   });
 
-  return pool;
+  // Apply 120m proximity high-frequency clustering before returning unified pool
+  return fpClusterHighFreqPoints(pool, 120, 3);
 }
 
 function mergeAdminTimelineIntoDotState(visits, activities, archives) {
@@ -1763,14 +1821,15 @@ async function syncPublicFootprintDotsFromAdmin(visits, activities, archives) {
   const nowIso = new Date().toISOString();
   const rows = [];
   const pushGrid = (gran, gObj, sc, sgc) => {
-    const { levels, sources } = fpComputeGridScores(gObj);
+    const { counts, levels, sources } = fpComputeGridScores(gObj);
     for (const [cid, lv] of levels.entries()) {
       rows.push({
         cell_id: cid,
         granularity: gran,
         sido_code: sc || (gObj.dotMap.get(cid) && gObj.dotMap.get(cid).sidoCode) || null,
         sigungu_code: sgc || (gObj.dotMap.get(cid) && gObj.dotMap.get(cid).sigunguCode) || null,
-        visit_level: lv,
+        visit_count: counts.get(cid) || 1,
+        visit_level: Math.min(3, lv), // compatible with v1 1..3 check; client computes full 1..10 from visit_count
         source_flags: sources.get(cid) || "timeline",
         updated_at: nowIso
       });
@@ -1830,16 +1889,19 @@ async function loadPublicFootprintsDotMap(forceReload = false) {
   let tableMissing = false;
 
   try {
-    const { data, error } = await sb
+    let dotRes = await sb
       .from("public_footprint_dots")
-      .select("cell_id,visit_level,source_flags")
+      .select("cell_id,visit_level,visit_count,source_flags")
       .limit(10000);
-    if (error) {
-      if (/does not exist|schema cache|404|PGRST/i.test(String(error.message || "") + String(error.code || ""))) {
+    if (dotRes.error && /visit_count|column|schema cache/i.test(String(dotRes.error.message || ""))) {
+      dotRes = await sb.from("public_footprint_dots").select("cell_id,visit_level,source_flags").limit(10000);
+    }
+    if (dotRes.error) {
+      if (/does not exist|schema cache|404|PGRST/i.test(String(dotRes.error.message || "") + String(dotRes.error.code || ""))) {
         tableMissing = true;
       }
-    } else if (Array.isArray(data)) {
-      dotRows = data;
+    } else if (Array.isArray(dotRes.data)) {
+      dotRows = dotRes.data;
     }
   } catch (_) {
     tableMissing = true;
@@ -1856,15 +1918,18 @@ async function loadPublicFootprintsDotMap(forceReload = false) {
     }
   } catch (_) {}
 
-  // Load cached reverse-geocoded place names (if table exists)
+  // Load cached reverse-geocoded place names & features (if table exists)
   try {
-    const { data: cacheData, error: cacheErr } = await sb
+    let cacheRes = await sb
       .from("footprint_place_cache")
-      .select("cell_id,place_name,address_summary,rep_lat,rep_lng,source")
+      .select("cell_id,place_name,place_features,address_summary,visit_count,visit_level,rep_lat,rep_lng,source")
       .limit(5000);
-    if (!cacheErr && Array.isArray(cacheData)) {
+    if (cacheRes.error && /place_features|visit_count|column/i.test(String(cacheRes.error.message || ""))) {
+      cacheRes = await sb.from("footprint_place_cache").select("cell_id,place_name,address_summary,rep_lat,rep_lng,source").limit(5000);
+    }
+    if (!cacheRes.error && Array.isArray(cacheRes.data)) {
       fpPlaceCacheMap = new Map();
-      cacheData.forEach(row => {
+      cacheRes.data.forEach(row => {
         if (!row || !row.cell_id) return;
         const list = fpPlaceCacheMap.get(row.cell_id) || [];
         list.push(row);
@@ -2454,12 +2519,15 @@ function renderInspectorPlacesHtml(places, dot) {
     const la = Number(p.rep_lat ?? dot.lat);
     const ln = Number(p.rep_lng ?? dot.lng);
     const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${la.toFixed(5)},${ln.toFixed(5)}`;
+    const featHtml = p.place_features ? `<span class="fp-insp-feat-chip">${escapeHtml(p.place_features)}</span>` : "";
+    const cntHtml = Number(p.visit_count) > 0 ? `<span class="fp-insp-cnt-chip">방문 ${Number(p.visit_count).toLocaleString("ko-KR")}회</span>` : "";
     return `
       <div class="fp-insp-place-item">
         <div class="fp-insp-place-top">
           <div class="fp-insp-place-name">${escapeHtml(p.place_name || "방문 지점")}</div>
           <a class="fp-insp-gmap-btn" href="${gmapUrl}" target="_blank" rel="noopener noreferrer">GOOGLE MAPS ↗</a>
         </div>
+        ${(featHtml || cntHtml) ? `<div class="fp-insp-place-meta">${cntHtml}${featHtml}</div>` : ""}
         ${p.address_summary ? `<div class="fp-insp-place-addr">${escapeHtml(p.address_summary)}</div>` : ""}
       </div>
     `;
@@ -2751,25 +2819,25 @@ window.focusArchiveOnFootprints = function (archiveItem) {
       { lat: 37.4844, lng: 130.9057, weight: 1, source: "timeline" }    // Lv.1 Ulleungdo
     ];
 
-    // Cached demo places (NO raw timestamps)
+    // Cached demo places with features & merged visit counts (NO raw timestamps)
     fpPlaceCacheMap = new Map([
       ["SG_46840", [
-        { place_name: "남악 중앙공원", address_summary: "전라남도 무안군 삼향읍 남악리", rep_lat: 34.8194, rep_lng: 126.4622, source: "cache" },
-        { place_name: "무안읍 전통시장", address_summary: "전라남도 무안군 무안읍 성남리", rep_lat: 34.9904, rep_lng: 126.4816, source: "cache" }
+        { place_name: "남악 중앙공원", place_features: "도시공원 · 산책로", visit_count: 184, address_summary: "전라남도 무안군 삼향읍 남악리", rep_lat: 34.8194, rep_lng: 126.4622, source: "cache" },
+        { place_name: "무안읍 전통시장", place_features: "전통시장 · 상권", visit_count: 16, address_summary: "전라남도 무안군 무안읍 성남리", rep_lat: 34.9904, rep_lng: 126.4816, source: "cache" }
       ]],
       ["SG_46110", [
-        { place_name: "목포 해상케이블카", address_summary: "전라남도 목포시 해양대학로", rep_lat: 34.7870, rep_lng: 126.3820, source: "cache" },
-        { place_name: "하당 평화광장", address_summary: "전라남도 목포시 평화로", rep_lat: 34.8080, rep_lng: 126.4280, source: "cache" }
+        { place_name: "목포 해상케이블카", place_features: "관광명소 · 해상전망", visit_count: 55, address_summary: "전라남도 목포시 해양대학로", rep_lat: 34.7870, rep_lng: 126.3820, source: "cache" },
+        { place_name: "하당 평화광장", place_features: "수변광장 · 야경", visit_count: 45, address_summary: "전라남도 목포시 평화로", rep_lat: 34.8080, rep_lng: 126.4280, source: "cache" }
       ]],
       ["SG_26350", [
-        { place_name: "해운대 해수욕장", address_summary: "부산광역시 해운대구 우동", rep_lat: 35.1587, rep_lng: 129.1604, source: "cache" }
+        { place_name: "해운대 해수욕장", place_features: "해변 · 관광지", visit_count: 28, address_summary: "부산광역시 해운대구 우동", rep_lat: 35.1587, rep_lng: 129.1604, source: "cache" }
       ]],
       ["SD_46", [
-        { place_name: "남악 중앙공원", address_summary: "전라남도 무안군 삼향읍", rep_lat: 34.8194, rep_lng: 126.4622, source: "cache" },
-        { place_name: "목포 해상케이블카", address_summary: "전라남도 목포시 유달동", rep_lat: 34.7870, rep_lng: 126.3820, source: "cache" }
+        { place_name: "남악 중앙공원", place_features: "도시공원 · 산책로", visit_count: 184, address_summary: "전라남도 무안군 삼향읍", rep_lat: 34.8194, rep_lng: 126.4622, source: "cache" },
+        { place_name: "목포 해상케이블카", place_features: "관광명소 · 해상전망", visit_count: 55, address_summary: "전라남도 목포시 유달동", rep_lat: 34.7870, rep_lng: 126.3820, source: "cache" }
       ]],
       ["SD_50", [
-        { place_name: "성산일출봉", address_summary: "제주특별자치도 서귀포시 성산읍", rep_lat: 33.4380, rep_lng: 126.9200, source: "cache" }
+        { place_name: "성산일출봉", place_features: "자연명소 · 유네스코", visit_count: 32, address_summary: "제주특별자치도 서귀포시 성산읍", rep_lat: 33.4380, rep_lng: 126.9200, source: "cache" }
       ]]
     ]);
 

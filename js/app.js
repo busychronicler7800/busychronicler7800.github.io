@@ -880,9 +880,240 @@ function getArchiveRecordDate(item) {
   return "";
 }
 
+const ARCHIVE_DEFAULT_CATEGORIES = ["TRAVEL", "EXHIBITION", "STUDY", "WORK", "DAILY", "여행", "전시회", "공부·물리치료", "작업", "일상"];
+let arcPublishDates = [];
+let editArchiveDates = [];
+let editMediaDraft = []; // [{ url, type: 'image'|'video', location }]
+let editRemovedUrls = [];
+let editReplaceTargetIdx = -1;
+
 function getArchiveCategoryLabel(catCode) {
-  const key = String(catCode || "DAILY").toUpperCase();
-  return (ARCHIVE_CATEGORY_META[key] && ARCHIVE_CATEGORY_META[key].label) || "일상";
+  const raw = String(catCode || "DAILY").trim();
+  const key = raw.toUpperCase();
+  if (ARCHIVE_CATEGORY_META[key] && ARCHIVE_CATEGORY_META[key].label) {
+    return ARCHIVE_CATEGORY_META[key].label;
+  }
+  return raw || "일상";
+}
+
+function getArchiveCategoryKey(catCode) {
+  return String(catCode || "DAILY").trim().toUpperCase();
+}
+
+function getArchiveDates(item) {
+  if (!item) return [];
+  const set = new Set();
+  if (Array.isArray(item.dates)) {
+    item.dates.forEach(d => {
+      const s = String(d || "").trim().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) set.add(s);
+    });
+  }
+  if (set.size === 0) {
+    const base = getArchiveRecordDate(item);
+    if (base) set.add(base);
+  }
+  return [...set].sort();
+}
+
+function formatArchiveDateDisplay(item) {
+  const dates = getArchiveDates(item);
+  if (dates.length === 0) return "";
+  if (dates.length === 1) return dates[0];
+  // Check consecutive days
+  let consecutive = true;
+  for (let i = 1; i < dates.length; i++) {
+    const prev = new Date(dates[i - 1] + "T00:00:00Z").getTime();
+    const cur = new Date(dates[i] + "T00:00:00Z").getTime();
+    if (Math.round((cur - prev) / 86400000) !== 1) {
+      consecutive = false;
+      break;
+    }
+  }
+  if (consecutive) {
+    return `${dates[0]} ~ ${dates[dates.length - 1]} (${dates.length}일)`;
+  }
+  return `${dates[0]} 외 ${dates.length - 1}일`;
+}
+
+function renderArchiveDateChips(prefix) {
+  const arr = prefix === "edit-arc" ? editArchiveDates : arcPublishDates;
+  const el = document.getElementById(prefix + "-dates-chips");
+  if (!el) return;
+  if (!arr || arr.length === 0) {
+    el.innerHTML = `<span style="font-size:0.68rem; color:var(--muted);">선택된 날짜 없음 (기본: 입력란 날짜)</span>`;
+    return;
+  }
+  el.innerHTML = arr.map(d => `
+    <span class="arc-date-chip">
+      <span>${escapeHtml(d)}</span>
+      <button type="button" onclick="removeArchiveDateChip('${prefix}', '${escapeHtml(d)}')" aria-label="${escapeHtml(d)} 제거">×</button>
+    </span>
+  `).join("");
+}
+
+function addArchiveDateChip(prefix) {
+  const input = document.getElementById(prefix + "-date");
+  if (!input || !input.value) return;
+  const val = input.value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+  const arr = prefix === "edit-arc" ? editArchiveDates : arcPublishDates;
+  if (!arr.includes(val)) {
+    arr.push(val);
+    arr.sort();
+  }
+  renderArchiveDateChips(prefix);
+}
+
+function removeArchiveDateChip(prefix, dateStr) {
+  if (prefix === "edit-arc") {
+    editArchiveDates = editArchiveDates.filter(d => d !== dateStr);
+  } else {
+    arcPublishDates = arcPublishDates.filter(d => d !== dateStr);
+  }
+  renderArchiveDateChips(prefix);
+}
+
+function isVideoUrl(url) {
+  if (!url) return false;
+  const s = String(url).split("?")[0].toLowerCase();
+  return /\.(mp4|webm|mov|m4v|ogv)$/.test(s) || /^data:video\//.test(String(url).toLowerCase());
+}
+
+function isVideoFile(file) {
+  if (!file) return false;
+  if (file.type && file.type.startsWith("video/")) return true;
+  return /\.(mp4|webm|mov|m4v)$/i.test(file.name || "");
+}
+
+function getVideoMetadata(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    v.muted = true;
+    const cleanup = () => URL.revokeObjectURL(url);
+    v.onloadedmetadata = () => {
+      const info = { duration: v.duration || 0, width: v.videoWidth || 0, height: v.videoHeight || 0 };
+      cleanup();
+      resolve(info);
+    };
+    v.onerror = () => {
+      cleanup();
+      reject(new Error("동영상 메타데이터를 읽을 수 없습니다."));
+    };
+    v.src = url;
+  });
+}
+
+async function compressArchiveVideo(rawFile, statusEl, labelPrefix = "") {
+  const meta = await getVideoMetadata(rawFile);
+  if (meta.duration > 30.5) {
+    throw new Error(`30초 초과 영상은 업로드할 수 없습니다 (${Math.ceil(meta.duration)}초). 30초 이하로 자른 뒤 다시 올려 주세요.`);
+  }
+  // If browser supports Canvas + MediaRecorder WebM re-encode, downscale longest edge to 720p & cap bitrate
+  const canRecord = typeof MediaRecorder !== "undefined" && typeof HTMLCanvasElement !== "undefined";
+  const mimeCandidates = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  const chosenMime = canRecord ? mimeCandidates.find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) : null;
+
+  if (!chosenMime || rawFile.size <= 1.2 * 1024 * 1024) {
+    if (rawFile.size > 4.1 * 1024 * 1024) {
+      throw new Error(`브라우저 영상 압축 미지원 환경에서 4MB 초과 영상은 올릴 수 없습니다 (${(rawFile.size / 1024 / 1024).toFixed(1)}MB).`);
+    }
+    return rawFile;
+  }
+
+  if (statusEl) statusEl.innerText = `${labelPrefix} 영상 경량화 중 (720p · ${Math.ceil(meta.duration)}초)...`;
+  return new Promise(resolve => {
+    const objUrl = URL.createObjectURL(rawFile);
+    const video = document.createElement("video");
+    video.src = objUrl;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+
+    const finishFallback = () => {
+      URL.revokeObjectURL(objUrl);
+      if (rawFile.size > 4.1 * 1024 * 1024) {
+        resolve(null);
+      } else {
+        resolve(rawFile);
+      }
+    };
+
+    video.onloadedmetadata = async () => {
+      try {
+        const maxDim = 720;
+        let tw = video.videoWidth || 640;
+        let th = video.videoHeight || 360;
+        if (Math.max(tw, th) > maxDim) {
+          const s = maxDim / Math.max(tw, th);
+          tw = Math.max(2, Math.round((tw * s) / 2) * 2);
+          th = Math.max(2, Math.round((th * s) / 2) * 2);
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext("2d");
+        const stream = canvas.captureStream(24);
+        const rec = new MediaRecorder(stream, { mimeType: chosenMime, videoBitsPerSecond: 750000 });
+        const chunks = [];
+        rec.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+        rec.onstop = () => {
+          URL.revokeObjectURL(objUrl);
+          const blob = new Blob(chunks, { type: "video/webm" });
+          const baseName = (rawFile.name || "clip").replace(/\.[^.]+$/, "");
+          const outFile = new File([blob], baseName + ".webm", { type: "video/webm" });
+          resolve(outFile.size < rawFile.size ? outFile : rawFile);
+        };
+        rec.start(250);
+        await video.play();
+        const drawFrame = () => {
+          if (video.paused || video.ended) {
+            if (rec.state !== "inactive") rec.stop();
+            return;
+          }
+          ctx.drawImage(video, 0, 0, tw, th);
+          requestAnimationFrame(drawFrame);
+        };
+        drawFrame();
+        video.onended = () => {
+          if (rec.state !== "inactive") rec.stop();
+        };
+      } catch (_) {
+        finishFallback();
+      }
+    };
+    video.onerror = finishFallback;
+  });
+}
+
+function renderArchiveCategoryFilterChips() {
+  const wrap = document.getElementById("arc-category-filters");
+  const datalist = document.getElementById("arc-category-datalist");
+  const seen = new Map();
+  (cachedArchives || []).forEach(item => {
+    const raw = String(item.category || "DAILY").trim();
+    const key = getArchiveCategoryKey(raw);
+    if (key && !seen.has(key)) seen.set(key, getArchiveCategoryLabel(raw));
+  });
+
+  if (datalist) {
+    const suggestions = new Set(ARCHIVE_DEFAULT_CATEGORIES);
+    (cachedArchives || []).forEach(item => {
+      const raw = String(item.category || "").trim();
+      if (raw) suggestions.add(raw);
+    });
+    datalist.innerHTML = [...suggestions].map(c => `<option value="${escapeHtml(c)}"></option>`).join("");
+  }
+
+  if (!wrap) return;
+  const btns = [`<button type="button" class="btn-outline ${currentArchiveCategory === "ALL" ? "active" : ""}" data-cat="ALL" onclick="setArchiveCategory('ALL')">전체</button>`];
+  for (const [key, label] of seen.entries()) {
+    const isAct = currentArchiveCategory === key;
+    btns.push(`<button type="button" class="btn-outline ${isAct ? "active" : ""}" data-cat="${escapeHtml(key)}" onclick="setArchiveCategory('${escapeHtml(key)}')">${escapeHtml(label)}</button>`);
+  }
+  wrap.innerHTML = btns.join("");
 }
 
 function getArchiveLocations(item) {
@@ -1225,6 +1456,7 @@ async function uploadArchiveImageFiles(fileList, statusEl, labelPrefix = "") {
   }
 
   const urls = [];
+  const media = [];
   const locations = [];
   const files = Array.from(fileList || []);
   let totalRawBytes = 0;
@@ -1234,13 +1466,24 @@ async function uploadArchiveImageFiles(fileList, statusEl, labelPrefix = "") {
   for (let i = 0; i < files.length; i++) {
     const rawFile = files[i];
     totalRawBytes += rawFile.size || 0;
+    const isVid = isVideoFile(rawFile);
 
-    // Extract EXIF GPS from original file BEFORE canvas compression strips metadata
-    const exifLoc = await extractImageExifLocation(rawFile);
-    if (exifLoc) locations.push(exifLoc);
-
-    if (statusEl) statusEl.innerText = `${tag}최적화 중 (${i + 1}/${files.length})...`;
-    const file = await compressArchiveImage(rawFile);
+    let file = rawFile;
+    let exifLoc = null;
+    if (isVid) {
+      if (statusEl) statusEl.innerText = `${tag}동영상 길이 검사 중 (${i + 1}/${files.length})...`;
+      const compressedVid = await compressArchiveVideo(rawFile, statusEl, tag);
+      if (!compressedVid) {
+        throw new Error(`VIDEO UPLOAD ERROR : ${i + 1}번째 영상이 용량 제한(4.1MB)을 초과합니다.`);
+      }
+      file = compressedVid;
+    } else {
+      // Extract EXIF GPS from original file BEFORE canvas compression strips metadata
+      exifLoc = await extractImageExifLocation(rawFile);
+      if (exifLoc) locations.push(exifLoc);
+      if (statusEl) statusEl.innerText = `${tag}최적화 중 (${i + 1}/${files.length})...`;
+      file = await compressArchiveImage(rawFile);
+    }
     totalCompBytes += file.size || 0;
 
     if (file.size > 4.2 * 1024 * 1024) {
@@ -1287,9 +1530,14 @@ async function uploadArchiveImageFiles(fileList, statusEl, labelPrefix = "") {
     }
 
     urls.push(uploadedUrl);
+    media.push({
+      url: uploadedUrl,
+      type: isVid ? "video" : "image",
+      location: exifLoc || null
+    });
   }
 
-  return { urls, locations, totalRawBytes, totalCompBytes };
+  return { urls, media, locations, totalRawBytes, totalCompBytes };
 }
 
 function animateImageSwap(imgEl, nextSrc, dir = 1) {
@@ -1362,6 +1610,7 @@ async function loadArchives() {
   cachedArchives = data || [];
   bioTelemetry.archives = cachedArchives.length;
   updateBioTelemetry();
+  renderArchiveCategoryFilterChips();
   renderArchives();
 }
 
@@ -1372,7 +1621,7 @@ function renderArchives() {
 
   let filtered = cachedArchives.filter(item => {
     if (currentArchiveCategory === "ALL") return true;
-    return String(item.category || "DAILY").toUpperCase() === currentArchiveCategory;
+    return getArchiveCategoryKey(item.category) === getArchiveCategoryKey(currentArchiveCategory);
   });
 
   filtered.sort((a, b) => {
@@ -1398,24 +1647,22 @@ function renderArchives() {
     const curIdx = Math.min(archiveCardSlideIdx[item.id] || 0, Math.max(0, imgs.length - 1));
     archiveCardSlideIdx[item.id] = curIdx;
 
-    const recordDate = getArchiveRecordDate(item);
+    const dateDisplay = formatArchiveDateDisplay(item);
     const catLabel = getArchiveCategoryLabel(item.category);
     const locationText = (item.location_name || "").trim();
     const itemLocs = getArchiveLocations(item);
     const hasGps = itemLocs.length > 0;
+    const curUrl = imgs[curIdx] || "";
+    const curIsVid = isVideoUrl(curUrl);
 
     const mediaHtml = imgs.length > 0 ? `
       <div class="arc-media-wrap">
-        <img
-          id="arc-img-${item.id}"
-          class="arc-slide-img"
-          src="${escapeHtml(imgs[curIdx])}"
-          alt="${escapeHtml(item.title)}"
-          onclick="openArchiveLightbox(${item.id})"
-        />
+        ${curIsVid
+          ? `<video id="arc-img-${item.id}" class="arc-slide-video" src="${escapeHtml(curUrl)}" muted loop playsinline controls preload="metadata" onclick="event.stopPropagation()"></video><span class="arc-video-badge">VIDEO</span>`
+          : `<img id="arc-img-${item.id}" class="arc-slide-img" src="${escapeHtml(curUrl)}" alt="${escapeHtml(item.title)}" onclick="openArchiveLightbox(${item.id})" />`}
         ${imgs.length > 1 ? `
-          <button type="button" class="arc-slide-btn prev" onclick="stepArchiveCardSlide(event, ${item.id}, -1)" aria-label="이전 사진">‹</button>
-          <button type="button" class="arc-slide-btn next" onclick="stepArchiveCardSlide(event, ${item.id}, 1)" aria-label="다음 사진">›</button>
+          <button type="button" class="arc-slide-btn prev" onclick="stepArchiveCardSlide(event, ${item.id}, -1)" aria-label="이전 미디어">‹</button>
+          <button type="button" class="arc-slide-btn next" onclick="stepArchiveCardSlide(event, ${item.id}, 1)" aria-label="다음 미디어">›</button>
           <span class="arc-slide-counter" id="arc-cnt-${item.id}">${curIdx + 1} / ${imgs.length}</span>
         ` : ""}
       </div>
@@ -1427,7 +1674,7 @@ function renderArchives() {
         <div class="archive-body">
           <div class="archive-meta-row">
             <div class="arc-meta-left">
-              <span class="archive-meta">${escapeHtml(recordDate)}</span>
+              <span class="archive-meta">${escapeHtml(dateDisplay)}</span>
               <span class="arc-cat-badge">${escapeHtml(catLabel)}</span>
             </div>
             ${isAdmin ? `
@@ -1584,6 +1831,7 @@ function preloadAdjacentLightboxImages() {
 function renderArchiveLightbox(dir = 0) {
   const { images, index, title, meta, desc } = lightboxState;
   const imgEl = document.getElementById("lb-img");
+  const vidEl = document.getElementById("lb-video");
   const titleEl = document.getElementById("lb-title");
   const metaEl = document.getElementById("lb-meta");
   const descEl = document.getElementById("lb-desc");
@@ -1591,15 +1839,29 @@ function renderArchiveLightbox(dir = 0) {
   const nextBtn = document.getElementById("lb-next");
 
   const nextUrl = images[index] || "";
-  if (imgEl) {
-    if (dir === 0) {
-      imgEl.style.transition = "none";
-      imgEl.style.opacity = "1";
-      imgEl.style.transform = "translate3d(0, 0, 0)";
-      imgEl.dataset.currentSrc = nextUrl;
-      imgEl.src = nextUrl;
-    } else {
-      animateImageSwap(imgEl, nextUrl, dir);
+  const isVid = isVideoUrl(nextUrl);
+  if (isVid && vidEl) {
+    if (imgEl) imgEl.style.display = "none";
+    vidEl.style.display = "block";
+    vidEl.src = nextUrl;
+    vidEl.load();
+  } else {
+    if (vidEl) {
+      vidEl.pause();
+      vidEl.removeAttribute("src");
+      vidEl.style.display = "none";
+    }
+    if (imgEl) {
+      imgEl.style.display = "block";
+      if (dir === 0) {
+        imgEl.style.transition = "none";
+        imgEl.style.opacity = "1";
+        imgEl.style.transform = "translate3d(0, 0, 0)";
+        imgEl.dataset.currentSrc = nextUrl;
+        imgEl.src = nextUrl;
+      } else {
+        animateImageSwap(imgEl, nextUrl, dir);
+      }
     }
   }
   if (titleEl) titleEl.innerText = title;
@@ -1670,8 +1932,10 @@ async function publishArchive() {
   if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
   const title = document.getElementById("arc-title").value.trim();
   const description = document.getElementById("arc-desc").value.trim();
-  const recordDate = document.getElementById("arc-date").value || getTodayKST();
-  const category = document.getElementById("arc-category").value || "DAILY";
+  const baseDate = document.getElementById("arc-date").value || getTodayKST();
+  const finalDates = arcPublishDates.length > 0 ? [...arcPublishDates].sort() : [baseDate];
+  const recordDate = finalDates[0];
+  const category = (document.getElementById("arc-category").value || "").trim() || "DAILY";
   const locationName = document.getElementById("arc-location").value.trim();
   const thumbInput = document.getElementById("arc-thumb-file");
   const fileInput = document.getElementById("arc-file");
@@ -1729,18 +1993,22 @@ async function publishArchive() {
       title,
       description,
       record_date: recordDate,
+      dates: finalDates,
       category,
       location_name: locationName || null,
       image_url: uploadedUrls[0] || "",
       image_urls: uploadedUrls,
+      media: uploadedUrls.map(u => ({ url: u, type: isVideoUrl(u) ? "video" : "image" })),
       lat: finalLocs[0] ? finalLocs[0].lat : null,
       lng: finalLocs[0] ? finalLocs[0].lng : null,
       locations: finalLocs
     };
 
     let { error } = await sb.from("archives").insert(payload);
-    if (error && /locations|column|schema cache/i.test(String(error.message || ""))) {
+    if (error && /locations|dates|media|column|schema cache/i.test(String(error.message || ""))) {
       delete payload.locations;
+      delete payload.dates;
+      delete payload.media;
       ({ error } = await sb.from("archives").insert(payload));
     }
 
@@ -1748,7 +2016,9 @@ async function publishArchive() {
       statusEl.innerText = "PUBLISH ERROR : " + error.message;
     } else {
       const gpsNote = finalLocs.length > 0 ? ` · GPS ${finalLocs.length}곳` : "";
-      statusEl.innerText = `PUBLISHED (${uploadedUrls.length}장${sizeSummary}${gpsNote}).`;
+      statusEl.innerText = `PUBLISHED (${uploadedUrls.length}개${sizeSummary}${gpsNote}).`;
+      arcPublishDates = [];
+      renderArchiveDateChips("arc");
       document.getElementById("arc-title").value = "";
       document.getElementById("arc-desc").value = "";
       document.getElementById("arc-location").value = "";
@@ -1809,16 +2079,113 @@ function selectEditArchiveCover(url) {
   }
 }
 
+function renderEditArchiveMediaList() {
+  const listEl = document.getElementById("edit-arc-media-list");
+  if (!listEl) return;
+  if (!editMediaDraft || editMediaDraft.length === 0) {
+    listEl.innerHTML = `<span style="font-size:0.74rem; color:var(--muted);">등록된 사진/영상이 없습니다.</span>`;
+    return;
+  }
+  listEl.innerHTML = editMediaDraft.map((m, idx) => {
+    const isCover = idx === 0;
+    const isVid = m.type === "video" || isVideoUrl(m.url);
+    return `
+      <div class="arc-edit-media-card ${isCover ? "is-cover" : ""}">
+        <div class="arc-edit-media-preview">
+          ${isVid
+            ? `<video src="${escapeHtml(m.url)}" muted preload="metadata"></video><span class="arc-video-badge">VIDEO</span>`
+            : `<img src="${escapeHtml(m.url)}" alt="${idx + 1}" loading="lazy" />`}
+        </div>
+        <button type="button" class="arc-edit-media-cover-btn ${isCover ? "active" : ""}" onclick="setEditMediaCover(${idx})">${isCover ? "COVER" : `SET COVER #${idx + 1}`}</button>
+        <div class="arc-edit-media-actions">
+          <button type="button" onclick="moveEditMedia(${idx}, -1)" ${idx === 0 ? "disabled" : ""} title="앞으로 이동">◀</button>
+          <button type="button" onclick="moveEditMedia(${idx}, 1)" ${idx === editMediaDraft.length - 1 ? "disabled" : ""} title="뒤로 이동">▶</button>
+          <button type="button" onclick="triggerReplaceEditMedia(${idx})" title="새 파일로 교체">교체</button>
+          <button type="button" class="is-danger" onclick="removeEditMedia(${idx})" title="삭제">✕</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+  const curInfo = document.getElementById("edit-arc-current-info");
+  if (curInfo) curInfo.innerText = `현재 미디어: ${editMediaDraft.length}개 (삭제 대기: ${editRemovedUrls.length}개)`;
+}
+
+function setEditMediaCover(idx) {
+  if (idx <= 0 || idx >= editMediaDraft.length) return;
+  const [picked] = editMediaDraft.splice(idx, 1);
+  editMediaDraft.unshift(picked);
+  const coverEl = document.getElementById("edit-arc-cover-url");
+  if (coverEl) coverEl.value = picked.url;
+  renderEditArchiveMediaList();
+}
+
+function moveEditMedia(idx, delta) {
+  const target = idx + delta;
+  if (target < 0 || target >= editMediaDraft.length) return;
+  const tmp = editMediaDraft[idx];
+  editMediaDraft[idx] = editMediaDraft[target];
+  editMediaDraft[target] = tmp;
+  const coverEl = document.getElementById("edit-arc-cover-url");
+  if (coverEl && editMediaDraft[0]) coverEl.value = editMediaDraft[0].url;
+  renderEditArchiveMediaList();
+}
+
+function removeEditMedia(idx) {
+  if (idx < 0 || idx >= editMediaDraft.length) return;
+  const [removed] = editMediaDraft.splice(idx, 1);
+  if (removed && removed.url) editRemovedUrls.push(removed.url);
+  const coverEl = document.getElementById("edit-arc-cover-url");
+  if (coverEl) coverEl.value = (editMediaDraft[0] && editMediaDraft[0].url) || "";
+  renderEditArchiveMediaList();
+}
+
+function triggerReplaceEditMedia(idx) {
+  editReplaceTargetIdx = idx;
+  const inp = document.getElementById("edit-arc-replace-file");
+  if (inp) {
+    inp.value = "";
+    inp.click();
+  }
+}
+
+async function handleEditArchiveReplaceSelected(input) {
+  const idx = editReplaceTargetIdx;
+  if (idx < 0 || !input.files || !input.files[0]) return;
+  const statusEl = document.getElementById("edit-arc-status");
+  if (statusEl) statusEl.innerText = `#${idx + 1} 미디어 교체 업로드 중...`;
+  try {
+    const res = await uploadArchiveImageFiles([input.files[0]], statusEl, "[교체]");
+    const newUrl = res.urls[0];
+    if (newUrl && editMediaDraft[idx]) {
+      editRemovedUrls.push(editMediaDraft[idx].url);
+      editMediaDraft[idx] = {
+        url: newUrl,
+        type: isVideoUrl(newUrl) ? "video" : "image",
+        location: (res.locations && res.locations[0]) || null
+      };
+      renderEditArchiveMediaList();
+      if (statusEl) statusEl.innerText = `#${idx + 1} 미디어 교체 준비 완료 (SAVE CHANGES 클릭 시 저장).`;
+    }
+  } catch (err) {
+    if (statusEl) statusEl.innerText = err.message || String(err);
+  }
+  editReplaceTargetIdx = -1;
+}
+
 function openArchiveEditModal(id) {
   const item = cachedArchives.find(a => a.id === id);
   if (!item) return;
   const imgs = getArchiveImages(item);
   const currentCover = imgs[0] || "";
+  editRemovedUrls = [];
+  editMediaDraft = imgs.map(u => ({ url: u, type: isVideoUrl(u) ? "video" : "image", location: null }));
+  editArchiveDates = getArchiveDates(item);
 
   document.getElementById("edit-arc-id").value = item.id;
   document.getElementById("edit-arc-cover-url").value = currentCover;
-  document.getElementById("edit-arc-date").value = getArchiveRecordDate(item) || getTodayKST();
-  document.getElementById("edit-arc-category").value = String(item.category || "DAILY").toUpperCase();
+  document.getElementById("edit-arc-date").value = editArchiveDates[0] || getArchiveRecordDate(item) || getTodayKST();
+  renderArchiveDateChips("edit-arc");
+  document.getElementById("edit-arc-category").value = String(item.category || "DAILY").trim();
   document.getElementById("edit-arc-location").value = item.location_name || "";
   const editLatEl = document.getElementById("edit-arc-lat");
   const editLngEl = document.getElementById("edit-arc-lng");
@@ -1833,12 +2200,11 @@ function openArchiveEditModal(id) {
   const thumbFileEl = document.getElementById("edit-arc-thumb-file");
   if (thumbFileEl) thumbFileEl.value = "";
   document.getElementById("edit-arc-append").checked = true;
-  document.getElementById("edit-arc-current-info").innerText = `현재 등록된 사진: ${imgs.length}장`;
   document.getElementById("edit-arc-thumb-hint").innerText = "";
   document.getElementById("edit-arc-file-hint").innerText = "";
   document.getElementById("edit-arc-status").innerText = "";
 
-  renderEditArchiveThumbPicker(imgs, currentCover);
+  renderEditArchiveMediaList();
   document.getElementById("archive-edit-modal").classList.add("open");
 }
 
@@ -1852,8 +2218,10 @@ async function submitArchiveEdit() {
   const item = cachedArchives.find(a => a.id === id);
   if (!item) return;
 
-  const recordDate = document.getElementById("edit-arc-date").value || getTodayKST();
-  const category = document.getElementById("edit-arc-category").value || "DAILY";
+  const baseDate = document.getElementById("edit-arc-date").value || getTodayKST();
+  const finalDates = editArchiveDates.length > 0 ? [...editArchiveDates].sort() : [baseDate];
+  const recordDate = finalDates[0];
+  const category = (document.getElementById("edit-arc-category").value || "").trim() || "DAILY";
   const locationName = document.getElementById("edit-arc-location").value.trim();
   const title = document.getElementById("edit-arc-title").value.trim();
   const description = document.getElementById("edit-arc-desc").value.trim();
@@ -1869,26 +2237,21 @@ async function submitArchiveEdit() {
   statusEl.innerText = "SAVING...";
 
   try {
-    const oldUrls = getArchiveImages(item);
+    const oldUrls = editMediaDraft.map(m => m.url);
     let finalUrls = [...oldUrls];
     let mergedLocs = [...getArchiveLocations(item)];
+    editMediaDraft.forEach(m => { if (m.location) mergedLocs.push(m.location); });
 
     if (fileInput.files && fileInput.files.length > 0) {
       const res = await uploadArchiveImageFiles(fileInput.files, statusEl);
       const newUrls = res.urls;
       if (shouldAppend) {
-        finalUrls = [...oldUrls, ...newUrls];
+        finalUrls = [...finalUrls, ...newUrls];
         if (Array.isArray(res.locations)) mergedLocs.push(...res.locations);
       } else {
+        editRemovedUrls.push(...finalUrls);
         finalUrls = newUrls;
         mergedLocs = Array.isArray(res.locations) ? [...res.locations] : [];
-        const oldSbPaths = oldUrls
-          .filter(u => u && u.includes("/archive-images/"))
-          .map(u => u.split("/archive-images/").pop())
-          .filter(Boolean);
-        if (oldSbPaths.length > 0) {
-          await sb.storage.from("archive-images").remove(oldSbPaths);
-        }
       }
     }
 
@@ -1901,6 +2264,15 @@ async function submitArchiveEdit() {
       }
     } else if (selectedCoverUrl && finalUrls.includes(selectedCoverUrl)) {
       finalUrls = [selectedCoverUrl, ...finalUrls.filter(u => u !== selectedCoverUrl)];
+    }
+
+    // Delete removed Supabase Storage objects safely
+    const toRemovePaths = [...new Set(editRemovedUrls)]
+      .filter(u => u && u.includes("/archive-images/") && !finalUrls.includes(u))
+      .map(u => u.split("/archive-images/").pop())
+      .filter(Boolean);
+    if (toRemovePaths.length > 0) {
+      await sb.storage.from("archive-images").remove(toRemovePaths).catch(() => {});
     }
 
     const editLat = parseFloat((document.getElementById("edit-arc-lat") || {}).value);
@@ -1920,10 +2292,12 @@ async function submitArchiveEdit() {
       title,
       description,
       record_date: recordDate,
+      dates: finalDates,
       category,
       location_name: locationName || null,
       image_url: finalUrls[0] || "",
       image_urls: finalUrls,
+      media: finalUrls.map(u => ({ url: u, type: isVideoUrl(u) ? "video" : "image" })),
       lat: finalLocs[0] ? finalLocs[0].lat : null,
       lng: finalLocs[0] ? finalLocs[0].lng : null,
       locations: finalLocs
@@ -1933,8 +2307,10 @@ async function submitArchiveEdit() {
       .from("archives")
       .update(updatePayload)
       .eq("id", id);
-    if (error && /locations|column|schema cache/i.test(String(error.message || ""))) {
+    if (error && /locations|dates|media|column|schema cache/i.test(String(error.message || ""))) {
       delete updatePayload.locations;
+      delete updatePayload.dates;
+      delete updatePayload.media;
       ({ error } = await sb.from("archives").update(updatePayload).eq("id", id));
     }
 
@@ -2197,3 +2573,174 @@ function recoverViewportAfterRotate() {
 
 window.addEventListener("orientationchange", recoverViewportAfterRotate);
 window.addEventListener("resize", recoverViewportAfterRotate);
+
+
+// =========================================================
+// ADMIN EXIF BACKFILL SCANNER (SAFE SKIP ON EXIF-STRIPPED IMAGES)
+// =========================================================
+async function runArchiveExifBackfillUI() {
+  if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
+  const statusEl = document.getElementById("arc-backfill-status");
+  const btn = document.getElementById("btn-arc-exif-backfill");
+  if (statusEl) {
+    statusEl.style.display = "block";
+    statusEl.innerText = "기존 아카이브 사진 EXIF GPS 일괄 스캔 중...";
+  }
+  if (btn) btn.disabled = true;
+
+  let totalImgs = 0;
+  let exifFound = 0;
+  let skippedNoExif = 0;
+  let updatedPosts = 0;
+
+  try {
+    if (!cachedArchives || cachedArchives.length === 0) {
+      await loadArchives();
+    }
+    for (const item of cachedArchives) {
+      const urls = getArchiveImages(item).filter(u => !isVideoUrl(u));
+      const existingLocs = getArchiveLocations(item);
+      const foundLocs = [];
+      for (const u of urls) {
+        totalImgs += 1;
+        try {
+          const res = await fetch(u, { mode: "cors" });
+          if (!res.ok) { skippedNoExif += 1; continue; }
+          const buf = await res.arrayBuffer();
+          const parsed = parseJpegExifGpsFallback(buf);
+          if (parsed && Number.isFinite(parsed.lat) && Number.isFinite(parsed.lng)) {
+            exifFound += 1;
+            foundLocs.push({
+              lat: Number(parsed.lat.toFixed(5)),
+              lng: Number(parsed.lng.toFixed(5)),
+              taken_at: parsed.taken_at || getArchiveRecordDate(item),
+              source: "exif",
+              grid_id: window.KOREA_DOT_GRID ? window.KOREA_DOT_GRID.snapToLandCell(parsed.lat, parsed.lng) : null
+            });
+          } else {
+            skippedNoExif += 1;
+          }
+        } catch (_) {
+          skippedNoExif += 1;
+        }
+      }
+      if (foundLocs.length > 0) {
+        const merged = getArchiveLocations({ locations: [...existingLocs, ...foundLocs] });
+        const { error } = await sb.from("archives").update({
+          lat: merged[0].lat,
+          lng: merged[0].lng,
+          locations: merged
+        }).eq("id", item.id);
+        if (!error) updatedPosts += 1;
+      }
+    }
+    if (statusEl) {
+      statusEl.innerText = `EXIF 일괄 동기화 완료 — 총 사진 ${totalImgs}장 / EXIF 추출 성공 ${exifFound}장 / 누락(압축됨·CORS 등) ${skippedNoExif}장 · 갱신 게시물 ${updatedPosts}건`;
+    }
+    await loadArchives();
+    if (typeof window.syncArchiveDotsToPublicMap === "function") {
+      await window.syncArchiveDotsToPublicMap(cachedArchives);
+    }
+  } catch (err) {
+    if (statusEl) statusEl.innerText = "EXIF 백필 오류: " + (err.message || err);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// =========================================================
+// LOCALHOST-ONLY ARCHIVE ADMIN DEMO (?preview_arc_demo=admin)
+// =========================================================
+(function initLocalhostArchiveDemo() {
+  if (typeof window === "undefined") return;
+  if (!["localhost", "127.0.0.1"].includes(window.location.hostname)) return;
+  const qs = new URLSearchParams(window.location.search);
+  if (qs.get("preview_arc_demo") !== "admin") return;
+
+  window.addEventListener("DOMContentLoaded", () => {
+    setTimeout(() => {
+      const mkSvg = (t, s) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+        `<svg xmlns='http://www.w3.org/2000/svg' width='640' height='420'><rect width='640' height='420' fill='#0a0a0d'/><rect x='20' y='20' width='600' height='380' fill='none' stroke='#32323a'/><text x='320' y='204' text-anchor='middle' fill='#f4f4f5' font-family='monospace' font-size='22'>${t}</text><text x='320' y='234' text-anchor='middle' fill='#71717a' font-family='monospace' font-size='13'>${s}</text></svg>`
+      );
+      currentUser = { email: ADMIN_EMAIL, id: "demo-admin" };
+      const adminBox = document.getElementById("admin-archive-box");
+      if (adminBox) adminBox.style.display = "block";
+      const arcDate = document.getElementById("arc-date");
+      if (arcDate) arcDate.value = "2026-12-18";
+      arcPublishDates = ["2026-12-18", "2026-12-19"];
+      renderArchiveDateChips("arc");
+
+      cachedArchives = [
+        {
+          id: 8801,
+          title: "[DEMO] 겨울 여행 2박 3일",
+          description: "다중 날짜, 커스텀 카테고리, 사진 순서 변경/삭제 데모 게시물입니다.",
+          record_date: "2026-12-18",
+          dates: ["2026-12-18", "2026-12-19", "2026-12-20"],
+          category: "겨울여행",
+          location_name: "전남 무안·목포",
+          image_url: mkSvg("WINTER TRIP #1", "2026-12-18"),
+          image_urls: [mkSvg("WINTER TRIP #1", "2026-12-18"), mkSvg("WINTER TRIP #2", "2026-12-19")],
+          lat: 34.8084, lng: 126.4859,
+          locations: [{ lat: 34.8084, lng: 126.4859, source: "exif" }]
+        },
+        {
+          id: 8802,
+          title: "[DEMO] 모노크롬 전시 기록",
+          description: "커스텀 카테고리 필터 분류 테스트용 게시물입니다.",
+          record_date: "2026-12-10",
+          dates: ["2026-12-10"],
+          category: "아카이브전시",
+          location_name: "서울 종로구",
+          image_url: mkSvg("EXHIBITION #1", "2026-12-10"),
+          image_urls: [mkSvg("EXHIBITION #1", "2026-12-10")],
+          lat: 37.5700, lng: 126.9780,
+          locations: [{ lat: 37.5700, lng: 126.9780, source: "manual" }]
+        }
+      ];
+      switchTab("archive");
+      const reRender = () => {
+        if (!cachedArchives.some(a => a.id === 8801)) return;
+        renderArchiveCategoryFilterChips();
+        renderArchives();
+      };
+      setTimeout(reRender, 200);
+      setTimeout(() => {
+        // Re-apply in case loadArchives returned live DB rows
+        if (!cachedArchives.some(a => a.id === 8801)) {
+          cachedArchives = [
+            {
+              id: 8801,
+              title: "[DEMO] 겨울 여행 2박 3일",
+              description: "다중 날짜, 커스텀 카테고리, 사진 순서 변경/삭제 데모 게시물입니다.",
+              record_date: "2026-12-18",
+              dates: ["2026-12-18", "2026-12-19", "2026-12-20"],
+              category: "겨울여행",
+              location_name: "전남 무안·목포",
+              image_url: mkSvg("WINTER TRIP #1", "2026-12-18"),
+              image_urls: [mkSvg("WINTER TRIP #1", "2026-12-18"), mkSvg("WINTER TRIP #2", "2026-12-19")],
+              lat: 34.8084, lng: 126.4859,
+              locations: [{ lat: 34.8084, lng: 126.4859, source: "exif" }]
+            },
+            {
+              id: 8802,
+              title: "[DEMO] 모노크롬 전시 기록",
+              description: "커스텀 카테고리 필터 분류 테스트용 게시물입니다.",
+              record_date: "2026-12-10",
+              dates: ["2026-12-10"],
+              category: "아카이브전시",
+              location_name: "서울 종로구",
+              image_url: mkSvg("EXHIBITION #1", "2026-12-10"),
+              image_urls: [mkSvg("EXHIBITION #1", "2026-12-10")],
+              lat: 37.5700, lng: 126.9780,
+              locations: [{ lat: 37.5700, lng: 126.9780, source: "manual" }]
+            },
+            ...cachedArchives
+          ];
+          renderArchiveCategoryFilterChips();
+          renderArchives();
+        }
+      }, 900);
+    }, 150);
+  });
+})();
