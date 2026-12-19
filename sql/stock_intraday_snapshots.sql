@@ -44,5 +44,10 @@ create policy stock_intraday_admin_select
   to authenticated
   using ((select auth.jwt() ->> 'email') = 'kangsihoo0530@gmail.com');
 
+-- Explicit least-privilege Data API grants
+revoke all on table public.stock_intraday_snapshots from anon;
+grant select on table public.stock_intraday_snapshots to authenticated;
+grant all on table public.stock_intraday_snapshots to service_role;
+
 -- Optional retention maintenance (run manually if you want to keep last 90 days only):
 -- delete from public.stock_intraday_snapshots where snapshot_date < (current_date - interval '90 days');

@@ -1324,14 +1324,14 @@ function renderPortfolioDeltaPanel(deltaCtx, maxAbsPct) {
 function renderDailyPicksCard(snap) {
   const picks = (snap && snap.daily_picks && typeof snap.daily_picks === "object") ? snap.daily_picks : null;
   const catalyst = picks && picks.daily_catalyst ? String(picks.daily_catalyst).trim() : "";
-  const stocks = picks && Array.isArray(picks.recommended_stocks) ? picks.recommended_stocks.slice(0, 3) : [];
+  const stocks = picks && Array.isArray(picks.recommended_stocks) ? picks.recommended_stocks.slice(0, 5) : [];
   const etfs = picks && Array.isArray(picks.recommended_etfs) ? picks.recommended_etfs.slice(0, 3) : [];
 
   if (!catalyst && stocks.length === 0 && etfs.length === 0) {
     return `
       <div class="brief-card">
-        <h3>03. DAILY ANOMALY &amp; WATCHLIST PICKS (당일 특이점 · 추천 단일주 3 · ETF 3)</h3>
-        <div class="picks-empty">이 리포트 시점에는 당일 특이점 기반 추천 종목 스냅샷이 저장되지 않았습니다. 다음 자동 주식 리포트부터 장세 특이점과 단일주 3종·ETF 3종이 함께 생성됩니다.</div>
+        <h3>03. DAILY ANOMALY &amp; WATCHLIST PICKS (당일 특이점 · 추천 단일주 5 · ETF 3)</h3>
+        <div class="picks-empty">이 리포트 시점에는 당일 특이점 기반 추천 종목 스냅샷이 저장되지 않았습니다. 다음 자동 주식 리포트부터 장세 특이점과 단일주 5종·ETF 3종이 함께 생성됩니다.</div>
       </div>
     `;
   }
@@ -1368,7 +1368,7 @@ function renderDailyPicksCard(snap) {
 
   return `
     <div class="brief-card">
-      <h3>03. DAILY ANOMALY &amp; WATCHLIST PICKS (당일 특이점 · 추천 단일주 3 · ETF 3)</h3>
+      <h3>03. DAILY ANOMALY &amp; WATCHLIST PICKS (당일 특이점 · 추천 단일주 5 · ETF 3)</h3>
       ${catalyst ? `<div class="picks-catalyst"><span class="picks-catalyst-k">TODAY&apos;S ANOMALY //</span> ${escapeHtml(catalyst)}</div>` : ""}
       <div class="picks-grid">
         <div class="picks-col">
@@ -2738,7 +2738,22 @@ async function saveWorkLog() {
             { ticker: "GOOGL", account_type: "US", currency: "USD", quantity: 16, unit_price_krw: 268000, avg_price_krw: 222000, buy_krw: 3552000, eval_krw: 4288000, pnl_krw: 736000, return_pct: 20.72, weight_pct: 19.6 },
             { ticker: "JEPQ", account_type: "US", currency: "USD", quantity: 32, unit_price_krw: 77250, avg_price_krw: 70000, buy_krw: 2240000, eval_krw: 2472000, pnl_krw: 232000, return_pct: 10.36, weight_pct: 11.3 },
             { ticker: "TIGER 미국나스닥100", account_type: "KR_ISA", currency: "KRW", quantity: 50, unit_price_krw: 144400, avg_price_krw: 126160, buy_krw: 6308000, eval_krw: 7220000, pnl_krw: 912000, return_pct: 14.46, weight_pct: 33.0 }
-          ]
+          ],
+          daily_picks: {
+            daily_catalyst: "AI 인프라와 중소형 우주항공·로보틱스 섹터로 수급이 확산된 흐름입니다.",
+            recommended_stocks: [
+              { ticker: "MSFT", name: "Microsoft", market: "US", catalyst: "클라우드", reason: "AI 인프라 수요 견조 및 대형주 방어력 확보." },
+              { ticker: "AVGO", name: "Broadcom", market: "US", catalyst: "커스텀칩", reason: "데이터센터 ASIC·네트워크 수주 모멘텀 지속." },
+              { ticker: "RKLB", name: "Rocket Lab", market: "US", catalyst: "발사체 수주", reason: "중소형 우주항공 성장주 수주 잔고 확대 주목." },
+              { ticker: "ALAB", name: "Astera Labs", market: "US", catalyst: "AI 인터커넥트", reason: "고속 연결칩 채택 확대에 따른 실적 탄력성." },
+              { ticker: "277810", name: "레인보우로보틱스", market: "KR", catalyst: "로봇 수급", reason: "협동로봇·휴머노이드 모멘텀과 국내 성장주 순환매." }
+            ],
+            recommended_etfs: [
+              { ticker: "SCHD", name: "Schwab US Dividend", market: "US", category: "배당성장", reason: "기술주 쏠림 완화 및 변동성 방어 역할." },
+              { ticker: "TLT", name: "iShares 20+ Treasury", market: "US", category: "채권헤지", reason: "금리 하락 국면 포트폴리오 헤지 보완." },
+              { ticker: "360750", name: "TIGER 미국S&P500", market: "KR", category: "코어지수", reason: "중개형 ISA 장기 분산 적립 비중 보강." }
+            ]
+          }
         }
       };
     }).reverse();

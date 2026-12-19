@@ -1621,10 +1621,10 @@ def compute_holding_valuation(
 
 
 def normalize_daily_picks(result: dict) -> dict:
-    """당일 특이점 기반 추천 단일주 3종 및 ETF 3종 응답을 정규화한다."""
+    """당일 특이점 기반 추천 단일주 5종 및 ETF 3종 응답을 정규화한다."""
     catalyst = normalize_comment_line(str(result.get("daily_catalyst") or ""))
     stocks_out = []
-    for entry in (result.get("recommended_stocks") or [])[:3]:
+    for entry in (result.get("recommended_stocks") or [])[:5]:
         if not isinstance(entry, dict):
             continue
         ticker = str(entry.get("ticker") or "").strip()
@@ -2039,7 +2039,7 @@ def build_stock_legacy_monolithic_prompt(
    • 체크 항목 1~2건
    → 최종 실행 한 줄 결론
 5. daily_catalyst: 오늘 장 특이점(거시 지표·섹터 로테이션·수급·단일주 급등락/실적 이슈) 핵심 요약 2~3문장.
-6. recommended_stocks: 오늘 장 특이점과 실적·모멘텀 분석을 바탕으로 주목할 단일주 정확히 3종목 (미국·국내 대형/핵심주 중심, 현재 보유 종목과 중복 최소화). 각 항목에 ticker, name, market("US" 또는 "KR"), catalyst(당일 핵심 이슈 1구절), reason(선정 근거 및 리스크·체크포인트 1~2문장) 작성.
+6. recommended_stocks: 오늘 장 특이점과 실적·모멘텀 분석을 바탕으로 주목할 단일주 정확히 5종목 (빅테크·초대형주에만 편중하지 말고, 당일 특이사항·실적·수급 모멘텀이 있는 중소형 성장주를 최소 2종 이상 혼합, 현재 보유 종목과 중복 최소화). 각 항목에 ticker, name, market("US" 또는 "KR"), catalyst(당일 핵심 이슈 1구절), reason(선정 근거 및 리스크·체크포인트 1~2문장) 작성.
 7. recommended_etfs: 오늘 장세 대응 및 기존 포트폴리오(해외 위탁 + 중개형 ISA) 보완에 적합한 ETF 정확히 3종목 (지수·배당·섹터·채권/헤지 등 역할 분산). 각 항목에 ticker, name, market("US" 또는 "KR"), category(역할 분류), reason(장세 기반 추천 근거 및 보완 역할 1~2문장) 작성.
 """
 
@@ -2107,7 +2107,7 @@ def build_stock_s3_prompt(
 [B. 다음 업데이트 전 체크포인트]
 • 체크 1~2건
 → 최종 실행 한 줄 결론
-- recommended_stocks: 단일주 정확히 3종(ticker,name,market[US/KR],catalyst,reason 1문장)
+- recommended_stocks: 단일주 정확히 5종(빅테크·대형주 편중 금지, 당일 특이사항·모멘텀 있는 중소형 성장주 최소 2종 이상 혼합, 보유티커 중복 회피; ticker,name,market[US/KR],catalyst,reason 1문장)
 - recommended_etfs: 보완 ETF 정확히 3종(ticker,name,market[US/KR],category,reason 1문장)"""
 
 
@@ -2315,7 +2315,9 @@ def run_dry_run_stock_test() -> None:
                 "recommended_stocks": [
                     {"ticker": "MSFT", "name": "Microsoft", "market": "US", "catalyst": "클라우드", "reason": "AI 인프라 수요 견조."},
                     {"ticker": "AVGO", "name": "Broadcom", "market": "US", "catalyst": "커스텀칩", "reason": "네트워크/ASIC 모멘텀."},
-                    {"ticker": "000660", "name": "SK하이닉스", "market": "KR", "catalyst": "HBM", "reason": "메모리 업황 개선."},
+                    {"ticker": "RKLB", "name": "Rocket Lab", "market": "US", "catalyst": "발사체 수주", "reason": "중소형 우주항공 성장주 수주 잔고 확대."},
+                    {"ticker": "ALAB", "name": "Astera Labs", "market": "US", "catalyst": "AI 인터커넥트", "reason": "데이터센터 고속 연결칩 실적 모멘텀."},
+                    {"ticker": "277810", "name": "레인보우로보틱스", "market": "KR", "catalyst": "로봇 수급", "reason": "협동로봇·휴머노이드 테마 수급 유입."},
                 ],
                 "recommended_etfs": [
                     {"ticker": "SCHD", "name": "Schwab US Dividend", "market": "US", "category": "배당성장", "reason": "변동성 방어."},
