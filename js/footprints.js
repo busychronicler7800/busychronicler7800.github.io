@@ -23,10 +23,14 @@ let fpCurrentFiltered = { visits: [], activities: [] };
 
 const FP_MODE_META = {
   walking:                { label: "도보",     color: "#e4e4e7", weight: 2.0, dash: null },
+  running:                { label: "러닝",     color: "#f4f4f5", weight: 2.2, dash: null },
   cycling:                { label: "자전거",   color: "#86efac", weight: 2.3, dash: null },
+  skiing:                 { label: "스키",     color: "#bae6fd", weight: 2.3, dash: null },
+  motorcycling:           { label: "오토바이", color: "#fde68a", weight: 2.4, dash: "4 3" },
   "in bus":               { label: "버스",     color: "#fcd34d", weight: 2.5, dash: null },
   "in subway":            { label: "지하철",   color: "#7dd3fc", weight: 2.7, dash: null },
   "in train":             { label: "기차",     color: "#c4b5fd", weight: 2.7, dash: null },
+  "in ferry":             { label: "선박",     color: "#99f6e4", weight: 2.5, dash: "5 4" },
   "in passenger vehicle": { label: "차량",     color: "#ffffff", weight: 2.4, dash: "5 4" },
   flying:                 { label: "비행",     color: "#fca5a5", weight: 2.0, dash: "6 6" },
   unknown:                { label: "고속/기타", color: "#a1a1aa", weight: 2.0, dash: "3 5" }
@@ -79,13 +83,56 @@ function fpFormatKm(meters) {
     : `${km.toFixed(1)} km`;
 }
 
+function fpNormalizeActivityType(rawType) {
+  const norm = String(rawType || "")
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\s+/g, " ");
+  if (!norm || norm === "unknown activity type" || norm === "still") {
+    return "unknown";
+  }
+  const map = {
+    "in passenger vehicle": "in passenger vehicle",
+    "in vehicle": "in passenger vehicle",
+    "in bus": "in bus",
+    "in subway": "in subway",
+    "in train": "in train",
+    "in tram": "in subway",
+    "in ferry": "in ferry",
+    "walking": "walking",
+    "on foot": "walking",
+    "running": "running",
+    "cycling": "cycling",
+    "on bicycle": "cycling",
+    "flying": "flying",
+    "skiing": "skiing",
+    "motorcycling": "motorcycling"
+  };
+  return map[norm] || norm;
+}
+
 function fpModeLabel(type) {
-  const key = String(type || "unknown").toLowerCase();
+  const key = fpNormalizeActivityType(type);
   return (FP_MODE_META[key] && FP_MODE_META[key].label) || key;
 }
 
 function fpParseGeo(raw) {
   if (!raw) return null;
+  if (typeof raw === "object") {
+    if (Number.isFinite(Number(raw.latitudeE7)) && Number.isFinite(Number(raw.longitudeE7))) {
+      return { lat: Number(raw.latitudeE7) / 1e7, lng: Number(raw.longitudeE7) / 1e7 };
+    }
+    if (Number.isFinite(Number(raw.latE7)) && Number.isFinite(Number(raw.lngE7))) {
+      return { lat: Number(raw.latE7) / 1e7, lng: Number(raw.lngE7) / 1e7 };
+    }
+    if (raw.lat !== undefined && raw.lng !== undefined && Number.isFinite(Number(raw.lat)) && Number.isFinite(Number(raw.lng))) {
+      return { lat: Number(raw.lat), lng: Number(raw.lng) };
+    }
+    if (raw.latitude !== undefined && raw.longitude !== undefined && Number.isFinite(Number(raw.latitude)) && Number.isFinite(Number(raw.longitude))) {
+      return { lat: Number(raw.latitude), lng: Number(raw.longitude) };
+    }
+  }
   const str = typeof raw === "string" ? raw : (raw.latLng || "");
   const m = String(str).match(/(-?\d+(?:\.\d+)?)[°]?\s*,\s*(-?\d+(?:\.\d+)?)/);
   if (!m) return null;
@@ -117,11 +164,11 @@ function fpResolvePlaceInfo(visit) {
       isNamed: true
     };
   }
-  const sem = String(visit.semantic_type || "");
-  if (sem === "Inferred Home") {
+  const sem = String(visit.semantic_type || "").trim().toUpperCase();
+  if (sem === "INFERRED HOME" || sem === "INFERRED_HOME" || sem === "HOME" || sem === "TYPE_HOME") {
     return { placeId: pid, name: "추정 자택 (미지정)", category: "HOME", note: "", isNamed: false };
   }
-  if (sem === "Inferred Work") {
+  if (sem === "INFERRED WORK" || sem === "INFERRED_WORK" || sem === "WORK" || sem === "TYPE_WORK") {
     return { placeId: pid, name: "추정 직장/학교 (미지정)", category: "WORK", note: "", isNamed: false };
   }
   const shortCoord = `${Number(visit.lat).toFixed(4)}, ${Number(visit.lng).toFixed(4)}`;
@@ -288,19 +335,111 @@ function toggleFootprintsUploadPanel() {
   if (btn) btn.classList.toggle("active", opening);
 }
 
+function fpParseTimestampMs(val) {
+  if (val === null || val === undefined || val === "") return NaN;
+  if (typeof val === "number") return Number.isFinite(val) ? val : NaN;
+  const s = String(val).trim();
+  if (/^\d{10,16}$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) ? n : NaN;
+  }
+  return new Date(s).getTime();
+}
+
 function parseGoogleTimelineJson(rawJson) {
   const items = Array.isArray(rawJson)
     ? rawJson
-    : (Array.isArray(rawJson?.semanticSegments) ? rawJson.semanticSegments : []);
+    : (Array.isArray(rawJson?.semanticSegments)
+      ? rawJson.semanticSegments
+      : (Array.isArray(rawJson?.timelineObjects) ? rawJson.timelineObjects : []));
 
   const visitMap = new Map();
   const actMap = new Map();
   let skippedSubLevel = 0;
 
   for (const item of items) {
-    if (!item || !item.startTime || !item.endTime) continue;
-    const startMs = new Date(item.startTime).getTime();
-    const endMs = new Date(item.endTime).getTime();
+    if (!item || typeof item !== "object") continue;
+
+    // 1) Google Takeout Semantic Location History (`timelineObjects`)
+    if (item.placeVisit) {
+      const pv = item.placeVisit;
+      const dur = pv.duration || {};
+      const startMs = fpParseTimestampMs(dur.startTimestamp ?? dur.startTimestampMs ?? pv.startTime);
+      const endMs = fpParseTimestampMs(dur.endTimestamp ?? dur.endTimestampMs ?? pv.endTime);
+      if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
+
+      const loc = pv.location || {};
+      const geo = fpParseGeo(loc);
+      if (!geo) continue;
+
+      const startIso = new Date(startMs).toISOString();
+      const endIso = new Date(Math.max(startMs, endMs)).toISOString();
+      const durationMin = Math.max(0, Math.round((endMs - startMs) / 60000));
+      const dateStr = fpKstDate(startIso);
+      const prob = parseFloat(pv.visitConfidence ?? pv.location?.locationConfidence ?? "0") || 0;
+      const pid = loc.placeId || loc.placeID || `coord:${geo.lat.toFixed(4)},${geo.lng.toFixed(4)}`;
+
+      const prev = visitMap.get(startIso);
+      if (!prev || prob > prev.probability) {
+        visitMap.set(startIso, {
+          start_time: startIso,
+          end_time: endIso,
+          visit_date: dateStr,
+          duration_min: durationMin,
+          place_id: pid,
+          semantic_type: loc.semanticType || "Unknown",
+          lat: geo.lat,
+          lng: geo.lng,
+          probability: prob > 1 ? Number((prob / 100).toFixed(4)) : prob
+        });
+      }
+      continue;
+    }
+
+    if (item.activitySegment) {
+      const seg = item.activitySegment;
+      const dur = seg.duration || {};
+      const startMs = fpParseTimestampMs(dur.startTimestamp ?? dur.startTimestampMs ?? seg.startTime);
+      const endMs = fpParseTimestampMs(dur.endTimestamp ?? dur.endTimestampMs ?? seg.endTime);
+      if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
+
+      const sGeo = fpParseGeo(seg.startLocation);
+      const eGeo = fpParseGeo(seg.endLocation);
+      if (!sGeo || !eGeo) continue;
+
+      const startIso = new Date(startMs).toISOString();
+      const endIso = new Date(Math.max(startMs, endMs)).toISOString();
+      const durationMin = Math.max(0, Math.round((endMs - startMs) / 60000));
+      const dateStr = fpKstDate(startIso);
+
+      let dist = parseFloat(seg.distance ?? seg.distanceMeters);
+      if (!Number.isFinite(dist) || dist < 0) {
+        dist = fpHaversineMeters(sGeo.lat, sGeo.lng, eGeo.lat, eGeo.lng);
+      }
+
+      const rawType = seg.activityType
+        || (Array.isArray(seg.activities) && seg.activities[0] && seg.activities[0].activityType)
+        || "unknown";
+
+      actMap.set(startIso, {
+        start_time: startIso,
+        end_time: endIso,
+        activity_date: dateStr,
+        duration_min: durationMin,
+        activity_type: fpNormalizeActivityType(rawType),
+        distance_m: Math.round(dist * 10) / 10,
+        start_lat: sGeo.lat,
+        start_lng: sGeo.lng,
+        end_lat: eGeo.lat,
+        end_lng: eGeo.lng
+      });
+      continue;
+    }
+
+    // 2) On-device Export (iOS top-level array & Android `semanticSegments`)
+    if (!item.startTime || !item.endTime) continue;
+    const startMs = fpParseTimestampMs(item.startTime);
+    const endMs = fpParseTimestampMs(item.endTime);
     if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
 
     const startIso = new Date(startMs).toISOString();
@@ -352,7 +491,7 @@ function parseGoogleTimelineJson(rawJson) {
         end_time: endIso,
         activity_date: dateStr,
         duration_min: durationMin,
-        activity_type: String(rawType).toLowerCase().trim() || "unknown",
+        activity_type: fpNormalizeActivityType(rawType),
         distance_m: Math.round(dist * 10) / 10,
         start_lat: sGeo.lat,
         start_lng: sGeo.lng,
@@ -387,11 +526,15 @@ async function importTimelineJsonFile() {
 
   try {
     const text = await input.files[0].text();
-    const parsedJson = JSON.parse(text);
+    const cleanText = text.replace(/^\uFEFF/, "");
+    const parsedJson = JSON.parse(cleanText);
     const { visits, activities, skippedSubLevel } = parseGoogleTimelineJson(parsedJson);
 
     if (visits.length === 0 && activities.length === 0) {
-      statusEl.innerText = "파싱된 방문/이동 기록이 없습니다. 구글 타임라인 JSON 파일인지 확인해 주세요.";
+      const shapeHint = Array.isArray(parsedJson)
+        ? `배열 ${parsedJson.length}건`
+        : `키: ${Object.keys(parsedJson || {}).slice(0, 8).join(", ") || "없음"}`;
+      statusEl.innerText = `파싱된 방문/이동 기록이 없습니다 (${shapeHint}). 구글 타임라인 JSON 파일인지 확인해 주세요.`;
       btn.disabled = false;
       return;
     }
