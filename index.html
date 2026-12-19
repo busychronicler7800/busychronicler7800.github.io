@@ -33,7 +33,7 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2z" />
+  <link rel="stylesheet" href="styles.css?v=3a" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
   <link rel="stylesheet" href="anatomy_viewer.css?v=11" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -770,18 +770,42 @@
           <div id="fp-upload-status" style="margin-top:8px; font-size:0.78rem; color:#cccccc;"></div>
         </div>
 
-        <!-- PUBLIC KOREA DOT-MATRIX VIEW -->
+        <!-- PUBLIC KOREA DOT-MATRIX VIEW (3-LEVEL DRILLDOWN + INSPECTOR) -->
         <div id="fp-dot-view" class="fp-dot-view">
+          <!-- ROW 1: HIERARCHY LEVEL BUTTONS + BREADCRUMB + NAV -->
+          <div class="fp-drill-bar">
+            <div class="fp-level-group" role="group" aria-label="지도 계층 단계">
+              <button type="button" class="btn-outline active" id="btn-fp-lvl-nation" onclick="setFootprintDrillLevel('nation')">전국</button>
+              <button type="button" class="btn-outline" id="btn-fp-lvl-sido" onclick="setFootprintDrillLevel('sido')">시/도</button>
+              <button type="button" class="btn-outline" id="btn-fp-lvl-sigungu" onclick="setFootprintDrillLevel('sigungu')">시/군/구</button>
+            </div>
+            <div id="fp-dot-breadcrumb" class="fp-breadcrumb" aria-label="현재 행정구역 경로">
+              <button type="button" class="fp-breadcrumb-btn active" onclick="resetFootprintDrill()">KOREA</button>
+            </div>
+            <div class="fp-drill-nav">
+              <button type="button" class="btn-sm" id="btn-fp-up" onclick="stepFootprintDrillUp()" disabled>← 상위 지역</button>
+              <button type="button" class="btn-sm" id="btn-fp-reset" onclick="resetFootprintDrill()">RESET</button>
+            </div>
+          </div>
+
+          <!-- ROW 2: QUICK SELECTORS + STATS + ZOOM -->
           <div class="fp-dot-bar">
+            <div class="fp-selector-group">
+              <select id="fp-select-sido" class="fp-select-inline" aria-label="시/도 선택" onchange="onFootprintSidoSelect(this.value)">
+                <option value="">시/도 전체 (전국)</option>
+              </select>
+              <select id="fp-select-sigungu" class="fp-select-inline" aria-label="시/군/구 선택" onchange="onFootprintSigunguSelect(this.value)" disabled>
+                <option value="">시/군/구 선택</option>
+              </select>
+            </div>
             <div class="fp-dot-stats">
               <span id="fp-dot-summary" class="fp-dot-summary">EXPLORED : - / - DOTS (-%)</span>
-              <span id="fp-dot-breakdown" class="fp-dot-breakdown">LOADING GRID...</span>
+              <span id="fp-dot-breakdown" class="fp-dot-breakdown">LOADING 3-LEVEL GRID...</span>
             </div>
             <div class="fp-dot-controls">
               <button type="button" class="btn-sm" id="btn-fp-dot-accent" onclick="toggleFootprintDotAccent()">COLOR : MONO</button>
               <button type="button" class="btn-sm" onclick="zoomFootprintDotMap(1.35)" aria-label="확대">ZOOM +</button>
               <button type="button" class="btn-sm" onclick="zoomFootprintDotMap(0.74)" aria-label="축소">ZOOM −</button>
-              <button type="button" class="btn-sm" onclick="resetFootprintDotMap()">RESET</button>
             </div>
           </div>
 
@@ -790,19 +814,69 @@
             <button type="button" class="btn-sm" onclick="clearFootprintDotHighlight()">CLEAR ✕</button>
           </div>
 
-          <div class="fp-dot-stage" id="fp-dot-stage">
-            <canvas id="fp-dot-canvas" class="fp-dot-canvas"></canvas>
-            <div id="fp-dot-tooltip" class="fp-dot-tooltip" style="display:none;"></div>
-            <div class="fp-dot-hint">DRAG : PAN · SCROLL : ZOOM · HOVER : REGION</div>
+          <!-- 2-COLUMN WORKSPACE: LEFT DOT STAGE + RIGHT INSPECTOR -->
+          <div class="fp-dot-workspace" id="fp-dot-workspace">
+            <div class="fp-dot-stage" id="fp-dot-stage">
+              <canvas id="fp-dot-canvas" class="fp-dot-canvas"></canvas>
+              <div id="fp-dot-tooltip" class="fp-dot-tooltip" style="display:none;"></div>
+              <div class="fp-dot-hint" id="fp-dot-hint">CLICK : DRILL DOWN / INSPECT · HOVER : REGION · SCROLL : ZOOM</div>
+            </div>
+
+            <aside id="fp-inspector-panel" class="fp-inspector-panel" aria-label="방문 지점 상세 정보">
+              <div class="fp-insp-header">
+                <span class="fp-insp-kicker">FOOTPRINT INSPECTOR // CELL SPEC</span>
+                <button type="button" class="btn-sm" id="btn-fp-insp-clear" onclick="clearFootprintInspector()" style="display:none;">CLEAR ✕</button>
+              </div>
+              <div id="fp-insp-empty" class="fp-insp-empty">
+                <div class="fp-insp-empty-mark">◎</div>
+                <p>빛나는(방문한) 점을 클릭하면 해당 행정구역의 <strong>방문 레벨(1~10)</strong>, <strong>방문 장소</strong>, 연동된 <strong>ARCHIVE 기록</strong>이 여기에 표시됩니다.</p>
+                <p class="fp-insp-empty-sub">전국 → 시/도 → 시/군/구 순서로 클릭하거나 상단 버튼·드롭다운으로 이동할 수 있습니다.</p>
+              </div>
+              <div id="fp-insp-content" class="fp-insp-content" style="display:none;">
+                <div class="fp-insp-meta-card">
+                  <div class="fp-insp-region-path" id="fp-insp-path">-</div>
+                  <div class="fp-insp-title-row">
+                    <div class="fp-insp-title" id="fp-insp-title">-</div>
+                    <span class="fp-insp-lv-badge" id="fp-insp-lv-badge">LV. 0 / 10</span>
+                  </div>
+                  <div class="fp-insp-lv-bar" id="fp-insp-lv-bar" aria-label="방문 강도 10단계 바"></div>
+                  <div class="fp-insp-coord" id="fp-insp-coord">-</div>
+                </div>
+
+                <div class="fp-insp-section">
+                  <div class="fp-insp-sec-title">VISITED PLACES (방문 장소)</div>
+                  <div id="fp-insp-places" class="fp-insp-places"></div>
+                </div>
+
+                <div class="fp-insp-section">
+                  <div class="fp-insp-sec-title">LINKED ARCHIVES (이 곳의 기록)</div>
+                  <div id="fp-insp-archives" class="fp-insp-archives"></div>
+                </div>
+              </div>
+            </aside>
           </div>
 
+          <!-- 10-STEP LUMINANCE LEGEND BAR -->
           <div class="fp-dot-legend">
-            <span class="fp-legend-item"><i class="fp-swatch" style="background:#26262a;"></i>UNVISITED</span>
-            <span class="fp-legend-item"><i class="fp-swatch" style="background:#7d7d86;"></i>LV.1</span>
-            <span class="fp-legend-item"><i class="fp-swatch" style="background:#c4c4cc;"></i>LV.2</span>
-            <span class="fp-legend-item"><i class="fp-swatch" style="background:#ffffff;"></i>LV.3</span>
+            <span class="fp-legend-item"><i class="fp-swatch" style="background:#1A1A1A; border:1px solid #303036;"></i>0</span>
+            <div class="fp-lv-scale-wrap">
+              <span class="fp-lv-label">LV.1</span>
+              <span class="fp-lv-scale-swatches" id="fp-lv-scale-swatches">
+                <i style="background:#38383E;"></i>
+                <i style="background:#4E4E56;"></i>
+                <i style="background:#65656E;"></i>
+                <i style="background:#7D7D87;"></i>
+                <i style="background:#9696A0;"></i>
+                <i style="background:#AFAFB8;"></i>
+                <i style="background:#C8C8D0;"></i>
+                <i style="background:#DFDFE6;"></i>
+                <i style="background:#F2F2F6;"></i>
+                <i style="background:#FFFFFF; box-shadow:0 0 6px rgba(255,255,255,0.65);"></i>
+              </span>
+              <span class="fp-lv-label">LV.10</span>
+            </div>
             <span class="fp-legend-item"><i class="fp-swatch fp-swatch-ring"></i>ARCHIVE</span>
-            <span class="fp-legend-note">※ 공개 지도는 약 5km 균일 격자의 익명 집계 셀만 표시합니다 (상세 경로·시각·주소 비공개).</span>
+            <span class="fp-legend-note">※ 공개 지도는 익명 격자 집계와 캐시된 요약 장소명만 표시합니다 (상세 경로·시각 비공개).</span>
           </div>
         </div>
 
@@ -1121,8 +1195,8 @@
 
   <script src="js/app.js?v=2y"></script>
   <script src="js/report.js?v=3a"></script>
-  <script src="js/korea_dot_grid.js?v=1"></script>
-  <script src="js/footprints.js?v=2n"></script>
+  <script src="js/korea_dot_grid.js?v=2"></script>
+  <script src="js/footprints.js?v=3b"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
   <script type="module" src="js/anatomy_viewer.js?v=29"></script>

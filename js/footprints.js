@@ -1550,8 +1550,57 @@ async function saveFootprintPlaceModal() {
 }
 
 // =========================================================
-// PUBLIC KOREA DOT-MATRIX MAP & ARCHIVE BIDIRECTIONAL LINK
+// PUBLIC KOREA DOT-MATRIX MAP (3-LEVEL DRILLDOWN, LV 1-10, INSPECTOR)
 // =========================================================
+const FP_LV10_MONO = [
+  "#1A1A1A", // 0 unvisited
+  "#38383E", // 1
+  "#4E4E56", // 2
+  "#65656E", // 3
+  "#7D7D87", // 4
+  "#9696A0", // 5
+  "#AFAFB8", // 6
+  "#C8C8D0", // 7
+  "#DFDFE6", // 8
+  "#F2F2F6", // 9
+  "#FFFFFF"  // 10
+];
+
+const FP_LV10_ACCENT = [
+  "#1A1A1A", // 0
+  "#2D3B4A", // 1
+  "#394B5E", // 2
+  "#465C73", // 3
+  "#546E8A", // 4
+  "#6482A1", // 5
+  "#7999B8", // 6
+  "#93B2CE", // 7
+  "#B1CAE0", // 8
+  "#D4E3F0", // 9
+  "#FFFFFF"  // 10
+];
+
+let fpDrill = {
+  level: "nation", // 'nation' | 'sido' | 'sigungu'
+  sidoCode: "",
+  sigunguCode: "",
+  hoveredGroupKey: "",
+  selectedDot: null,
+  selectedLevel: 0
+};
+
+let fpPointPool = []; // [{ lat, lng, weight, source: 'timeline'|'archive' }]
+let fpPlaceCacheMap = new Map(); // cellId/key -> [{ place_name, address_summary, rep_lat, rep_lng, source }]
+let fpPublicArchives = [];
+let fpNominatimInFlight = new Set();
+
+function fpActiveDotPalette(lv, isArchive) {
+  const idx = Math.min(10, Math.max(0, Math.round(Number(lv) || 0)));
+  if (idx === 0) return "#1A1A1A";
+  if (fpDotAccent && isArchive && idx >= 3) return "#f5e6c8";
+  return fpDotAccent ? FP_LV10_ACCENT[idx] : FP_LV10_MONO[idx];
+}
+
 async function fpFetchAllRows(table, orderCol) {
   const all = [];
   const pageSize = 1000;
@@ -1567,6 +1616,49 @@ async function fpFetchAllRows(table, orderCol) {
     from += pageSize;
   }
   return all;
+}
+
+function fpGetCurrentGrid() {
+  const grid = window.KOREA_DOT_GRID;
+  if (!grid) return null;
+  if (fpDrill.level === "sigungu" && fpDrill.sidoCode && fpDrill.sigunguCode) {
+    return grid.getLevel3Grid(fpDrill.sidoCode, fpDrill.sigunguCode);
+  }
+  if (fpDrill.level === "sido" && fpDrill.sidoCode) {
+    return grid.getLevel2Grid(fpDrill.sidoCode);
+  }
+  return grid.getLevel1Grid();
+}
+
+function fpComputeGridScores(gridObj) {
+  const grid = window.KOREA_DOT_GRID;
+  const counts = new Map();
+  const sources = new Map();
+  if (!grid || !gridObj) return { counts, levels: new Map(), archiveCells: new Set(), sources };
+
+  for (let i = 0; i < fpPointPool.length; i++) {
+    const pt = fpPointPool[i];
+    if (fpDrill.level === "sido" || fpDrill.level === "sigungu") {
+      const reg = grid.coordToRegion(pt.lat, pt.lng);
+      if (!reg || reg.sidoCode !== fpDrill.sidoCode) continue;
+      if (fpDrill.level === "sigungu" && reg.sigunguCode !== fpDrill.sigunguCode) continue;
+    }
+    const cid = grid.snapPointToGrid(gridObj, pt.lat, pt.lng);
+    if (!cid) continue;
+    counts.set(cid, (counts.get(cid) || 0) + (Number(pt.weight) || 1));
+    const prev = sources.get(cid);
+    if (!prev) sources.set(cid, pt.source);
+    else if (prev !== pt.source) sources.set(cid, "both");
+  }
+
+  const levels = new Map();
+  const archiveCells = new Set();
+  for (const [cid, cnt] of counts.entries()) {
+    levels.set(cid, grid.hitsToLevel10(cnt));
+    const src = sources.get(cid);
+    if (src === "archive" || src === "both") archiveCells.add(cid);
+  }
+  return { counts, levels, archiveCells, sources };
 }
 
 function fpExtractArchiveCellIds(archiveItem) {
@@ -1585,9 +1677,7 @@ function fpExtractArchiveCellIds(archiveItem) {
   const out = [];
   const seen = new Set();
   for (const loc of locs) {
-    const cid = (loc.grid_id && grid.landSet.has(loc.grid_id))
-      ? loc.grid_id
-      : grid.snapToLandCell(loc.lat ?? loc.latitude, loc.lng ?? loc.longitude);
+    const cid = grid.snapToLandCell(loc.lat ?? loc.latitude, loc.lng ?? loc.longitude);
     if (cid && !seen.has(cid)) {
       seen.add(cid);
       out.push(cid);
@@ -1596,83 +1686,117 @@ function fpExtractArchiveCellIds(archiveItem) {
   return out;
 }
 
-function fpAggregateDotRows(visits, activities, archives) {
+function fpBuildPointPool(dotRows, archives, visits, activities) {
   const grid = window.KOREA_DOT_GRID;
-  if (!grid) return [];
-  const counts = new Map();
-  const sources = new Map();
+  const pool = [];
+  if (!grid) return pool;
 
-  const bump = (lat, lng, src) => {
-    const cid = grid.snapToLandCell(lat, lng);
-    if (!cid) return;
-    counts.set(cid, (counts.get(cid) || 0) + 1);
-    const prev = sources.get(cid);
-    if (!prev) sources.set(cid, src);
-    else if (prev !== src) sources.set(cid, "both");
-  };
-
-  (visits || []).forEach(v => bump(v.lat, v.lng, "timeline"));
-  (activities || []).forEach(a => {
-    bump(a.start_lat, a.start_lng, "timeline");
-    bump(a.end_lat, a.end_lng, "timeline");
-  });
-  (archives || []).forEach(item => {
-    const cids = fpExtractArchiveCellIds(item);
-    cids.forEach(cid => {
-      counts.set(cid, (counts.get(cid) || 0) + 1);
-      const prev = sources.get(cid);
-      if (!prev) sources.set(cid, "archive");
-      else if (prev !== "archive") sources.set(cid, "both");
+  const hasRawAdmin = (visits && visits.length > 0) || (activities && activities.length > 0);
+  if (hasRawAdmin) {
+    (visits || []).forEach(v => {
+      if (Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng))) {
+        pool.push({ lat: Number(v.lat), lng: Number(v.lng), weight: 1, source: "timeline" });
+      }
     });
-  });
-
-  const nowIso = new Date().toISOString();
-  const rows = [];
-  for (const [cid, cnt] of counts.entries()) {
-    const level = cnt >= 10 ? 3 : (cnt >= 3 ? 2 : 1);
-    rows.push({
-      cell_id: cid,
-      visit_level: level,
-      source_flags: sources.get(cid) || "timeline",
-      updated_at: nowIso
+    (activities || []).forEach(a => {
+      if (Number.isFinite(Number(a.start_lat)) && Number.isFinite(Number(a.start_lng))) {
+        pool.push({ lat: Number(a.start_lat), lng: Number(a.start_lng), weight: 1, source: "timeline" });
+      }
+      if (Number.isFinite(Number(a.end_lat)) && Number.isFinite(Number(a.end_lng))) {
+        pool.push({ lat: Number(a.end_lat), lng: Number(a.end_lng), weight: 1, source: "timeline" });
+      }
+    });
+  } else if (Array.isArray(dotRows)) {
+    dotRows.forEach(row => {
+      if (!row || !row.cell_id) return;
+      const coord = grid.cellIdToCoord(row.cell_id);
+      if (!coord) return;
+      const lv = Math.min(10, Math.max(1, Number(row.visit_level) || 1));
+      // Approximate weight from stored level so higher levels stay brightly separated across zoom levels
+      const weight = lv >= 10 ? 110 : lv >= 9 ? 75 : lv >= 8 ? 45 : lv >= 7 ? 26 : lv >= 6 ? 15 : lv >= 5 ? 9 : lv >= 4 ? 6 : lv >= 3 ? 3 : lv === 2 ? 2 : 1;
+      const src = row.source_flags === "archive" ? "archive" : "timeline";
+      pool.push({ lat: coord.lat, lng: coord.lng, weight, source: src });
     });
   }
-  return rows;
+
+  (archives || []).forEach(item => {
+    const locs = (typeof getArchiveLocations === "function")
+      ? getArchiveLocations(item)
+      : (() => {
+          const list = [];
+          if (Array.isArray(item.locations)) list.push(...item.locations);
+          if (item.lat !== null && item.lat !== undefined && item.lng !== null && item.lng !== undefined) {
+            list.push({ lat: item.lat, lng: item.lng });
+          }
+          return list;
+        })();
+    locs.forEach(l => {
+      const la = Number(l.lat ?? l.latitude);
+      const ln = Number(l.lng ?? l.longitude);
+      if (Number.isFinite(la) && Number.isFinite(ln)) {
+        pool.push({ lat: la, lng: ln, weight: 2, source: "archive" });
+      }
+    });
+  });
+
+  return pool;
 }
 
 function mergeAdminTimelineIntoDotState(visits, activities, archives) {
-  const rows = fpAggregateDotRows(visits, activities, archives);
-  let timelineCells = 0;
-  let archiveOnlyCells = 0;
-  rows.forEach(r => {
-    const prev = fpDotState.cellLevels.get(r.cell_id) || 0;
-    fpDotState.cellLevels.set(r.cell_id, Math.max(prev, r.visit_level));
-    if (r.source_flags === "archive" || r.source_flags === "both") {
-      fpDotState.archiveCells.add(r.cell_id);
-      if (r.source_flags === "archive") archiveOnlyCells += 1;
-    }
-    if (r.source_flags === "timeline" || r.source_flags === "both") timelineCells += 1;
-  });
-  fpDotState.timelineCount = Math.max(fpDotState.timelineCount, timelineCells);
-  fpDotState.archiveCount = Math.max(fpDotState.archiveCount, fpDotState.archiveCells.size);
+  fpPointPool = fpBuildPointPool([], archives || fpPublicArchives, visits, activities);
+  const l1 = window.KOREA_DOT_GRID ? window.KOREA_DOT_GRID.getLevel1Grid() : null;
+  if (l1) {
+    const agg = fpComputeGridScores(l1);
+    fpDotState.cellLevels = agg.levels;
+    fpDotState.archiveCells = agg.archiveCells;
+    fpDotState.timelineCount = agg.levels.size;
+    fpDotState.archiveCount = agg.archiveCells.size;
+  }
   updateFootprintDotSummary();
 }
 
 async function syncPublicFootprintDotsFromAdmin(visits, activities, archives) {
-  if (!fpIsAdminSession()) return "";
-  const rows = fpAggregateDotRows(visits, activities, archives);
-  if (rows.length === 0) return "";
+  if (!fpIsAdminSession() || !window.KOREA_DOT_GRID) return "";
   mergeAdminTimelineIntoDotState(visits, activities, archives);
 
+  const grid = window.KOREA_DOT_GRID;
+  const nowIso = new Date().toISOString();
+  const rows = [];
+  const pushGrid = (gran, gObj, sc, sgc) => {
+    const { levels, sources } = fpComputeGridScores(gObj);
+    for (const [cid, lv] of levels.entries()) {
+      rows.push({
+        cell_id: cid,
+        granularity: gran,
+        sido_code: sc || (gObj.dotMap.get(cid) && gObj.dotMap.get(cid).sidoCode) || null,
+        sigungu_code: sgc || (gObj.dotMap.get(cid) && gObj.dotMap.get(cid).sigunguCode) || null,
+        visit_level: lv,
+        source_flags: sources.get(cid) || "timeline",
+        updated_at: nowIso
+      });
+    }
+  };
+
+  // Nation level always synced; only visited Sido synced for compact payload
+  const l1 = grid.getLevel1Grid();
+  pushGrid("nation", l1, null, null);
+  const visitedSidos = new Set();
+  for (const cid of fpDotState.cellLevels.keys()) {
+    const d = l1.dotMap.get(cid);
+    if (d && d.sidoCode) visitedSidos.add(d.sidoCode);
+  }
+  for (const sc of visitedSidos) {
+    pushGrid("sido", grid.getLevel2Grid(sc), sc, null);
+  }
+
+  if (rows.length === 0) return "";
   try {
     for (let i = 0; i < rows.length; i += 400) {
       const batch = rows.slice(i, i + 400);
-      const { error } = await sb
-        .from("public_footprint_dots")
-        .upsert(batch, { onConflict: "cell_id" });
+      const { error } = await sb.from("public_footprint_dots").upsert(batch, { onConflict: "cell_id" });
       if (error) {
-        if (/public_footprint_dots|does not exist|schema cache|404/i.test(String(error.message || ""))) {
-          return "(공개 점 지도 테이블 미생성 — SQL 초안 실행 후 자동 동기화됨)";
+        if (/granularity|visit_level|does not exist|schema cache|404/i.test(String(error.message || ""))) {
+          return "(3단계 스키마 미적용 — sql/footprint_archive_migration.sql 검토 후 실행)";
         }
         return "(공개 점 지도 동기화 보류: " + error.message + ")";
       }
@@ -1696,16 +1820,15 @@ async function loadPublicFootprintsDotMap(forceReload = false) {
   const grid = window.KOREA_DOT_GRID;
   if (!grid) return;
   if (fpDotState.loadedPublic && !forceReload) {
+    populateFootprintRegionSelectors();
+    renderFootprintBreadcrumb();
     renderFootprintDotMap();
     return;
   }
 
-  const cellLevels = new Map();
-  const archiveCells = new Set();
-  let timelineCells = 0;
+  let dotRows = [];
   let tableMissing = false;
 
-  // 1) Anonymous aggregate dot cells (`public_footprint_dots`)
   try {
     const { data, error } = await sb
       .from("public_footprint_dots")
@@ -1716,87 +1839,245 @@ async function loadPublicFootprintsDotMap(forceReload = false) {
         tableMissing = true;
       }
     } else if (Array.isArray(data)) {
-      data.forEach(row => {
-        if (!row || !row.cell_id || !grid.landSet.has(row.cell_id)) return;
-        const lv = Math.min(3, Math.max(1, Number(row.visit_level) || 1));
-        cellLevels.set(row.cell_id, lv);
-        if (row.source_flags === "archive" || row.source_flags === "both") {
-          archiveCells.add(row.cell_id);
-        }
-        if (row.source_flags === "timeline" || row.source_flags === "both") {
-          timelineCells += 1;
-        }
-      });
+      dotRows = data;
     }
   } catch (_) {
     tableMissing = true;
   }
 
-  // 2) Public Archive GPS coordinates (graceful fallback if `locations` column not yet migrated)
+  let archives = [];
   try {
-    let arcRes = await sb.from("archives").select("id,title,location_name,lat,lng,locations").limit(500);
+    let arcRes = await sb.from("archives").select("id,title,description,record_date,category,location_name,image_url,image_urls,lat,lng,locations").limit(500);
     if (arcRes.error && /locations|column|schema cache/i.test(String(arcRes.error.message || ""))) {
-      arcRes = await sb.from("archives").select("id,title,location_name,lat,lng").limit(500);
+      arcRes = await sb.from("archives").select("id,title,description,record_date,category,location_name,image_url,image_urls,lat,lng").limit(500);
     }
     if (!arcRes.error && Array.isArray(arcRes.data)) {
-      arcRes.data.forEach(item => {
-        const cids = fpExtractArchiveCellIds(item);
-        cids.forEach(cid => {
-          archiveCells.add(cid);
-          const prev = cellLevels.get(cid) || 0;
-          cellLevels.set(cid, Math.max(prev, 2));
-        });
+      archives = arcRes.data;
+    }
+  } catch (_) {}
+
+  // Load cached reverse-geocoded place names (if table exists)
+  try {
+    const { data: cacheData, error: cacheErr } = await sb
+      .from("footprint_place_cache")
+      .select("cell_id,place_name,address_summary,rep_lat,rep_lng,source")
+      .limit(5000);
+    if (!cacheErr && Array.isArray(cacheData)) {
+      fpPlaceCacheMap = new Map();
+      cacheData.forEach(row => {
+        if (!row || !row.cell_id) return;
+        const list = fpPlaceCacheMap.get(row.cell_id) || [];
+        list.push(row);
+        fpPlaceCacheMap.set(row.cell_id, list);
       });
     }
   } catch (_) {}
 
-  fpDotState.cellLevels = cellLevels;
-  fpDotState.archiveCells = archiveCells;
-  fpDotState.timelineCount = timelineCells;
-  fpDotState.archiveCount = archiveCells.size;
+  fpPublicArchives = archives;
+  fpPointPool = fpBuildPointPool(dotRows, archives, fpIsAdminSession() ? fpVisits : [], fpIsAdminSession() ? fpActivities : []);
+
+  const l1 = grid.getLevel1Grid();
+  const agg = fpComputeGridScores(l1);
+  fpDotState.cellLevels = agg.levels;
+  fpDotState.archiveCells = agg.archiveCells;
+  fpDotState.timelineCount = agg.levels.size;
+  fpDotState.archiveCount = agg.archiveCells.size;
   fpDotState.loadedPublic = true;
   fpDotState.publicTableMissing = tableMissing;
 
-  if (fpIsAdminSession() && fpLoaded && (fpVisits.length > 0 || fpActivities.length > 0)) {
-    mergeAdminTimelineIntoDotState(fpVisits, fpActivities, cachedArchives);
+  populateFootprintRegionSelectors();
+  renderFootprintBreadcrumb();
+  updateFootprintDotSummary();
+  renderFootprintDotMap();
+}
+
+// =========================================================
+// TOP CONTROL BAR: LEVEL BUTTONS, BREADCRUMB & SELECTORS
+// =========================================================
+function populateFootprintRegionSelectors() {
+  const grid = window.KOREA_DOT_GRID;
+  const sidoSel = document.getElementById("fp-select-sido");
+  const sgSel = document.getElementById("fp-select-sigungu");
+  if (!grid || !sidoSel) return;
+
+  sidoSel.innerHTML = `<option value="">시/도 전체 (전국)</option>` +
+    grid.sidos.map(s => `<option value="${s.code}">${s.name}</option>`).join("");
+  sidoSel.value = fpDrill.sidoCode || "";
+
+  if (sgSel) {
+    if (!fpDrill.sidoCode) {
+      sgSel.innerHTML = `<option value="">시/군/구 선택</option>`;
+      sgSel.disabled = true;
+    } else {
+      const list = grid.sigungus[fpDrill.sidoCode] || [];
+      sgSel.innerHTML = `<option value="">시/군/구 전체</option>` +
+        list.map(([code, name]) => `<option value="${code}">${name}</option>`).join("");
+      sgSel.value = fpDrill.sigunguCode || "";
+      sgSel.disabled = false;
+    }
   }
 
+  const bNat = document.getElementById("btn-fp-lvl-nation");
+  const bSido = document.getElementById("btn-fp-lvl-sido");
+  const bSg = document.getElementById("btn-fp-lvl-sigungu");
+  const bUp = document.getElementById("btn-fp-up");
+  if (bNat) bNat.classList.toggle("active", fpDrill.level === "nation");
+  if (bSido) bSido.classList.toggle("active", fpDrill.level === "sido");
+  if (bSg) bSg.classList.toggle("active", fpDrill.level === "sigungu");
+  if (bUp) bUp.disabled = fpDrill.level === "nation";
+}
+
+function renderFootprintBreadcrumb() {
+  const el = document.getElementById("fp-dot-breadcrumb");
+  const grid = window.KOREA_DOT_GRID;
+  if (!el || !grid) return;
+
+  const parts = [];
+  parts.push(`<button type="button" class="fp-breadcrumb-btn ${fpDrill.level === "nation" ? "active" : ""}" onclick="resetFootprintDrill()">KOREA</button>`);
+  if (fpDrill.sidoCode) {
+    const s = grid.sidoMap.get(fpDrill.sidoCode);
+    const sName = s ? s.name : fpDrill.sidoCode;
+    parts.push(`<span aria-hidden="true">&gt;</span>`);
+    parts.push(`<button type="button" class="fp-breadcrumb-btn ${fpDrill.level === "sido" ? "active" : ""}" onclick="onFootprintSidoSelect('${fpDrill.sidoCode}')">${escapeHtml(sName)}</button>`);
+  }
+  if (fpDrill.level === "sigungu" && fpDrill.sigunguCode) {
+    const sg = grid.sigunguMap.get(fpDrill.sigunguCode);
+    const sgName = sg ? sg.name : fpDrill.sigunguCode;
+    parts.push(`<span aria-hidden="true">&gt;</span>`);
+    parts.push(`<button type="button" class="fp-breadcrumb-btn active" onclick="onFootprintSigunguSelect('${fpDrill.sigunguCode}')">${escapeHtml(sgName)}</button>`);
+  }
+  el.innerHTML = parts.join(" ");
+}
+
+function setFootprintDrillLevel(level) {
+  const grid = window.KOREA_DOT_GRID;
+  if (!grid) return;
+  if (level === "nation") {
+    resetFootprintDrill();
+    return;
+  }
+  if (level === "sido") {
+    const sc = fpDrill.sidoCode || "46"; // Default to Jeonnam if none chosen yet
+    fpDrill.level = "sido";
+    fpDrill.sidoCode = sc;
+    fpDrill.sigunguCode = "";
+  } else if (level === "sigungu") {
+    const sc = fpDrill.sidoCode || "46";
+    const list = grid.sigungus[sc] || [];
+    const sgc = fpDrill.sigunguCode || (list[0] && list[0][0]) || "";
+    fpDrill.level = "sigungu";
+    fpDrill.sidoCode = sc;
+    fpDrill.sigunguCode = sgc;
+  }
+  fpDrill.hoveredGroupKey = "";
+  resetFootprintDotMap();
+  populateFootprintRegionSelectors();
+  renderFootprintBreadcrumb();
+  updateFootprintDotSummary();
+  renderFootprintDotMap();
+}
+
+function onFootprintSidoSelect(sidoCode) {
+  if (!sidoCode) {
+    resetFootprintDrill();
+    return;
+  }
+  fpDrill.level = "sido";
+  fpDrill.sidoCode = sidoCode;
+  fpDrill.sigunguCode = "";
+  fpDrill.hoveredGroupKey = "";
+  resetFootprintDotMap();
+  populateFootprintRegionSelectors();
+  renderFootprintBreadcrumb();
+  updateFootprintDotSummary();
+  renderFootprintDotMap();
+}
+
+function onFootprintSigunguSelect(sigunguCode) {
+  if (!sigunguCode) {
+    if (fpDrill.sidoCode) {
+      onFootprintSidoSelect(fpDrill.sidoCode);
+    } else {
+      resetFootprintDrill();
+    }
+    return;
+  }
+  fpDrill.level = "sigungu";
+  fpDrill.sigunguCode = sigunguCode;
+  fpDrill.hoveredGroupKey = "";
+  resetFootprintDotMap();
+  populateFootprintRegionSelectors();
+  renderFootprintBreadcrumb();
+  updateFootprintDotSummary();
+  renderFootprintDotMap();
+}
+
+function stepFootprintDrillUp() {
+  if (fpDrill.level === "sigungu") {
+    onFootprintSidoSelect(fpDrill.sidoCode);
+  } else {
+    resetFootprintDrill();
+  }
+}
+
+function resetFootprintDrill() {
+  fpDrill.level = "nation";
+  fpDrill.sidoCode = "";
+  fpDrill.sigunguCode = "";
+  fpDrill.hoveredGroupKey = "";
+  fpDotState.highlightCells.clear();
+  const banner = document.getElementById("fp-dot-highlight-banner");
+  if (banner) banner.style.display = "none";
+  resetFootprintDotMap();
+  populateFootprintRegionSelectors();
+  renderFootprintBreadcrumb();
   updateFootprintDotSummary();
   renderFootprintDotMap();
 }
 
 function updateFootprintDotSummary() {
-  const grid = window.KOREA_DOT_GRID;
+  const gridObj = fpGetCurrentGrid();
   const sumEl = document.getElementById("fp-dot-summary");
   const brkEl = document.getElementById("fp-dot-breakdown");
-  if (!grid || !sumEl) return;
+  if (!gridObj || !sumEl) return;
 
-  const explored = fpDotState.cellLevels.size;
-  const total = grid.totalDots;
+  const { levels, archiveCells } = fpComputeGridScores(gridObj);
+  fpDotState.cellLevels = levels;
+  fpDotState.archiveCells = archiveCells;
+  fpDotState.timelineCount = levels.size;
+  fpDotState.archiveCount = archiveCells.size;
+
+  const total = gridObj.dots.length;
+  const explored = levels.size;
   const pct = total > 0 ? ((explored / total) * 100).toFixed(1) : "0.0";
   sumEl.innerText = `EXPLORED : ${explored.toLocaleString("ko-KR")} / ${total.toLocaleString("ko-KR")} DOTS (${pct}%)`;
 
   if (brkEl) {
-    const parts = [];
-    if (fpDotState.timelineCount > 0) parts.push(`TIMELINE ${fpDotState.timelineCount} DOTS`);
-    if (fpDotState.archiveCount > 0) parts.push(`ARCHIVE ${fpDotState.archiveCount} DOTS`);
-    if (fpDotState.publicTableMissing && !fpDotDemoMode) {
-      parts.push("public_footprint_dots 마이그레이션 대기");
-    }
-    brkEl.innerText = parts.length > 0 ? parts.join(" · ") : "GRID READY (~5KM UNIFORM MATRIX)";
+    const levelLabel = fpDrill.level === "nation"
+      ? "LEVEL 1 · NATION (17 시/도)"
+      : fpDrill.level === "sido"
+        ? `LEVEL 2 · ${((window.KOREA_DOT_GRID.sidoMap.get(fpDrill.sidoCode) || {}).name || "")}`
+        : `LEVEL 3 · ${((window.KOREA_DOT_GRID.sigunguMap.get(fpDrill.sigunguCode) || {}).name || "")}`;
+    const parts = [levelLabel];
+    if (archiveCells.size > 0) parts.push(`ARCHIVE ${archiveCells.size} DOTS`);
+    if (fpDotState.publicTableMissing && !fpDotDemoMode) parts.push("SQL 마이그레이션 대기");
+    brkEl.innerText = parts.join(" · ");
   }
 }
 
-function computeDotBaseFit(canvasW, canvasH) {
-  const grid = window.KOREA_DOT_GRID;
-  if (!grid) return { baseScale: 1, baseOx: 0, baseOy: 0 };
-  const padX = Math.max(12, canvasW * 0.04);
-  const padY = Math.max(16, canvasH * 0.05);
-  const scaleX = (canvasW - padX * 2) / grid.numCols;
-  const scaleY = (canvasH - padY * 2) / grid.numRows;
-  const baseScale = Math.max(1.2, Math.min(scaleX, scaleY));
-  const mapW = grid.numCols * baseScale;
-  const mapH = grid.numRows * baseScale;
+// =========================================================
+// CANVAS RENDERER (BORDERS, HOVER GROUP, 10-STEP GLOW)
+// =========================================================
+function computeDotBaseFit(canvasW, canvasH, gridObj) {
+  const g = gridObj || fpGetCurrentGrid();
+  if (!g) return { baseScale: 1, baseOx: 0, baseOy: 0 };
+  const padX = Math.max(22, canvasW * 0.08);
+  const padY = Math.max(22, canvasH * 0.08);
+  const scaleX = (canvasW - padX * 2) / Math.max(1, g.numCols);
+  const scaleY = (canvasH - padY * 2) / Math.max(1, g.numRows);
+  const baseScale = Math.max(1.5, Math.min(scaleX, scaleY));
+  const mapW = g.numCols * baseScale;
+  const mapH = g.numRows * baseScale;
   return {
     baseScale,
     baseOx: (canvasW - mapW) / 2,
@@ -1804,28 +2085,14 @@ function computeDotBaseFit(canvasW, canvasH) {
   };
 }
 
-function fpDotColor(level, isArchive, isHighlight) {
-  if (isHighlight) return "#ffffff";
-  if (level <= 0) return "#252529";
-  if (fpDotAccent) {
-    if (isArchive) return "#f5e6c8";
-    if (level >= 3) return "#ffffff";
-    if (level === 2) return "#b8cfe5";
-    return "#6d88a3";
-  }
-  if (level >= 3) return "#ffffff";
-  if (level === 2) return "#c8c8d0";
-  return "#7e7e88";
-}
-
 function renderFootprintDotMap() {
   const canvas = document.getElementById("fp-dot-canvas");
   const stage = document.getElementById("fp-dot-stage");
-  const grid = window.KOREA_DOT_GRID;
-  if (!canvas || !stage || !grid) return;
+  const gridObj = fpGetCurrentGrid();
+  if (!canvas || !stage || !gridObj) return;
 
   const rect = stage.getBoundingClientRect();
-  const w = Math.max(280, Math.round(rect.width || stage.clientWidth || 720));
+  const w = Math.max(280, Math.round(rect.width || stage.clientWidth || 680));
   const h = Math.max(300, Math.round(rect.height || stage.clientHeight || 520));
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
@@ -1839,101 +2106,113 @@ function renderFootprintDotMap() {
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle coordinate frame lines
-  ctx.strokeStyle = "rgba(255,255,255,0.03)";
-  ctx.lineWidth = 1;
-  for (let gx = 1; gx < 6; gx++) {
-    const px = Math.round((w / 6) * gx) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(px, 0);
-    ctx.lineTo(px, h);
-    ctx.stroke();
-  }
-  for (let gy = 1; gy < 5; gy++) {
-    const py = Math.round((h / 5) * gy) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(0, py);
-    ctx.lineTo(w, py);
-    ctx.stroke();
-  }
-
-  const fit = computeDotBaseFit(w, h);
+  const fit = computeDotBaseFit(w, h, gridObj);
   fpDotTransform.baseScale = fit.baseScale;
   fpDotTransform.baseOx = fit.baseOx;
   fpDotTransform.baseOy = fit.baseOy;
 
   const effScale = fit.baseScale * fpDotTransform.scale;
-  const cx = w / 2;
-  const cy = h / 2;
-  const baseRadius = Math.max(0.95, Math.min(4.6, effScale * 0.30));
-  const pulsePhase = fpDotState.highlightCells.size > 0
-    ? ((performance.now() - fpDotPulseStart) % 1800) / 1800
-    : 0;
-
+  const cx = w / 2, cy = h / 2;
   const toScreen = (r, c) => {
     const bx = fit.baseOx + c * fit.baseScale;
-    const by = fit.baseOy + (grid.numRows - 1 - r) * fit.baseScale;
+    const by = fit.baseOy + (gridObj.numRows - 1 - r) * fit.baseScale;
     return [
       cx + (bx - cx) * fpDotTransform.scale + fpDotTransform.tx,
       cy + (by - cy) * fpDotTransform.scale + fpDotTransform.ty
     ];
   };
 
-  // Pass 1: unvisited dots
-  ctx.fillStyle = "#252529";
-  ctx.beginPath();
-  for (let i = 0; i < grid.dots.length; i++) {
-    const dot = grid.dots[i];
-    if (fpDotState.cellLevels.has(dot.id) || fpDotState.highlightCells.has(dot.id)) continue;
-    const [sx, sy] = toScreen(dot.r, dot.c);
-    if (sx < -6 || sx > w + 6 || sy < -6 || sy > h + 6) continue;
-    ctx.moveTo(sx + baseRadius, sy);
-    ctx.arc(sx, sy, baseRadius, 0, Math.PI * 2);
-  }
-  ctx.fill();
-
-  // Pass 2: visited dots
-  const activeR = baseRadius * 1.12;
-  for (const [cid, lv] of fpDotState.cellLevels.entries()) {
-    const coord = grid.cellIdToCoord(cid);
-    if (!coord) continue;
-    const [sx, sy] = toScreen(coord.r, coord.c);
-    if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
-    const isArch = fpDotState.archiveCells.has(cid);
-    const isHi = fpDotState.highlightCells.has(cid);
-    ctx.fillStyle = fpDotColor(lv, isArch, isHi);
+  // Hairline administrative boundary lines between regions
+  if (Array.isArray(gridObj.borders) && gridObj.borders.length > 0) {
+    ctx.strokeStyle = fpDrill.level === "nation" ? "#1E1E1E" : (fpDrill.level === "sido" ? "#26262C" : "#212127");
+    ctx.lineWidth = fpDrill.level === "nation" ? 0.9 : 1.05;
     ctx.beginPath();
-    ctx.arc(sx, sy, isHi ? activeR * 1.35 : activeR, 0, Math.PI * 2);
-    ctx.fill();
+    for (let i = 0; i < gridObj.borders.length; i++) {
+      const [r1, c1, r2, c2] = gridObj.borders[i];
+      const [x1, y1] = toScreen(r1, c1);
+      const [x2, y2] = toScreen(r2, c2);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+    }
+    ctx.stroke();
+  }
 
-    if (isArch && !isHi) {
-      ctx.strokeStyle = fpDotAccent ? "rgba(245,230,200,0.65)" : "rgba(255,255,255,0.55)";
-      ctx.lineWidth = 1;
+  const { levels, archiveCells } = fpComputeGridScores(gridObj);
+  fpDotState.cellLevels = levels;
+  fpDotState.archiveCells = archiveCells;
+
+  const baseR = fpDrill.level === "nation"
+    ? Math.max(1.5, Math.min(4.8, effScale * 0.28))
+    : Math.max(2.0, Math.min(5.6, effScale * 0.29));
+  const hoveredKey = fpDrill.hoveredGroupKey;
+  const selectedId = fpDrill.selectedDot ? fpDrill.selectedDot.id : "";
+  const pulsePhase = fpDotState.highlightCells.size > 0
+    ? ((performance.now() - fpDotPulseStart) % 1800) / 1800
+    : 0;
+
+  // Pass 1: Unvisited dots (subtle highlight when hovering its group)
+  for (let i = 0; i < gridObj.dots.length; i++) {
+    const dot = gridObj.dots[i];
+    if (levels.has(dot.id)) continue;
+    const [sx, sy] = toScreen(dot.r, dot.c);
+    if (sx < -8 || sx > w + 8 || sy < -8 || sy > h + 8) continue;
+    const isHoverGroup = hoveredKey && dot.groupKey === hoveredKey;
+    ctx.fillStyle = isHoverGroup ? "#34343C" : "#1A1A1A";
+    ctx.beginPath();
+    ctx.arc(sx, sy, isHoverGroup ? baseR * 1.12 : baseR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Pass 2: Visited dots (Lv.1 ~ Lv.10 luminance + glow on Lv.8-10)
+  for (let i = 0; i < gridObj.dots.length; i++) {
+    const dot = gridObj.dots[i];
+    const lv = levels.get(dot.id) || 0;
+    if (lv <= 0) continue;
+    const [sx, sy] = toScreen(dot.r, dot.c);
+    if (sx < -14 || sx > w + 14 || sy < -14 || sy > h + 14) continue;
+    const isArch = archiveCells.has(dot.id);
+    const isHi = fpDotState.highlightCells.has(dot.id);
+    const isHoverGroup = hoveredKey && dot.groupKey === hoveredKey;
+    const r = baseR * (1.06 + (lv / 10) * 0.24 + (isHoverGroup ? 0.14 : 0));
+
+    ctx.save();
+    if (lv >= 8 || isHi) {
+      ctx.shadowColor = "rgba(255, 255, 255, " + (lv === 10 || isHi ? "0.75" : lv === 9 ? "0.55" : "0.35") + ")";
+      ctx.shadowBlur = lv === 10 || isHi ? 12 : (lv === 9 ? 8 : 5);
+    }
+    ctx.fillStyle = fpActiveDotPalette(lv, isArch);
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (isArch) {
+      ctx.strokeStyle = fpDotAccent ? "rgba(245,230,200,0.75)" : "rgba(255,255,255,0.65)";
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.arc(sx, sy, activeR + 2.4, 0, Math.PI * 2);
+      ctx.arc(sx, sy, r + 2.6, 0, Math.PI * 2);
       ctx.stroke();
     }
-  }
 
-  // Pass 3: highlighted Archive jump dots with subtle pulse ring
-  if (fpDotState.highlightCells.size > 0) {
-    for (const cid of fpDotState.highlightCells) {
-      const coord = grid.cellIdToCoord(cid);
-      if (!coord) continue;
-      const [sx, sy] = toScreen(coord.r, coord.c);
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(sx, sy, activeR * 1.4, 0, Math.PI * 2);
-      ctx.fill();
-
-      const ringR = activeR * 1.8 + pulsePhase * Math.max(12, activeR * 4.5);
-      const ringAlpha = (1 - pulsePhase) * 0.85;
-      ctx.strokeStyle = `rgba(255, 255, 255, ${ringAlpha.toFixed(3)})`;
+    if (isHi) {
+      const ringR = r * 1.9 + pulsePhase * 16;
+      ctx.strokeStyle = `rgba(255,255,255,${((1 - pulsePhase) * 0.85).toFixed(3)})`;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
       ctx.stroke();
     }
+  }
+
+  // Pass 3: Selected Inspector dot target ring
+  if (selectedId && gridObj.dotMap.has(selectedId)) {
+    const sd = gridObj.dotMap.get(selectedId);
+    const [sx, sy] = toScreen(sd.r, sd.c);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(sx, sy, baseR + 5.5, 0, Math.PI * 2);
+    ctx.stroke();
   }
 }
 
@@ -1952,8 +2231,7 @@ function startDotPulseLoop() {
 }
 
 function zoomFootprintDotMap(factor) {
-  const next = Math.max(0.85, Math.min(6.0, fpDotTransform.scale * factor));
-  fpDotTransform.scale = next;
+  fpDotTransform.scale = Math.max(0.85, Math.min(6.0, fpDotTransform.scale * factor));
   renderFootprintDotMap();
 }
 
@@ -1983,13 +2261,41 @@ function clearFootprintDotHighlight() {
   renderFootprintDotMap();
 }
 
+function fpHitTestDot(mx, my) {
+  const canvas = document.getElementById("fp-dot-canvas");
+  const gridObj = fpGetCurrentGrid();
+  if (!canvas || !gridObj) return null;
+  const rect = canvas.getBoundingClientRect();
+  const cx = rect.width / 2, cy = rect.height / 2;
+  const bx = (mx - cx - fpDotTransform.tx) / fpDotTransform.scale + cx;
+  const by = (my - cy - fpDotTransform.ty) / fpDotTransform.scale + cy;
+  const c0 = Math.round((bx - fpDotTransform.baseOx) / fpDotTransform.baseScale);
+  const r0 = gridObj.numRows - 1 - Math.round((by - fpDotTransform.baseOy) / fpDotTransform.baseScale);
+  const direct = gridObj.rcMap.get(r0 + "," + c0);
+  if (direct) return direct;
+  // Tiny tolerance for thin islands/peninsulas
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const cand = gridObj.rcMap.get((r0 + dr) + "," + (c0 + dc));
+      if (!cand) continue;
+      const sx = cx + (fpDotTransform.baseOx + cand.c * fpDotTransform.baseScale - cx) * fpDotTransform.scale + fpDotTransform.tx;
+      const sy = cy + (fpDotTransform.baseOy + (gridObj.numRows - 1 - cand.r) * fpDotTransform.baseScale - cy) * fpDotTransform.scale + fpDotTransform.ty;
+      if (Math.hypot(mx - sx, my - sy) <= Math.max(8, fpDotTransform.baseScale * fpDotTransform.scale * 0.6)) {
+        return cand;
+      }
+    }
+  }
+  return null;
+}
+
 function initFootprintDotCanvasEvents() {
   if (fpDotCanvasEventsBound) return;
   const canvas = document.getElementById("fp-dot-canvas");
   const tooltip = document.getElementById("fp-dot-tooltip");
-  const grid = window.KOREA_DOT_GRID;
-  if (!canvas || !grid) return;
+  if (!canvas || !window.KOREA_DOT_GRID) return;
   fpDotCanvasEventsBound = true;
+
+  let movedDist = 0;
 
   canvas.addEventListener("pointerdown", e => {
     fpDotTransform.dragging = true;
@@ -1997,6 +2303,7 @@ function initFootprintDotCanvasEvents() {
     fpDotTransform.dragStartY = e.clientY;
     fpDotTransform.originTx = fpDotTransform.tx;
     fpDotTransform.originTy = fpDotTransform.ty;
+    movedDist = 0;
     canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
   });
 
@@ -2006,53 +2313,75 @@ function initFootprintDotCanvasEvents() {
     const my = e.clientY - rect.top;
 
     if (fpDotTransform.dragging) {
-      fpDotTransform.tx = fpDotTransform.originTx + (e.clientX - fpDotTransform.dragStartX);
-      fpDotTransform.ty = fpDotTransform.originTy + (e.clientY - fpDotTransform.dragStartY);
-      if (tooltip) tooltip.style.display = "none";
+      const dx = e.clientX - fpDotTransform.dragStartX;
+      const dy = e.clientY - fpDotTransform.dragStartY;
+      movedDist = Math.max(movedDist, Math.hypot(dx, dy));
+      if (movedDist > 4) {
+        fpDotTransform.tx = fpDotTransform.originTx + dx;
+        fpDotTransform.ty = fpDotTransform.originTy + dy;
+        if (tooltip) tooltip.style.display = "none";
+        renderFootprintDotMap();
+        return;
+      }
+    }
+
+    const hit = fpHitTestDot(mx, my);
+    const nextGroup = hit ? hit.groupKey : "";
+    if (nextGroup !== fpDrill.hoveredGroupKey) {
+      fpDrill.hoveredGroupKey = nextGroup;
       renderFootprintDotMap();
-      return;
     }
 
     if (!tooltip) return;
-    const w = rect.width;
-    const h = rect.height;
-    const cx = w / 2;
-    const cy = h / 2;
-    const bx = (mx - cx - fpDotTransform.tx) / fpDotTransform.scale + cx;
-    const by = (my - cy - fpDotTransform.ty) / fpDotTransform.scale + cy;
-    const c = Math.round((bx - fpDotTransform.baseOx) / fpDotTransform.baseScale);
-    const r = grid.numRows - 1 - Math.round((by - fpDotTransform.baseOy) / fpDotTransform.baseScale);
-    const cid = "KR_" + r + "_" + c;
-
-    if (!grid.landSet.has(cid)) {
+    if (!hit) {
       tooltip.style.display = "none";
+      canvas.style.cursor = "grab";
       return;
     }
-    const coord = grid.cellIdToCoord(cid);
-    const region = grid.getRegionLabel(coord.lat, coord.lng);
-    const lv = fpDotState.cellLevels.get(cid) || 0;
-    const isArch = fpDotState.archiveCells.has(cid);
-    const statusLabel = lv > 0
-      ? `방문 LV.${lv}${isArch ? " · ARCHIVE" : ""}`
-      : "미방문";
-    tooltip.innerHTML = `<strong>${region}</strong><br/>${statusLabel} · ${cid}`;
+    canvas.style.cursor = "pointer";
+    const lv = fpDotState.cellLevels.get(hit.id) || 0;
+    const isArch = fpDotState.archiveCells.has(hit.id);
+    const statusText = lv > 0 ? `LV.${lv} / 10${isArch ? " · ARCHIVE" : ""}` : "미방문";
+    const actionHint = fpDrill.level === "nation" ? "클릭 → 시/도 확대" : (fpDrill.level === "sido" ? "클릭 → 시/군/구 확대" : "클릭 → 상세 정보");
+    tooltip.innerHTML = `<strong>${escapeHtml(hit.groupLabel)}</strong><br/>${statusText} · <span style="color:#8b8b94;">${actionHint}</span>`;
     tooltip.style.display = "block";
-    tooltip.style.left = `${Math.min(w - 150, Math.max(8, mx + 12))}px`;
-    tooltip.style.top = `${Math.min(h - 48, Math.max(8, my + 12))}px`;
+    tooltip.style.left = `${Math.min(rect.width - 180, Math.max(8, mx + 14))}px`;
+    tooltip.style.top = `${Math.min(rect.height - 54, Math.max(8, my + 12))}px`;
   });
 
-  const endDrag = () => { fpDotTransform.dragging = false; };
-  canvas.addEventListener("pointerup", endDrag);
-  canvas.addEventListener("pointercancel", endDrag);
+  const endPointer = e => {
+    const wasClick = fpDotTransform.dragging && movedDist < 6;
+    fpDotTransform.dragging = false;
+    if (!wasClick) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const hit = fpHitTestDot(e.clientX - rect.left, e.clientY - rect.top);
+    if (!hit) return;
+
+    const lv = fpDotState.cellLevels.get(hit.id) || 0;
+    if (lv > 0) {
+      openFootprintInspector(hit, lv);
+    }
+    if (fpDrill.level === "nation") {
+      onFootprintSidoSelect(hit.sidoCode);
+    } else if (fpDrill.level === "sido") {
+      onFootprintSigunguSelect(hit.sigunguCode);
+    } else {
+      openFootprintInspector(hit, lv);
+    }
+  };
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", () => { fpDotTransform.dragging = false; });
   canvas.addEventListener("pointerleave", () => {
     fpDotTransform.dragging = false;
+    fpDrill.hoveredGroupKey = "";
     if (tooltip) tooltip.style.display = "none";
+    renderFootprintDotMap();
   });
 
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.18 : 0.85;
-    zoomFootprintDotMap(factor);
+    zoomFootprintDotMap(e.deltaY < 0 ? 1.18 : 0.85);
   }, { passive: false });
 
   window.addEventListener("resize", () => {
@@ -2063,9 +2392,226 @@ function initFootprintDotCanvasEvents() {
   });
 }
 
+// =========================================================
+// RIGHT INSPECTOR PANEL (PLACES, REVERSE GEOCODE, LINKED ARCHIVES)
+// =========================================================
+function clearFootprintInspector() {
+  fpDrill.selectedDot = null;
+  fpDrill.selectedLevel = 0;
+  const emptyEl = document.getElementById("fp-insp-empty");
+  const contEl = document.getElementById("fp-insp-content");
+  const clearBtn = document.getElementById("btn-fp-insp-clear");
+  if (emptyEl) emptyEl.style.display = "flex";
+  if (contEl) contEl.style.display = "none";
+  if (clearBtn) clearBtn.style.display = "none";
+  renderFootprintDotMap();
+}
+
+function fpFindLinkedArchives(dot) {
+  const byId = new Map();
+  (fpPublicArchives || []).forEach(a => { if (a && a.id != null) byId.set(Number(a.id), a); });
+  (cachedArchives || []).forEach(a => { if (a && a.id != null && !byId.has(Number(a.id))) byId.set(Number(a.id), a); });
+  const all = [...byId.values()];
+  const grid = window.KOREA_DOT_GRID;
+  if (!grid || all.length === 0) return [];
+  const radiusKm = fpDrill.level === "nation" ? 28 : (fpDrill.level === "sido" ? 18 : 8);
+
+  return all.filter(item => {
+    const locs = (typeof getArchiveLocations === "function")
+      ? getArchiveLocations(item)
+      : (item.lat != null && item.lng != null ? [{ lat: item.lat, lng: item.lng }] : []);
+    return locs.some(l => {
+      const la = Number(l.lat ?? l.latitude);
+      const ln = Number(l.lng ?? l.longitude);
+      if (!Number.isFinite(la) || !Number.isFinite(ln)) return false;
+      const distKm = fpHaversineMeters(dot.lat, dot.lng, la, ln) / 1000;
+      if (distKm <= radiusKm) return true;
+      const reg = grid.coordToRegion(la, ln);
+      if (!reg) return false;
+      if (fpDrill.level === "nation") return reg.sidoCode === dot.sidoCode;
+      return reg.sigunguCode === dot.sigunguCode;
+    });
+  });
+}
+
+function renderInspectorPlacesHtml(places, dot) {
+  if (!places || places.length === 0) {
+    const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${dot.lat.toFixed(5)},${dot.lng.toFixed(5)}`;
+    const fallbackTitle = dot.subzoneName
+      ? `${dot.sigunguName} ${dot.subzoneName} 일대`
+      : (dot.sigunguName ? `${dot.sidoShort} ${dot.sigunguName} 일대` : dot.sidoName);
+    return `
+      <div class="fp-insp-place-item">
+        <div class="fp-insp-place-top">
+          <div class="fp-insp-place-name">${escapeHtml(fallbackTitle)}</div>
+          <a class="fp-insp-gmap-btn" href="${gmapUrl}" target="_blank" rel="noopener noreferrer">GOOGLE MAPS ↗</a>
+        </div>
+        <div class="fp-insp-place-addr">캐시된 상세 장소명 없음 · 행정구역 기준 대표 위치</div>
+      </div>
+    `;
+  }
+  return places.map(p => {
+    const la = Number(p.rep_lat ?? dot.lat);
+    const ln = Number(p.rep_lng ?? dot.lng);
+    const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${la.toFixed(5)},${ln.toFixed(5)}`;
+    return `
+      <div class="fp-insp-place-item">
+        <div class="fp-insp-place-top">
+          <div class="fp-insp-place-name">${escapeHtml(p.place_name || "방문 지점")}</div>
+          <a class="fp-insp-gmap-btn" href="${gmapUrl}" target="_blank" rel="noopener noreferrer">GOOGLE MAPS ↗</a>
+        </div>
+        ${p.address_summary ? `<div class="fp-insp-place-addr">${escapeHtml(p.address_summary)}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+function renderInspectorArchivesHtml(items) {
+  if (!items || items.length === 0) {
+    return `<div class="fp-insp-place-addr" style="padding:4px 0;">이 지역과 연결된 ARCHIVE 게시물이 아직 없습니다.</div>`;
+  }
+  return items.map(item => {
+    const thumb = (typeof getArchiveImages === "function" ? getArchiveImages(item)[0] : item.image_url) || "";
+    const dateStr = typeof getArchiveRecordDate === "function" ? getArchiveRecordDate(item) : (item.record_date || "");
+    const desc = String(item.description || "").replace(/\s+/g, " ").trim();
+    return `
+      <button type="button" class="fp-insp-archive-card" onclick="openArchiveFromFootprintInspector(${Number(item.id)})">
+        <img class="fp-insp-archive-thumb" src="${escapeHtml(thumb)}" alt="${escapeHtml(item.title || "")}" loading="lazy" />
+        <div class="fp-insp-archive-body">
+          <span class="fp-insp-archive-date">${escapeHtml(dateStr)}${item.location_name ? ` · ${escapeHtml(item.location_name)}` : ""}</span>
+          <span class="fp-insp-archive-title">${escapeHtml(item.title || "ARCHIVE")}</span>
+          <span class="fp-insp-archive-desc">${escapeHtml(desc || "기록 열기 →")}</span>
+        </div>
+      </button>
+    `;
+  }).join("");
+}
+
+function openArchiveFromFootprintInspector(id) {
+  const inMain = cachedArchives.some(a => a.id === id);
+  if (!inMain) {
+    const found = fpPublicArchives.find(a => a.id === id);
+    if (found) cachedArchives = [found, ...cachedArchives];
+  }
+  if (typeof openArchiveLightbox === "function") {
+    openArchiveLightbox(id);
+  }
+}
+
+async function fetchNominatimPlaceFallback(dot) {
+  if (fpNominatimInFlight.has(dot.id) || fpDotDemoMode) return null;
+  fpNominatimInFlight.add(dot.id);
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${dot.lat.toFixed(4)}&lon=${dot.lng.toFixed(4)}&accept-language=ko&zoom=14`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || !data.address) return null;
+    const addr = data.address;
+    const pName = addr.neighbourhood || addr.suburb || addr.town || addr.village || addr.city_district || data.name || "";
+    const summary = [addr.province || addr.city, addr.county || addr.borough || addr.district, addr.town || addr.suburb || addr.village || addr.road]
+      .filter(Boolean).join(" ");
+    if (!pName && !summary) return null;
+    return [{
+      place_name: pName || summary,
+      address_summary: summary || data.display_name || "",
+      rep_lat: dot.lat,
+      rep_lng: dot.lng,
+      source: "nominatim"
+    }];
+  } catch (_) {
+    return null;
+  } finally {
+    fpNominatimInFlight.delete(dot.id);
+  }
+}
+
+function openFootprintInspector(dot, level) {
+  if (!dot) return;
+  const lv = Math.min(10, Math.max(0, Number(level) || 0));
+  fpDrill.selectedDot = dot;
+  fpDrill.selectedLevel = lv;
+
+  const emptyEl = document.getElementById("fp-insp-empty");
+  const contEl = document.getElementById("fp-insp-content");
+  const clearBtn = document.getElementById("btn-fp-insp-clear");
+  if (emptyEl) emptyEl.style.display = "none";
+  if (contEl) contEl.style.display = "flex";
+  if (clearBtn) clearBtn.style.display = "inline-block";
+
+  const pathEl = document.getElementById("fp-insp-path");
+  const titleEl = document.getElementById("fp-insp-title");
+  const lvBadge = document.getElementById("fp-insp-lv-badge");
+  const lvBar = document.getElementById("fp-insp-lv-bar");
+  const coordEl = document.getElementById("fp-insp-coord");
+  const placesEl = document.getElementById("fp-insp-places");
+  const archEl = document.getElementById("fp-insp-archives");
+
+  const pathParts = [dot.sidoName];
+  if (dot.sigunguName) pathParts.push(dot.sigunguName);
+  if (dot.subzoneName) pathParts.push(dot.subzoneName);
+  if (pathEl) pathEl.innerText = pathParts.join(" · ");
+  if (titleEl) titleEl.innerText = dot.subzoneName || dot.sigunguName || dot.sidoName;
+  if (lvBadge) lvBadge.innerText = `LV. ${lv} / 10`;
+  if (coordEl) coordEl.innerText = `REP ${dot.lat.toFixed(4)}, ${dot.lng.toFixed(4)} · ${dot.id}`;
+
+  if (lvBar) {
+    lvBar.innerHTML = Array.from({ length: 10 }, (_, idx) => {
+      const step = idx + 1;
+      const color = step <= lv ? fpActiveDotPalette(step, false) : "#1a1a1f";
+      const glow = step <= lv && step >= 8 ? "box-shadow:0 0 6px rgba(255,255,255,0.45);" : "";
+      return `<span style="background:${color};${glow}"></span>`;
+    }).join("");
+  }
+
+  // Places: cache key lookup (exact dot id, then sigungu key; sido key only on Level 1 nation view)
+  let places = fpPlaceCacheMap.get(dot.id) || [];
+  if (places.length === 0 && dot.sigunguCode) {
+    places = fpPlaceCacheMap.get("SG_" + dot.sigunguCode) || [];
+  }
+  if (places.length === 0 && fpDrill.level === "nation" && dot.sidoCode) {
+    places = fpPlaceCacheMap.get("SD_" + dot.sidoCode) || [];
+  }
+  // Admin named places fallback inside this cell
+  if (places.length === 0 && fpIsAdminSession() && fpPlacesMap.size > 0) {
+    const named = [];
+    for (const p of fpPlacesMap.values()) {
+      if (!p.custom_name || !Number.isFinite(Number(p.lat)) || !Number.isFinite(Number(p.lng))) continue;
+      if (fpHaversineMeters(dot.lat, dot.lng, Number(p.lat), Number(p.lng)) <= 8000) {
+        named.push({ place_name: p.custom_name, address_summary: p.note || p.google_address || "", rep_lat: p.lat, rep_lng: p.lng, source: "admin" });
+      }
+    }
+    if (named.length > 0) places = named.slice(0, 6);
+  }
+
+  if (placesEl) placesEl.innerHTML = renderInspectorPlacesHtml(places, dot);
+
+  // If no cache found and visited, safely query free Nominatim once
+  if (places.length === 0 && lv > 0 && !fpDotDemoMode) {
+    fetchNominatimPlaceFallback(dot).then(resPlaces => {
+      if (resPlaces && fpDrill.selectedDot && fpDrill.selectedDot.id === dot.id && placesEl) {
+        fpPlaceCacheMap.set(dot.id, resPlaces);
+        placesEl.innerHTML = renderInspectorPlacesHtml(resPlaces, dot);
+      }
+    });
+  }
+
+  // Linked Archives
+  const linked = fpFindLinkedArchives(dot);
+  if (archEl) archEl.innerHTML = renderInspectorArchivesHtml(linked);
+  renderFootprintDotMap();
+}
+
+// =========================================================
+// MINI DOT-MAP & ARCHIVE JUMP HOOK
+// =========================================================
 window.renderArchiveMiniDotMap = function (canvasEl, locations) {
   const grid = window.KOREA_DOT_GRID;
   if (!canvasEl || !grid) return;
+  const l1 = grid.getLevel1Grid();
   const w = canvasEl.width || 136;
   const h = canvasEl.height || 156;
   const ctx = canvasEl.getContext("2d");
@@ -2073,36 +2619,34 @@ window.renderArchiveMiniDotMap = function (canvasEl, locations) {
   ctx.fillRect(0, 0, w, h);
 
   const pad = 10;
-  const scale = Math.min((w - pad * 2) / grid.numCols, (h - pad * 2) / grid.numRows);
-  const ox = (w - grid.numCols * scale) / 2;
-  const oy = (h - grid.numRows * scale) / 2;
-  const dotR = Math.max(0.65, scale * 0.36);
+  const scale = Math.min((w - pad * 2) / l1.numCols, (h - pad * 2) / l1.numRows);
+  const ox = (w - l1.numCols * scale) / 2;
+  const oy = (h - l1.numRows * scale) / 2;
+  const dotR = Math.max(0.75, scale * 0.31);
 
   const activeCells = new Set();
   (locations || []).forEach(l => {
-    const cid = (l.grid_id && grid.landSet.has(l.grid_id))
-      ? l.grid_id
-      : grid.snapToLandCell(l.lat ?? l.latitude, l.lng ?? l.longitude);
+    const cid = grid.snapPointToGrid(l1, l.lat ?? l.latitude, l.lng ?? l.longitude);
     if (cid) activeCells.add(cid);
   });
 
   ctx.fillStyle = "#2b2b31";
   ctx.beginPath();
-  for (let i = 0; i < grid.dots.length; i++) {
-    const dot = grid.dots[i];
+  for (let i = 0; i < l1.dots.length; i++) {
+    const dot = l1.dots[i];
     if (activeCells.has(dot.id)) continue;
     const sx = ox + dot.c * scale;
-    const sy = oy + (grid.numRows - 1 - dot.r) * scale;
+    const sy = oy + (l1.numRows - 1 - dot.r) * scale;
     ctx.moveTo(sx + dotR, sy);
     ctx.arc(sx, sy, dotR, 0, Math.PI * 2);
   }
   ctx.fill();
 
   for (const cid of activeCells) {
-    const coord = grid.cellIdToCoord(cid);
-    if (!coord) continue;
-    const sx = ox + coord.c * scale;
-    const sy = oy + (grid.numRows - 1 - coord.r) * scale;
+    const dot = l1.dotMap.get(cid);
+    if (!dot) continue;
+    const sx = ox + dot.c * scale;
+    const sy = oy + (l1.numRows - 1 - dot.r) * scale;
     ctx.strokeStyle = "rgba(255,255,255,0.65)";
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -2118,50 +2662,42 @@ window.renderArchiveMiniDotMap = function (canvasEl, locations) {
 
 window.focusArchiveOnFootprints = function (archiveItem) {
   const grid = window.KOREA_DOT_GRID;
-  const cids = fpExtractArchiveCellIds(archiveItem);
-  fpDotState.highlightCells = new Set(cids);
-  cids.forEach(cid => {
-    fpDotState.archiveCells.add(cid);
-    const prev = fpDotState.cellLevels.get(cid) || 0;
-    fpDotState.cellLevels.set(cid, Math.max(prev, 2));
-  });
-  fpDotState.highlightLabel = (archiveItem && (archiveItem.title || archiveItem.location_name)) || "ARCHIVE ENTRY";
-
+  if (!grid || !archiveItem) return;
+  const locs = (typeof getArchiveLocations === "function") ? getArchiveLocations(archiveItem) : [];
+  const first = locs[0];
   switchTab("footprints");
   setFootprintViewMode("dot");
 
-  const banner = document.getElementById("fp-dot-highlight-banner");
-  const textEl = document.getElementById("fp-dot-highlight-text");
-  if (banner && textEl) {
-    banner.style.display = cids.length > 0 ? "flex" : "none";
-    textEl.innerText = `ARCHIVE LINK : ${fpDotState.highlightLabel} (${cids.length} DOTS HIGHLIGHTED)`;
-  }
-
-  // Center & zoom dot map on first highlighted cell
-  if (grid && cids.length > 0) {
-    requestAnimationFrame(() => {
-      const stage = document.getElementById("fp-dot-stage");
-      const rect = stage ? stage.getBoundingClientRect() : { width: 720, height: 520 };
-      const w = rect.width || 720;
-      const h = rect.height || 520;
-      const fit = computeDotBaseFit(w, h);
-      const coord = grid.cellIdToCoord(cids[0]);
-      if (coord) {
-        const bx = fit.baseOx + coord.c * fit.baseScale;
-        const by = fit.baseOy + (grid.numRows - 1 - coord.r) * fit.baseScale;
-        const targetScale = 2.3;
-        fpDotTransform.scale = targetScale;
-        fpDotTransform.tx = -(bx - w / 2) * targetScale;
-        fpDotTransform.ty = -(by - h / 2) * targetScale;
-      }
+  if (first) {
+    const reg = grid.coordToRegion(first.lat, first.lng);
+    if (reg) {
+      fpDrill.level = "sigungu";
+      fpDrill.sidoCode = reg.sidoCode;
+      fpDrill.sigunguCode = reg.sigunguCode;
+      populateFootprintRegionSelectors();
+      renderFootprintBreadcrumb();
       updateFootprintDotSummary();
+      const g3 = grid.getLevel3Grid(reg.sidoCode, reg.sigunguCode);
+      const cid = grid.snapPointToGrid(g3, first.lat, first.lng);
+      fpDotState.highlightCells = cid ? new Set([cid]) : new Set();
+      const banner = document.getElementById("fp-dot-highlight-banner");
+      const textEl = document.getElementById("fp-dot-highlight-text");
+      if (banner && textEl) {
+        banner.style.display = "flex";
+        textEl.innerText = `ARCHIVE LINK : ${archiveItem.title || reg.sigunguName} (${reg.sidoShort} · ${reg.sigunguName})`;
+      }
+      if (cid && g3.dotMap.has(cid)) {
+        const targetDot = g3.dotMap.get(cid);
+        openFootprintInspector(targetDot, Math.max(fpDotState.cellLevels.get(cid) || 0, 2));
+      }
+      resetFootprintDotMap();
       startDotPulseLoop();
-    });
+    }
   }
 };
 
 // =========================================================
-// LOCALHOST-ONLY PREVIEW FIXTURE (?preview_fp_demo=public|admin|archive)
+// LOCALHOST-ONLY PREVIEW FIXTURE (?preview_fp_demo=v2)
 // Never runs on production github.io hostnames.
 // =========================================================
 (function initLocalhostFootprintDemo() {
@@ -2169,106 +2705,118 @@ window.focusArchiveOnFootprints = function (archiveItem) {
   if (!["localhost", "127.0.0.1"].includes(window.location.hostname)) return;
   const qs = new URLSearchParams(window.location.search);
   const demoMode = qs.get("preview_fp_demo");
-  if (!demoMode || !["public", "admin", "archive"].includes(demoMode)) return;
+  if (!demoMode || !["v2", "public", "admin", "archive"].includes(demoMode)) return;
 
-  fpDotDemoMode = demoMode;
-  const seedDemoDots = () => {
+  fpDotDemoMode = demoMode === "admin" ? "admin" : "public";
+
+  const seedDemoV2 = () => {
     const grid = window.KOREA_DOT_GRID;
     if (!grid) return;
-    const sampleCoords = [
-      // Seoul / Incheon corridor (high density Lv.3)
-      [37.5665, 126.9780, 3], [37.5512, 126.9882, 3], [37.5219, 127.0411, 3],
-      [37.4563, 126.7052, 3], [37.4256, 126.6813, 3], [37.4840, 126.9297, 2],
-      [37.4602, 126.4407, 2], [37.6584, 126.8320, 2], [37.3947, 127.1112, 2],
-      [37.2636, 127.0286, 2], [37.5145, 127.1059, 3], [37.4019, 127.1086, 2],
-      [37.5800, 127.0450, 2], [37.6200, 127.0800, 1], [37.3500, 126.9300, 2],
-      [37.3200, 126.8300, 1], [37.4900, 126.7800, 2], [37.6800, 126.7600, 1],
-      // Corridor down to Daejeon / Daegu / Busan
-      [36.8151, 127.1139, 1], [36.3504, 127.3845, 2], [36.1200, 127.9500, 1],
-      [35.8714, 128.6014, 2], [35.8562, 129.2247, 2], [35.5384, 129.3114, 1],
-      [35.1796, 129.0756, 3], [35.1587, 129.1604, 3], [35.1028, 129.0403, 2],
-      // East coast (Gangneung / Sokcho)
-      [37.7519, 128.8761, 2], [38.2070, 128.5918, 2], [37.8813, 127.7298, 1],
-      // West / South (Jeonju / Gwangju / Yeosu)
-      [35.8242, 127.1480, 2], [35.1595, 126.8526, 2], [34.7604, 127.6622, 2],
-      // Jeju
-      [33.4996, 126.5312, 3], [33.2541, 126.5601, 2], [33.4586, 126.9425, 2],
-      // Ulleungdo
-      [37.4844, 130.9057, 1]
-    ];
-    fpDotState.cellLevels = new Map();
-    fpDotState.archiveCells = new Set();
-    sampleCoords.forEach(([la, ln, lv]) => {
-      const cid = grid.snapToLandCell(la, ln);
-      if (cid) fpDotState.cellLevels.set(cid, lv);
-    });
-    const archivePts = [
-      [35.1796, 129.0756], // Busan
-      [33.4996, 126.5312], // Jeju
-      [37.7519, 128.8761]  // Gangneung
-    ];
-    archivePts.forEach(([la, ln]) => {
-      const cid = grid.snapToLandCell(la, ln);
-      if (cid) {
-        fpDotState.archiveCells.add(cid);
-        fpDotState.cellLevels.set(cid, Math.max(fpDotState.cellLevels.get(cid) || 0, 2));
-      }
-    });
-    fpDotState.timelineCount = fpDotState.cellLevels.size;
-    fpDotState.archiveCount = fpDotState.archiveCells.size;
-    fpDotState.loadedPublic = true;
-    fpDotState.publicTableMissing = false;
 
-    const svgData = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
-      `<svg xmlns='http://www.w3.org/2000/svg' width='640' height='420'><rect width='640' height='420' fill='#0a0a0c'/><rect x='24' y='24' width='592' height='372' fill='none' stroke='#2c2c32'/><circle cx='320' cy='210' r='64' fill='none' stroke='#52525b' stroke-dasharray='4 4'/><text x='320' y='204' text-anchor='middle' fill='#e4e4e7' font-family='monospace' font-size='20'>BUSAN / EXIF GPS DEMO</text><text x='320' y='232' text-anchor='middle' fill='#71717a' font-family='monospace' font-size='13'>35.1796°N, 129.0756°E</text></svg>`
+    // Realistic weighted coordinates covering Lv.1 through Lv.10!
+    fpPointPool = [
+      // Jeonnam Muan (Muan-eup = Lv.6 + Archive, Cheonggye = Lv.4, Illo = Lv.2) & Mokpo/Namak (Lv.10 hotspot + Archive)
+      { lat: 34.8194, lng: 126.4622, weight: 120, source: "timeline" }, // Lv.10
+      { lat: 34.8194, lng: 126.4622, weight: 4, source: "archive" },
+      { lat: 34.9904, lng: 126.4816, weight: 16, source: "timeline" },  // Lv.6
+      { lat: 34.9904, lng: 126.4816, weight: 4, source: "archive" },
+      { lat: 34.9090, lng: 126.4470, weight: 6, source: "timeline" },   // Lv.4
+      { lat: 34.8655, lng: 126.5060, weight: 2, source: "timeline" },   // Lv.2
+      // Jeonnam Mokpo (Hadang = Lv.8, Yudalsan = Lv.5)
+      { lat: 34.8080, lng: 126.4280, weight: 45, source: "timeline" },  // Lv.8
+      { lat: 34.7870, lng: 126.3820, weight: 10, source: "timeline" },  // Lv.5
+      // Jeonnam Yeosu / Suncheon / Naju
+      { lat: 34.7604, lng: 127.6622, weight: 22, source: "archive" },   // Lv.7
+      { lat: 34.9507, lng: 127.4872, weight: 6, source: "timeline" },   // Lv.4
+      { lat: 35.0161, lng: 126.7108, weight: 3, source: "timeline" },   // Lv.3
+      { lat: 34.5735, lng: 126.5989, weight: 1, source: "timeline" },   // Lv.1
+      // Seoul / Incheon / Gyeonggi (Lv.9, Lv.8, Lv.6, Lv.3, Lv.1)
+      { lat: 37.5665, lng: 126.9780, weight: 80, source: "timeline" },  // Lv.9
+      { lat: 37.5172, lng: 127.0473, weight: 42, source: "timeline" },  // Lv.8
+      { lat: 37.4102, lng: 126.6783, weight: 110, source: "timeline" }, // Lv.10 Incheon Yeonsu
+      { lat: 37.4602, lng: 126.4407, weight: 12, source: "timeline" },  // Lv.5
+      { lat: 37.2636, lng: 127.0286, weight: 18, source: "timeline" },  // Lv.6
+      { lat: 37.6584, lng: 126.8320, weight: 5, source: "timeline" },   // Lv.4
+      { lat: 37.7599, lng: 126.7802, weight: 2, source: "timeline" },   // Lv.2
+      // Gangwon / Chungcheong / Yeongnam / Jeju
+      { lat: 37.7519, lng: 128.8761, weight: 16, source: "archive" },   // Lv.6 Gangneung
+      { lat: 38.2070, lng: 128.5918, weight: 4, source: "timeline" },   // Lv.3 Sokcho
+      { lat: 36.3504, lng: 127.3845, weight: 8, source: "timeline" },   // Lv.5 Daejeon
+      { lat: 35.8714, lng: 128.6014, weight: 4, source: "timeline" },   // Lv.3 Daegu
+      { lat: 35.8562, lng: 129.2247, weight: 2, source: "timeline" },   // Lv.2 Gyeongju
+      { lat: 35.1587, lng: 129.1604, weight: 28, source: "archive" },   // Lv.7 Busan Haeundae
+      { lat: 35.1028, lng: 129.0403, weight: 9, source: "timeline" },   // Lv.5 Busan Station
+      { lat: 33.4996, lng: 126.5312, weight: 32, source: "archive" },   // Lv.7 Jeju
+      { lat: 33.4380, lng: 126.9200, weight: 5, source: "timeline" },   // Lv.4 Seongsan
+      { lat: 37.4844, lng: 130.9057, weight: 1, source: "timeline" }    // Lv.1 Ulleungdo
+    ];
+
+    // Cached demo places (NO raw timestamps)
+    fpPlaceCacheMap = new Map([
+      ["SG_46840", [
+        { place_name: "남악 중앙공원", address_summary: "전라남도 무안군 삼향읍 남악리", rep_lat: 34.8194, rep_lng: 126.4622, source: "cache" },
+        { place_name: "무안읍 전통시장", address_summary: "전라남도 무안군 무안읍 성남리", rep_lat: 34.9904, rep_lng: 126.4816, source: "cache" }
+      ]],
+      ["SG_46110", [
+        { place_name: "목포 해상케이블카", address_summary: "전라남도 목포시 해양대학로", rep_lat: 34.7870, rep_lng: 126.3820, source: "cache" },
+        { place_name: "하당 평화광장", address_summary: "전라남도 목포시 평화로", rep_lat: 34.8080, rep_lng: 126.4280, source: "cache" }
+      ]],
+      ["SG_26350", [
+        { place_name: "해운대 해수욕장", address_summary: "부산광역시 해운대구 우동", rep_lat: 35.1587, rep_lng: 129.1604, source: "cache" }
+      ]],
+      ["SD_46", [
+        { place_name: "남악 중앙공원", address_summary: "전라남도 무안군 삼향읍", rep_lat: 34.8194, rep_lng: 126.4622, source: "cache" },
+        { place_name: "목포 해상케이블카", address_summary: "전라남도 목포시 유달동", rep_lat: 34.7870, rep_lng: 126.3820, source: "cache" }
+      ]],
+      ["SD_50", [
+        { place_name: "성산일출봉", address_summary: "제주특별자치도 서귀포시 성산읍", rep_lat: 33.4380, rep_lng: 126.9200, source: "cache" }
+      ]]
+    ]);
+
+    const mkSvg = (label, sub) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+      `<svg xmlns='http://www.w3.org/2000/svg' width='640' height='420'><rect width='640' height='420' fill='#09090b'/><rect x='22' y='22' width='596' height='376' fill='none' stroke='#2e2e36'/><text x='320' y='204' text-anchor='middle' fill='#f4f4f5' font-family='monospace' font-size='22'>${label}</text><text x='320' y='234' text-anchor='middle' fill='#71717a' font-family='monospace' font-size='13'>${sub}</text></svg>`
     );
-    cachedArchives = [
+
+    fpPublicArchives = [
       {
         id: 9901,
-        title: "[DEMO] 부산 해운대 · 광안리 기록",
-        description: "사진 EXIF GPS에서 추출된 위치가 아카이브 미니 지도 및 FOOTPRINTS 점 지도에 연동된 로컬 데모 게시물입니다.",
+        title: "[DEMO] 무안 남악 · 목포 기록",
+        description: "삼향읍 남악과 목포 해상케이블카를 둘러본 주말 기록입니다.",
+        record_date: "2026-12-14",
+        category: "TRAVEL",
+        location_name: "전남 무안군 삼향읍",
+        image_url: mkSvg("MUAN · NAMAK", "34.8194°N, 126.4622°E"),
+        image_urls: [mkSvg("MUAN · NAMAK", "34.8194°N, 126.4622°E")],
+        lat: 34.9904, lng: 126.4816,
+        locations: [
+          { lat: 34.9904, lng: 126.4816, source: "exif" },
+          { lat: 34.8194, lng: 126.4622, source: "exif" }
+        ]
+      },
+      {
+        id: 9902,
+        title: "[DEMO] 부산 해운대 해변 산책",
+        description: "겨울 바다와 센텀시티 일대 사진 기록입니다.",
         record_date: "2026-12-12",
         category: "TRAVEL",
-        location_name: "부산 해운대",
-        image_url: svgData,
-        image_urls: [svgData],
-        lat: 35.1796,
-        lng: 129.0756,
-        locations: [
-          { lat: 35.1796, lng: 129.0756, taken_at: "2026-12-12T15:20:00", source: "exif", grid_id: grid.snapToLandCell(35.1796, 129.0756) },
-          { lat: 35.1587, lng: 129.1604, taken_at: "2026-12-12T18:45:00", source: "exif", grid_id: grid.snapToLandCell(35.1587, 129.1604) }
-        ]
+        location_name: "부산 해운대구",
+        image_url: mkSvg("BUSAN · HAEUNDAE", "35.1587°N, 129.1604°E"),
+        image_urls: [mkSvg("BUSAN · HAEUNDAE", "35.1587°N, 129.1604°E")],
+        lat: 35.1587, lng: 129.1604,
+        locations: [{ lat: 35.1587, lng: 129.1604, source: "exif" }]
       }
     ];
+    cachedArchives = [...fpPublicArchives];
+    fpDotState.loadedPublic = true;
+    fpDotState.publicTableMissing = false;
   };
 
   window.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => {
-      seedDemoDots();
-      if (demoMode === "admin") {
-        const actions = document.getElementById("fp-admin-header-actions");
-        if (actions) actions.style.display = "flex";
-        const vis = document.getElementById("fp-visibility-badge");
-        if (vis) vis.innerText = "PUBLIC + ADMIN";
-        fpLoaded = true;
-        fpVisits = [{ start_time: "2026-12-12T06:00:00Z", end_time: "2026-12-12T08:00:00Z", visit_date: "2026-12-12", duration_min: 120, place_id: "demo", semantic_type: "Unknown", lat: 35.1796, lng: 129.0756, probability: 0.9 }];
-        fpActivities = [{ start_time: "2026-12-12T03:00:00Z", end_time: "2026-12-12T05:30:00Z", activity_date: "2026-12-12", duration_min: 150, activity_type: "in train", distance_m: 325000, start_lat: 37.5547, start_lng: 126.9707, end_lat: 35.1152, end_lng: 129.0422 }];
-        if (typeof populateFootprintDateControls === "function") populateFootprintDateControls();
-        switchTab("footprints");
-      } else if (demoMode === "archive") {
-        const demoEntry = cachedArchives[0];
-        switchTab("archive");
-        const ensureDemoCard = () => {
-          if (!cachedArchives.some(a => a.id === 9901)) {
-            cachedArchives = [demoEntry, ...cachedArchives];
-          }
-          if (typeof renderArchives === "function") renderArchives();
-        };
-        setTimeout(ensureDemoCard, 450);
-        setTimeout(ensureDemoCard, 1200);
-      } else {
-        switchTab("footprints");
-      }
+      seedDemoV2();
+      switchTab("footprints");
+      populateFootprintRegionSelectors();
+      renderFootprintBreadcrumb();
       updateFootprintDotSummary();
       renderFootprintDotMap();
     }, 150);
