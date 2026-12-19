@@ -9,8 +9,23 @@ let openDailyReviewIds = new Set();
 let openWorkLogIds = new Set();
 let chartInstances = {};
 let trajectoryZoomMode = "all";
+let trajectoryPeriod = "all";
+let trajectorySelectedMonth = "";
+let cachedIntradaySnapshots = [];
+let intradayFetchDate = "";
+let isDemoStockMode = false;
+let demoIntradaySnapshotsBackup = [];
 let lastRenderedPortfolioSnap = null;
 let lastRenderedMaxAbsPct = null;
+
+const STOCK_WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
+const INTRADAY_SESSION_LABELS = {
+  KR_REGULAR: "국내 정규장",
+  US_PRE: "미국 프리마켓",
+  US_REGULAR: "미국 정규장",
+  US_AFTER: "미국 애프터장",
+  EXTENDED: "시간외/연장"
+};
 
 const STOCK_SLOT_LABELS = {
   KR_CLOSE: "17:00 한국장 마감",
@@ -591,7 +606,7 @@ async function loadStockReports() {
     .select("*")
     .order("report_date", { ascending: false })
     .order("updated_at", { ascending: false })
-    .limit(40);
+    .limit(180);
 
   if (error || !data || data.length === 0) {
     cachedStockReports = [];
@@ -620,6 +635,10 @@ async function loadStockReports() {
 
   cachedStockReports = data;
   const today = getTodayKST();
+  if (!trajectorySelectedMonth) {
+    trajectorySelectedMonth = today.slice(0, 7);
+  }
+  await loadTodayIntradaySnapshots(today);
   if (selectEl) {
     selectEl.innerHTML = cachedStockReports.map(r => {
       const slotLabel = STOCK_SLOT_LABELS[r.session_slot] || r.session_slot;
@@ -629,6 +648,33 @@ async function loadStockReports() {
   }
 
   selectStockReport(cachedStockReports[0].report_key);
+}
+
+async function loadTodayIntradaySnapshots(targetDate = null) {
+  const dateStr = targetDate || getTodayKST();
+  if (isDemoStockMode) return cachedIntradaySnapshots;
+  if (!currentUser || currentUser.email !== ADMIN_EMAIL || typeof sb === "undefined" || !sb) {
+    cachedIntradaySnapshots = [];
+    intradayFetchDate = dateStr;
+    return [];
+  }
+  try {
+    const { data, error } = await sb
+      .from("stock_intraday_snapshots")
+      .select("snapshot_date,snapshot_at,snapshot_hm,market_session,total_buy_krw,total_eval_krw,total_pnl_krw,total_return_pct,us_eval_krw,kr_eval_krw,usdkrw")
+      .eq("snapshot_date", dateStr)
+      .order("snapshot_at", { ascending: true });
+    if (error || !Array.isArray(data)) {
+      cachedIntradaySnapshots = [];
+    } else {
+      cachedIntradaySnapshots = data;
+    }
+  } catch (_err) {
+    // 장중 스냅샷 테이블 미생성 시에도 콘솔 오류 없이 조용히 빈 배열 반환
+    cachedIntradaySnapshots = [];
+  }
+  intradayFetchDate = dateStr;
+  return cachedIntradaySnapshots;
 }
 
 const STOCK_SLOT_PRIORITY = {
@@ -1437,61 +1483,759 @@ function setTrajectoryZoomMode(mode) {
   }
 }
 
-function renderPortfolioCharts(snap, maxAbsPct = null) {
-  Object.values(chartInstances).forEach(ch => ch && ch.destroy());
-  chartInstances = {};
+async function setTrajectoryPeriod(period) {
+  const allowed = ["all", "month", "week", "today"];
+  trajectoryPeriod = allowed.includes(period) ? period : "all";
+  const today = getTodayKST();
+  if (trajectoryPeriod === "month" && !trajectorySelectedMonth) {
+    trajectorySelectedMonth = today.slice(0, 7);
+  }
+  if (trajectoryPeriod === "today" && !isDemoStockMode && intradayFetchDate !== today) {
+    await loadTodayIntradaySnapshots(today);
+  }
+  if (lastRenderedPortfolioSnap) {
+    renderTrajectoryChart(lastRenderedPortfolioSnap, lastRenderedMaxAbsPct);
+  }
+}
 
-  lastRenderedPortfolioSnap = snap;
-  lastRenderedMaxAbsPct = maxAbsPct;
+function setTrajectoryMonth(ym) {
+  if (/^\d{4}-\d{2}$/.test(String(ym || ""))) {
+    trajectorySelectedMonth = String(ym);
+  }
+  trajectoryPeriod = "month";
+  if (lastRenderedPortfolioSnap) {
+    renderTrajectoryChart(lastRenderedPortfolioSnap, lastRenderedMaxAbsPct);
+  }
+}
+
+function getKoreanWeekday(dateStr) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ""))) return "";
+  const [y, m, d] = String(dateStr).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return STOCK_WEEKDAYS_KO[dt.getUTCDay()] || "";
+}
+
+function inferFullDateFromLegacy(rawDate, fallbackYear) {
+  const s = String(rawDate || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const mmdd = s.match(/^(\d{2})-(\d{2})$/);
+  if (mmdd) return `${fallbackYear}-${mmdd[1]}-${mmdd[2]}`;
+  return "";
+}
+
+function buildDailyTrajectorySeries(allReports, activeSnap) {
+  const todayStr = getTodayKST();
+  const defaultYear = Number(todayStr.slice(0, 4)) || new Date().getFullYear();
+  const byDate = new Map();
+
+  // 1) 기존 portfolio_snapshot.history(레거시 포함) 적재
+  const legacyHist = Array.isArray(activeSnap && activeSnap.history) ? activeSnap.history : [];
+  legacyHist.forEach(h => {
+    if (!h || h.buy === undefined || h.eval === undefined) return;
+    const fullDate = inferFullDateFromLegacy(h.full_date || h.date, defaultYear);
+    if (!fullDate) return;
+    const buyMan = Number(h.buy);
+    const evalMan = Number(h.eval);
+    if (!Number.isFinite(buyMan) || !Number.isFinite(evalMan)) return;
+    const buyKrw = h.buy_krw !== undefined ? Number(h.buy_krw) : Math.round(buyMan * 10000);
+    const evalKrw = h.eval_krw !== undefined ? Number(h.eval_krw) : Math.round(evalMan * 10000);
+    const pnlKrw = evalKrw - buyKrw;
+    const returnPct = buyKrw > 0 ? Number(((pnlKrw / buyKrw) * 100).toFixed(2)) : 0;
+    byDate.set(fullDate, {
+      fullDate,
+      mmdd: fullDate.slice(5, 10),
+      buy: buyMan,
+      eval: evalMan,
+      buyKrw,
+      evalKrw,
+      pnlKrw,
+      returnPct,
+      sessionSlot: "",
+      priority: -1,
+      updatedAt: ""
+    });
+  });
+
+  // 2) stock_reports 전체에서 일자별 대표 스냅샷(마감 우선) 병합
+  (Array.isArray(allReports) ? allReports : []).forEach(rep => {
+    if (!rep || !rep.portfolio_snapshot || typeof rep.portfolio_snapshot !== "object") return;
+    const fullDate = String(rep.report_date || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fullDate)) return;
+    const sn = rep.portfolio_snapshot;
+    const buyKrw = Number(sn.total_buy_krw || 0);
+    const evalKrw = Number(sn.total_eval_krw || 0);
+    if (buyKrw <= 0 && evalKrw <= 0) return;
+
+    const prio = STOCK_SLOT_PRIORITY[String(rep.session_slot || "").toUpperCase()] || 0;
+    const upd = String(rep.updated_at || "");
+    const existing = byDate.get(fullDate);
+    if (existing && (existing.priority > prio || (existing.priority === prio && existing.updatedAt > upd))) {
+      return;
+    }
+
+    const pnlKrw = sn.total_pnl_krw !== undefined ? Number(sn.total_pnl_krw) : (evalKrw - buyKrw);
+    const returnPct = sn.total_return_pct !== undefined
+      ? Number(sn.total_return_pct)
+      : (buyKrw > 0 ? Number(((pnlKrw / buyKrw) * 100).toFixed(2)) : 0);
+
+    byDate.set(fullDate, {
+      fullDate,
+      mmdd: fullDate.slice(5, 10),
+      buy: Number((buyKrw / 10000).toFixed(2)),
+      eval: Number((evalKrw / 10000).toFixed(2)),
+      buyKrw: Math.round(buyKrw),
+      evalKrw: Math.round(evalKrw),
+      pnlKrw: Math.round(pnlKrw),
+      returnPct,
+      sessionSlot: String(rep.session_slot || ""),
+      priority: prio,
+      updatedAt: upd
+    });
+  });
+
+  return Array.from(byDate.values()).sort((a, b) => a.fullDate.localeCompare(b.fullDate));
+}
+
+function populateTrajectoryMonthSelect(dailySeries) {
+  const sel = document.getElementById("traj-month-select");
+  if (!sel) return;
+  const todayMonth = getTodayKST().slice(0, 7);
+  const monthSet = new Set([todayMonth]);
+  dailySeries.forEach(d => {
+    if (d.fullDate && d.fullDate.length >= 7) {
+      monthSet.add(d.fullDate.slice(0, 7));
+    }
+  });
+  const monthsDesc = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+  if (!trajectorySelectedMonth || !monthSet.has(trajectorySelectedMonth)) {
+    trajectorySelectedMonth = monthsDesc[0] || todayMonth;
+  }
+  const prevVal = sel.value;
+  sel.innerHTML = monthsDesc.map(m => {
+    const label = m === todayMonth ? `${m} (이번 달)` : m;
+    return `<option value="${escapeHtml(m)}">${escapeHtml(label)}</option>`;
+  }).join("");
+  if (sel.value !== trajectorySelectedMonth && monthsDesc.includes(trajectorySelectedMonth)) {
+    sel.value = trajectorySelectedMonth;
+  } else if (prevVal && monthsDesc.includes(prevVal) && !trajectorySelectedMonth) {
+    sel.value = prevVal;
+  }
+}
+
+function formatSignedMan(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return "-";
+  const rounded = Math.round(num);
+  return `${rounded > 0 ? "+" : ""}${rounded.toLocaleString("ko-KR")}만원`;
+}
+
+function computeTightYBounds(vals, evalOnlyMode, minSpan = 20, padRatio = 0.12, step = 5) {
+  const clean = vals.filter(v => Number.isFinite(v));
+  if (clean.length === 0) return { yMin: undefined, yMax: undefined };
+  const rawMin = Math.min(...clean);
+  const rawMax = Math.max(...clean);
+  const span = Math.max(rawMax - rawMin, minSpan);
+  const pad = Math.max(span * padRatio, evalOnlyMode ? 3 : 5);
+  return {
+    yMin: Math.floor((rawMin - pad) / step) * step,
+    yMax: Math.ceil((rawMax + pad) / step) * step
+  };
+}
+
+function renderTrajectorySummary(items) {
+  const stripEl = document.getElementById("traj-period-summary");
+  if (!stripEl) return;
+  if (!items || items.length === 0) {
+    stripEl.style.display = "none";
+    stripEl.innerHTML = "";
+    return;
+  }
+  stripEl.style.display = "flex";
+  stripEl.innerHTML = items.map(it =>
+    `<div class="traj-stat-item"><span class="traj-stat-k">${escapeHtml(it.k)}</span><span class="traj-stat-v ${it.cls || ""}">${escapeHtml(it.v)}</span></div>`
+  ).join("");
+}
+
+function setTrajectoryEmptyState(visible, title = "", sub = "", meta = "") {
+  const canvas = document.getElementById("chart-trajectory");
+  const emptyEl = document.getElementById("traj-empty-state");
+  if (canvas) canvas.style.display = visible ? "none" : "block";
+  if (!emptyEl) return;
+  if (!visible) {
+    emptyEl.style.display = "none";
+    emptyEl.innerHTML = "";
+    return;
+  }
+  emptyEl.style.display = "flex";
+  emptyEl.innerHTML = `
+    <div class="traj-empty-title">${escapeHtml(title)}</div>
+    <div class="traj-empty-sub">${escapeHtml(sub)}</div>
+    ${meta ? `<div class="traj-empty-meta">${escapeHtml(meta)}</div>` : ""}
+  `;
+}
+
+function buildEvalFillGradient(ctx) {
+  const chart = ctx.chart;
+  const { ctx: c, chartArea } = chart;
+  if (!chartArea) return "rgba(255, 255, 255, 0.12)";
+  const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+  g.addColorStop(0, "rgba(255, 255, 255, 0.22)");
+  g.addColorStop(1, "rgba(255, 255, 255, 0.01)");
+  return g;
+}
+
+function renderTrajectoryChart(snap, maxAbsPct = null) {
+  if (chartInstances.trajectory) {
+    chartInstances.trajectory.destroy();
+    delete chartInstances.trajectory;
+  }
+
+  const dailySeries = buildDailyTrajectorySeries(cachedStockReports, snap);
+  populateTrajectoryMonthSelect(dailySeries);
+
+  const btnPeriodMap = {
+    all: document.getElementById("btn-traj-period-all"),
+    month: document.getElementById("btn-traj-period-month"),
+    week: document.getElementById("btn-traj-period-week"),
+    today: document.getElementById("btn-traj-period-today")
+  };
+  Object.entries(btnPeriodMap).forEach(([key, el]) => {
+    if (el) el.classList.toggle("active", trajectoryPeriod === key);
+  });
+
+  const monthSel = document.getElementById("traj-month-select");
+  if (monthSel) {
+    monthSel.style.display = trajectoryPeriod === "month" ? "inline-block" : "none";
+  }
+
+  const periodGroup = document.getElementById("traj-period-group");
+  if (periodGroup) {
+    periodGroup.classList.toggle("is-solo", trajectoryPeriod === "today");
+  }
+  const zoomGroup = document.getElementById("traj-zoom-group");
+  if (zoomGroup) {
+    zoomGroup.style.display = trajectoryPeriod === "today" ? "none" : "flex";
+  }
 
   const btnAll = document.getElementById("btn-traj-all");
   const btnEval = document.getElementById("btn-traj-eval");
   if (btnAll) btnAll.classList.toggle("active", trajectoryZoomMode === "all");
   if (btnEval) btnEval.classList.toggle("active", trajectoryZoomMode === "eval");
 
-  const history = snap.history || [];
-  const holdings = snap.holdings || [];
-  const scaleMax = (maxAbsPct && maxAbsPct > 0) ? maxAbsPct : computePortfolioMaxAbsPct(snap);
-
+  const titleEl = document.getElementById("traj-chart-title");
   const commonGrid = { color: "#1d1d1f" };
   const commonTicks = { color: "#9ca3af", font: { size: 11 } };
-  const monochromePalette = [
-    "#f4f4f5", "#d4d4d8", "#a1a1aa", "#71717a",
-    "#52525b", "#3f3f46", "#2c2c30", "#1f1f23"
-  ];
-
-  const buySeries = history.map(h => Number(h.buy));
-  const evalSeries = history.map(h => Number(h.eval));
   const evalOnlyMode = trajectoryZoomMode === "eval";
-  const activeVals = (evalOnlyMode ? evalSeries : buySeries.concat(evalSeries)).filter(v => Number.isFinite(v));
+  const scaleMax = (maxAbsPct && maxAbsPct > 0) ? maxAbsPct : computePortfolioMaxAbsPct(snap);
+  const canvasEl = document.getElementById("chart-trajectory");
+  if (!canvasEl) return;
 
-  let yMin;
-  let yMax;
-  if (activeVals.length > 0) {
-    const rawMin = Math.min(...activeVals);
-    const rawMax = Math.max(...activeVals);
-    if (evalOnlyMode) {
-      const span = Math.max(rawMax - rawMin, 20);
-      const pad = Math.max(Math.round(span * 0.14), 6);
-      yMin = Math.floor((rawMin - pad) / 5) * 5;
-      yMax = Math.ceil((rawMax + pad) / 5) * 5;
-    } else {
-      const span = Math.max(rawMax - rawMin, 40);
-      const pad = Math.max(Math.round(span * 0.08), 10);
-      yMin = Math.floor((rawMin - pad) / 10) * 10;
-      yMax = Math.ceil((rawMax + pad) / 10) * 10;
+  // ---------------------------------------------------------
+  // MODE 4: 오늘 장 (INTRADAY HH:MM)
+  // ---------------------------------------------------------
+  if (trajectoryPeriod === "today") {
+    const todayStr = getTodayKST();
+    const wd = getKoreanWeekday(todayStr);
+    if (titleEl) titleEl.innerText = `TODAY INTRADAY TRAJECTORY (${todayStr} ${wd} · 장중 HH:MM)`;
+
+    const rows = Array.isArray(cachedIntradaySnapshots) ? cachedIntradaySnapshots : [];
+    if (rows.length === 0) {
+      const isWeekend = wd === "토" || wd === "일";
+      renderTrajectorySummary([]);
+      setTrajectoryEmptyState(
+        true,
+        isWeekend ? "주말 휴장일 — 오늘 장 스냅샷이 없습니다" : "아직 수집된 오늘 장 스냅샷이 없습니다",
+        isWeekend
+          ? "토·일요일은 국내 정규장 및 미국 정규장 휴장 구간입니다. [이번 주] 또는 [이번 달] 탭에서 최근 흐름을 확인하세요."
+          : "장 시작 전이거나 키움 장중 수집기(--intraday)가 아직 실행되지 않았습니다. 첫 스냅샷 적재 후 시간대별(HH:MM) 추이가 자동 표시됩니다.",
+        `DATE : ${todayStr} (${wd}) · SOURCE : stock_intraday_snapshots`
+      );
+      return;
     }
+
+    setTrajectoryEmptyState(false);
+    const labels = rows.map(r => String(r.snapshot_hm || "").slice(0, 5) || String(r.snapshot_at || "").slice(11, 16));
+    const evalSeries = rows.map(r => Number((Number(r.total_eval_krw || 0) / 10000).toFixed(2)));
+    const buySeries = rows.map(r => Number((Number(r.total_buy_krw || 0) / 10000).toFixed(2)));
+    const openEval = evalSeries[0];
+    const openLine = rows.map(() => openEval);
+
+    const lastRow = rows[rows.length - 1];
+    const firstRow = rows[0];
+    const intraDeltaMan = evalSeries[evalSeries.length - 1] - openEval;
+    const intraDeltaPp = Number(lastRow.total_return_pct || 0) - Number(firstRow.total_return_pct || 0);
+    let hiIdx = 0;
+    let loIdx = 0;
+    evalSeries.forEach((v, idx) => {
+      if (v > evalSeries[hiIdx]) hiIdx = idx;
+      if (v < evalSeries[loIdx]) loIdx = idx;
+    });
+
+    renderTrajectorySummary([
+      { k: "시초 → 현재", v: `${formatSignedMan(intraDeltaMan)} (${intraDeltaPp > 0 ? "+" : ""}${intraDeltaPp.toFixed(2)}%p)`, cls: getKrChangeClass(intraDeltaMan) },
+      { k: "장중 고점", v: `${Math.round(evalSeries[hiIdx]).toLocaleString("ko-KR")}만 (${labels[hiIdx]})` },
+      { k: "장중 저점", v: `${Math.round(evalSeries[loIdx]).toLocaleString("ko-KR")}만 (${labels[loIdx]})` },
+      { k: "스냅샷", v: `${rows.length}건 · 최신 ${labels[labels.length - 1]} KST` }
+    ]);
+
+    const bounds = computeTightYBounds(evalSeries.concat(openLine), true, 12, 0.22, 2);
+    chartInstances.trajectory = new Chart(canvasEl, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "시초 평가 기준선 (만원)",
+            data: openLine,
+            borderColor: "#52525b",
+            borderDash: [3, 4],
+            borderWidth: 1.3,
+            pointRadius: 0,
+            fill: false,
+            tension: 0
+          },
+          {
+            label: "매입원금 기준선 (만원)",
+            data: buySeries,
+            borderColor: "#7a7a82",
+            borderDash: [6, 5],
+            borderWidth: 1.2,
+            pointRadius: 0,
+            hidden: evalSeries.length > 0 && Math.abs(evalSeries[0] - buySeries[0]) > Math.max(80, buySeries[0] * 0.08),
+            fill: false,
+            tension: 0
+          },
+          {
+            label: "장중 평가금액 (만원)",
+            data: evalSeries,
+            borderColor: "#ffffff",
+            backgroundColor: buildEvalFillGradient,
+            borderWidth: 2.4,
+            pointRadius: rows.length <= 24 ? 3 : 1.5,
+            pointHoverRadius: 5,
+            pointBackgroundColor: "#ffffff",
+            pointBorderColor: "#000000",
+            pointBorderWidth: 1,
+            fill: true,
+            tension: 0.14
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { labels: { color: "#c4c4cc", font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              title(items) {
+                if (!items || !items.length) return "";
+                const r = rows[items[0].dataIndex];
+                const sess = INTRADAY_SESSION_LABELS[r.market_session] || r.market_session || "";
+                return `${labels[items[0].dataIndex]} KST${sess ? ` · ${sess}` : ""}`;
+              },
+              label(ctx) {
+                if (ctx.datasetIndex === 0) return `시초 기준: ${Math.round(Number(ctx.parsed.y)).toLocaleString("ko-KR")}만원`;
+                if (ctx.datasetIndex === 1) return `매입원금: ${Math.round(Number(ctx.parsed.y)).toLocaleString("ko-KR")}만원`;
+                const r = rows[ctx.dataIndex];
+                return `평가금액: ${Number(r.total_eval_krw || 0).toLocaleString("ko-KR")}원`;
+              },
+              afterBody(items) {
+                if (!items || !items.length) return "";
+                const r = rows[items[0].dataIndex];
+                const diffOpen = Math.round(Number(r.total_eval_krw || 0) - Number(firstRow.total_eval_krw || 0));
+                const pnl = Math.round(Number(r.total_pnl_krw !== undefined ? r.total_pnl_krw : (Number(r.total_eval_krw || 0) - Number(r.total_buy_krw || 0))));
+                const ret = Number(r.total_return_pct || 0);
+                const lines = [
+                  `시초 대비: ${formatSignedKrw(diffOpen)}`,
+                  `매입 대비: ${formatSignedKrw(pnl)} (${ret > 0 ? "+" : ""}${ret.toFixed(2)}%)`
+                ];
+                if (r.usdkrw) lines.push(`환율(USD/KRW): ${Number(r.usdkrw).toLocaleString("ko-KR")}원`);
+                return lines;
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: commonGrid,
+            ticks: { color: "#9ca3af", font: { size: 11 }, autoSkip: true, maxTicksLimit: 10 }
+          },
+          y: {
+            beginAtZero: false,
+            min: bounds.yMin,
+            max: bounds.yMax,
+            grid: commonGrid,
+            ticks: {
+              color: "#9ca3af",
+              font: { size: 11 },
+              maxTicksLimit: 8,
+              callback: v => `${Number(v).toLocaleString("ko-KR")}만`
+            }
+          }
+        }
+      }
+    });
+    return;
   }
 
-  const evalFillGradient = (ctx) => {
-    const chart = ctx.chart;
-    const { ctx: c, chartArea } = chart;
-    if (!chartArea) return "rgba(255, 255, 255, 0.12)";
-    const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-    g.addColorStop(0, "rgba(255, 255, 255, 0.22)");
-    g.addColorStop(1, "rgba(255, 255, 255, 0.01)");
-    return g;
-  };
+  // ---------------------------------------------------------
+  // MODE 2: 이번 달 (MONTH YYYY-MM — EVAL LINE + DAILY DELTA BARS)
+  // ---------------------------------------------------------
+  if (trajectoryPeriod === "month") {
+    const targetYm = trajectorySelectedMonth || getTodayKST().slice(0, 7);
+    if (titleEl) titleEl.innerText = `MONTHLY PERFORMANCE (${targetYm} · 월간 추이 & 일별 변동)`;
+
+    const monthRows = dailySeries.filter(d => d.fullDate.startsWith(targetYm));
+    if (monthRows.length === 0) {
+      renderTrajectorySummary([]);
+      setTrajectoryEmptyState(
+        true,
+        `${targetYm} 월간 스냅샷이 없습니다`,
+        "다른 월을 상단 드롭다운에서 선택하거나 [전체] 기간으로 전환해 누적 추이를 확인하세요.",
+        `FILTER : ${targetYm}`
+      );
+      return;
+    }
+
+    setTrajectoryEmptyState(false);
+    const first = monthRows[0];
+    const last = monthRows[monthRows.length - 1];
+    const firstOverallIdx = dailySeries.findIndex(d => d.fullDate === first.fullDate);
+    const deltasMan = monthRows.map((d, i) => {
+      if (i > 0) return Number((d.eval - monthRows[i - 1].eval).toFixed(2));
+      if (firstOverallIdx > 0) return Number((d.eval - dailySeries[firstOverallIdx - 1].eval).toFixed(2));
+      return 0;
+    });
+
+    const evalSeries = monthRows.map(d => d.eval);
+    const buySeries = monthRows.map(d => d.buy);
+    const monthEvalDelta = last.eval - first.eval;
+    const monthRetDeltaPp = last.returnPct - first.returnPct;
+    const barColors = deltasMan.map(v => getRelativePctBarColors(v, Math.max(...deltasMan.map(Math.abs), 10)));
+    const yVals = evalOnlyMode ? evalSeries : buySeries.concat(evalSeries);
+    const bounds = computeTightYBounds(yVals, evalOnlyMode, evalOnlyMode ? 15 : 30, evalOnlyMode ? 0.16 : 0.1, 5);
+
+    const maxAbsDelta = Math.max(...deltasMan.map(Math.abs), 10);
+    renderTrajectorySummary([
+      { k: "조회 월", v: `${targetYm} (${monthRows.length}일)` },
+      { k: "월간 평가 변동", v: formatSignedMan(monthEvalDelta), cls: getKrChangeClass(monthEvalDelta) },
+      { k: "월간 수익률", v: `${monthRetDeltaPp > 0 ? "+" : ""}${monthRetDeltaPp.toFixed(2)}%p`, cls: getKrChangeClass(monthRetDeltaPp) },
+      { k: "월중 고 / 저", v: `${Math.round(Math.max(...evalSeries)).toLocaleString("ko-KR")} / ${Math.round(Math.min(...evalSeries)).toLocaleString("ko-KR")}만` }
+    ]);
+
+    const datasets = [
+      {
+        type: "bar",
+        label: "일별 평가 변동 (만원)",
+        data: deltasMan,
+        yAxisID: "yDelta",
+        backgroundColor: barColors.map(c => c.bg),
+        borderColor: barColors.map(c => c.border),
+        borderWidth: 1,
+        barPercentage: 0.62,
+        categoryPercentage: 0.72,
+        order: 3
+      }
+    ];
+    if (!evalOnlyMode) {
+      datasets.push({
+        type: "line",
+        label: "총 매입원금 (만원)",
+        data: buySeries,
+        yAxisID: "y",
+        borderColor: "#7a7a82",
+        borderDash: [5, 5],
+        borderWidth: 1.6,
+        pointRadius: monthRows.length <= 22 ? 2.5 : 0,
+        tension: 0.18,
+        order: 2
+      });
+    }
+    datasets.push({
+      type: "line",
+      label: "총 평가금액 (만원)",
+      data: evalSeries,
+      yAxisID: "y",
+      borderColor: "#ffffff",
+      backgroundColor: buildEvalFillGradient,
+      borderWidth: 2.5,
+      pointRadius: monthRows.length <= 22 ? 3.5 : 2,
+      pointHoverRadius: 5.5,
+      pointBackgroundColor: "#ffffff",
+      pointBorderColor: "#000000",
+      pointBorderWidth: 1,
+      fill: evalOnlyMode,
+      tension: 0.2,
+      order: 1
+    });
+
+    chartInstances.trajectory = new Chart(canvasEl, {
+      data: {
+        labels: monthRows.map(d => d.mmdd.replace("-", "/")),
+        datasets
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { labels: { color: "#c4c4cc", font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              title(items) {
+                if (!items || !items.length) return "";
+                const row = monthRows[items[0].dataIndex];
+                return `${row.fullDate} (${getKoreanWeekday(row.fullDate)})`;
+              },
+              label(ctx) {
+                const v = Number(ctx.parsed.y);
+                if (!Number.isFinite(v)) return "";
+                if (ctx.dataset.yAxisID === "yDelta") {
+                  return `${ctx.dataset.label}: ${formatSignedMan(v)}`;
+                }
+                return `${ctx.dataset.label}: ${Math.round(v).toLocaleString("ko-KR")}만원`;
+              },
+              afterBody(items) {
+                if (!items || !items.length) return "";
+                const row = monthRows[items[0].dataIndex];
+                const pnlMan = Math.round(row.pnlKrw / 10000);
+                return `누적 손익: ${pnlMan > 0 ? "+" : ""}${pnlMan.toLocaleString("ko-KR")}만원 (${row.returnPct > 0 ? "+" : ""}${row.returnPct.toFixed(2)}%)`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: commonGrid,
+            ticks: { color: "#9ca3af", font: { size: 11 }, autoSkip: true, maxTicksLimit: 12 }
+          },
+          y: {
+            position: "left",
+            beginAtZero: false,
+            min: bounds.yMin,
+            max: bounds.yMax,
+            grid: commonGrid,
+            ticks: {
+              color: "#9ca3af",
+              font: { size: 11 },
+              maxTicksLimit: 7,
+              callback: v => `${Number(v).toLocaleString("ko-KR")}만`
+            }
+          },
+          yDelta: {
+            position: "right",
+            suggestedMin: -Math.ceil(maxAbsDelta * 2.2),
+            suggestedMax: Math.ceil(maxAbsDelta * 2.2),
+            grid: { drawOnChartArea: false },
+            ticks: {
+              color: "#71717a",
+              font: { size: 10 },
+              maxTicksLimit: 5,
+              callback: v => `${v > 0 ? "+" : ""}${Math.round(v)}만`
+            }
+          }
+        }
+      }
+    });
+    return;
+  }
+
+  // ---------------------------------------------------------
+  // MODE 3: 이번 주 (WEEK — LAST 7 TRADING DAYS + DAILY DELTA)
+  // ---------------------------------------------------------
+  if (trajectoryPeriod === "week") {
+    if (titleEl) titleEl.innerText = "WEEKLY DETAIL TRAJECTORY (최근 1주 거래일 · 등락폭 강조)";
+    const weekRows = dailySeries.slice(-7);
+    if (weekRows.length === 0) {
+      renderTrajectorySummary([]);
+      setTrajectoryEmptyState(true, "최근 1주 데이터가 없습니다", "주식 리포트 스냅샷이 적재되면 최근 5~7거래일 추이가 표시됩니다.");
+      return;
+    }
+
+    setTrajectoryEmptyState(false);
+    const first = weekRows[0];
+    const last = weekRows[weekRows.length - 1];
+    const firstIdx = dailySeries.findIndex(d => d.fullDate === first.fullDate);
+    const deltasMan = weekRows.map((d, i) => {
+      if (i > 0) return Number((d.eval - weekRows[i - 1].eval).toFixed(2));
+      if (firstIdx > 0) return Number((d.eval - dailySeries[firstIdx - 1].eval).toFixed(2));
+      return 0;
+    });
+    const deltasPp = weekRows.map((d, i) => {
+      if (i > 0) return Number((d.returnPct - weekRows[i - 1].returnPct).toFixed(2));
+      if (firstIdx > 0) return Number((d.returnPct - dailySeries[firstIdx - 1].returnPct).toFixed(2));
+      return 0;
+    });
+
+    const evalSeries = weekRows.map(d => d.eval);
+    const buySeries = weekRows.map(d => d.buy);
+    const wkEvalDelta = last.eval - first.eval;
+    const wkRetDelta = last.returnPct - first.returnPct;
+    let bestIdx = 0;
+    let worstIdx = 0;
+    deltasMan.forEach((v, i) => {
+      if (v > deltasMan[bestIdx]) bestIdx = i;
+      if (v < deltasMan[worstIdx]) worstIdx = i;
+    });
+
+    renderTrajectorySummary([
+      { k: `최근 ${weekRows.length}거래일 변동`, v: formatSignedMan(wkEvalDelta), cls: getKrChangeClass(wkEvalDelta) },
+      { k: "주간 수익률 변화", v: `${wkRetDelta > 0 ? "+" : ""}${wkRetDelta.toFixed(2)}%p`, cls: getKrChangeClass(wkRetDelta) },
+      { k: "최대 상승일", v: `${weekRows[bestIdx].mmdd.replace("-", "/")} (${formatSignedMan(deltasMan[bestIdx])})`, cls: getKrChangeClass(deltasMan[bestIdx]) },
+      { k: "최대 하락일", v: `${weekRows[worstIdx].mmdd.replace("-", "/")} (${formatSignedMan(deltasMan[worstIdx])})`, cls: getKrChangeClass(deltasMan[worstIdx]) }
+    ]);
+
+    const barColors = deltasMan.map(v => getRelativePctBarColors(v, Math.max(...deltasMan.map(Math.abs), 8)));
+    const yVals = evalOnlyMode ? evalSeries : buySeries.concat(evalSeries);
+    const bounds = computeTightYBounds(yVals, evalOnlyMode, evalOnlyMode ? 12 : 25, 0.16, 4);
+    const maxAbsDelta = Math.max(...deltasMan.map(Math.abs), 8);
+
+    const datasets = [
+      {
+        type: "bar",
+        label: "전일비 등락 (만원)",
+        data: deltasMan,
+        yAxisID: "yDelta",
+        backgroundColor: barColors.map(c => c.bg),
+        borderColor: barColors.map(c => c.border),
+        borderWidth: 1,
+        barPercentage: 0.48,
+        order: 3
+      }
+    ];
+    if (!evalOnlyMode) {
+      datasets.push({
+        type: "line",
+        label: "총 매입원금 (만원)",
+        data: buySeries,
+        yAxisID: "y",
+        borderColor: "#7a7a82",
+        borderDash: [5, 5],
+        borderWidth: 1.6,
+        pointRadius: 3.5,
+        pointBackgroundColor: "#7a7a82",
+        tension: 0.12,
+        order: 2
+      });
+    }
+    datasets.push({
+      type: "line",
+      label: "총 평가금액 (만원)",
+      data: evalSeries,
+      yAxisID: "y",
+      borderColor: "#ffffff",
+      backgroundColor: buildEvalFillGradient,
+      borderWidth: 2.8,
+      pointRadius: 5,
+      pointHoverRadius: 7,
+      pointBackgroundColor: "#000000",
+      pointBorderColor: "#ffffff",
+      pointBorderWidth: 2,
+      fill: evalOnlyMode,
+      tension: 0.18,
+      order: 1
+    });
+
+    chartInstances.trajectory = new Chart(canvasEl, {
+      data: {
+        labels: weekRows.map(d => `${d.mmdd.replace("-", "/")} (${getKoreanWeekday(d.fullDate)})`),
+        datasets
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { labels: { color: "#c4c4cc", font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              title(items) {
+                if (!items || !items.length) return "";
+                const row = weekRows[items[0].dataIndex];
+                return `${row.fullDate} (${getKoreanWeekday(row.fullDate)})`;
+              },
+              label(ctx) {
+                const idx = ctx.dataIndex;
+                if (ctx.dataset.yAxisID === "yDelta") {
+                  const pp = deltasPp[idx];
+                  return `전일비: ${formatSignedMan(deltasMan[idx])} (${pp > 0 ? "+" : ""}${pp.toFixed(2)}%p)`;
+                }
+                return `${ctx.dataset.label}: ${Math.round(Number(ctx.parsed.y)).toLocaleString("ko-KR")}만원`;
+              },
+              afterBody(items) {
+                if (!items || !items.length) return "";
+                const row = weekRows[items[0].dataIndex];
+                const pnlMan = Math.round(row.pnlKrw / 10000);
+                return `매입 대비 손익: ${pnlMan > 0 ? "+" : ""}${pnlMan.toLocaleString("ko-KR")}만원 (${row.returnPct > 0 ? "+" : ""}${row.returnPct.toFixed(2)}%)`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: { grid: commonGrid, ticks: { color: "#e4e4e7", font: { size: 11 } } },
+          y: {
+            position: "left",
+            beginAtZero: false,
+            min: bounds.yMin,
+            max: bounds.yMax,
+            grid: commonGrid,
+            ticks: {
+              color: "#9ca3af",
+              font: { size: 11 },
+              maxTicksLimit: 7,
+              callback: v => `${Number(v).toLocaleString("ko-KR")}만`
+            }
+          },
+          yDelta: {
+            position: "right",
+            suggestedMin: -Math.ceil(maxAbsDelta * 2.0),
+            suggestedMax: Math.ceil(maxAbsDelta * 2.0),
+            grid: { drawOnChartArea: false },
+            ticks: {
+              color: "#71717a",
+              font: { size: 10 },
+              maxTicksLimit: 5,
+              callback: v => `${v > 0 ? "+" : ""}${Math.round(v)}만`
+            }
+          }
+        }
+      }
+    });
+    return;
+  }
+
+  // ---------------------------------------------------------
+  // MODE 1: 전체 (ALL — LONG-TERM AUTO-THINNED TRAJECTORY)
+  // ---------------------------------------------------------
+  if (titleEl) titleEl.innerText = "PORTFOLIO VALUE TRAJECTORY (전체 누적 · 매입원금 VS 평가금액)";
+  if (dailySeries.length === 0) {
+    renderTrajectorySummary([]);
+    setTrajectoryEmptyState(true, "누적 추이 데이터가 없습니다", "첫 주식 리포트 스냅샷이 저장되면 전체 흐름이 표시됩니다.");
+    return;
+  }
+
+  setTrajectoryEmptyState(false);
+  const buySeries = dailySeries.map(d => d.buy);
+  const evalSeries = dailySeries.map(d => d.eval);
+  const activeVals = evalOnlyMode ? evalSeries : buySeries.concat(evalSeries);
+  const bounds = computeTightYBounds(activeVals, evalOnlyMode, evalOnlyMode ? 20 : 40, evalOnlyMode ? 0.14 : 0.08, evalOnlyMode ? 5 : 10);
+
+  const first = dailySeries[0];
+  const last = dailySeries[dailySeries.length - 1];
+  const totalEvalChange = last.eval - first.eval;
+  const pointRad = dailySeries.length <= 20 ? 3.5 : (dailySeries.length <= 45 ? 2 : 0);
+  const allLabels = dailySeries.map(d =>
+    dailySeries.length > 60 ? d.fullDate.slice(0, 7) : `${d.fullDate.slice(2, 4)}.${d.fullDate.slice(5, 7)}.${d.fullDate.slice(8, 10)}`
+  );
+
+  renderTrajectorySummary([
+    { k: "기간", v: `${first.fullDate} ~ ${last.fullDate} (${dailySeries.length}일)` },
+    { k: "기간 평가 변동", v: formatSignedMan(totalEvalChange), cls: getKrChangeClass(totalEvalChange) },
+    { k: "누적 손익", v: `${formatSignedMan(last.pnlKrw / 10000)} (${last.returnPct > 0 ? "+" : ""}${last.returnPct.toFixed(2)}%)`, cls: getKrChangeClass(last.pnlKrw) },
+    { k: "고 / 저", v: `${Math.round(Math.max(...evalSeries)).toLocaleString("ko-KR")} / ${Math.round(Math.min(...evalSeries)).toLocaleString("ko-KR")}만` }
+  ]);
 
   const trajDatasets = [];
   if (!evalOnlyMode) {
@@ -1501,7 +2245,7 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
       borderColor: "#7a7a82",
       borderDash: [5, 5],
       borderWidth: 1.8,
-      pointRadius: 3,
+      pointRadius: pointRad,
       pointHoverRadius: 5,
       pointBackgroundColor: "#7a7a82",
       tension: 0.22
@@ -1511,23 +2255,20 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
     label: "총 평가금액 (만원)",
     data: evalSeries,
     borderColor: "#ffffff",
-    backgroundColor: evalFillGradient,
-    borderWidth: 2.6,
-    pointRadius: 4,
+    backgroundColor: buildEvalFillGradient,
+    borderWidth: 2.5,
+    pointRadius: pointRad,
     pointHoverRadius: 6,
     pointBackgroundColor: "#ffffff",
     pointBorderColor: "#000000",
     pointBorderWidth: 1,
     fill: true,
-    tension: 0.25
+    tension: 0.24
   });
 
-  chartInstances.trajectory = new Chart(document.getElementById("chart-trajectory"), {
+  chartInstances.trajectory = new Chart(canvasEl, {
     type: "line",
-    data: {
-      labels: history.map(h => h.date),
-      datasets: trajDatasets
-    },
+    data: { labels: allLabels, datasets: trajDatasets },
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -1536,29 +2277,34 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
         legend: { labels: { color: "#c4c4cc", font: { size: 11 } } },
         tooltip: {
           callbacks: {
+            title(items) {
+              if (!items || !items.length) return "";
+              const row = dailySeries[items[0].dataIndex];
+              return `${row.fullDate} (${getKoreanWeekday(row.fullDate)})`;
+            },
             label(ctx) {
               const val = Number(ctx.parsed.y);
               if (!Number.isFinite(val)) return "";
               return `${ctx.dataset.label}: ${Math.round(val).toLocaleString("ko-KR")}만원`;
             },
             afterBody(items) {
-              if (!items || items.length === 0) return "";
-              const idx = items[0].dataIndex;
-              const row = history[idx];
-              if (!row || row.buy === undefined || row.eval === undefined) return "";
-              const diff = Math.round(Number(row.eval) - Number(row.buy));
-              if (!Number.isFinite(diff)) return "";
-              return `평가손익: ${diff > 0 ? "+" : ""}${diff.toLocaleString("ko-KR")}만원`;
+              if (!items || !items.length) return "";
+              const row = dailySeries[items[0].dataIndex];
+              const diff = Math.round(row.eval - row.buy);
+              return `평가손익: ${diff > 0 ? "+" : ""}${diff.toLocaleString("ko-KR")}만원 (${row.returnPct > 0 ? "+" : ""}${row.returnPct.toFixed(2)}%)`;
             }
           }
         }
       },
       scales: {
-        x: { grid: commonGrid, ticks: commonTicks },
+        x: {
+          grid: commonGrid,
+          ticks: { color: "#9ca3af", font: { size: 11 }, autoSkip: true, maxTicksLimit: 9 }
+        },
         y: {
           beginAtZero: false,
-          min: yMin,
-          max: yMax,
+          min: bounds.yMin,
+          max: bounds.yMax,
           grid: commonGrid,
           ticks: {
             color: "#9ca3af",
@@ -1570,6 +2316,26 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
       }
     }
   });
+}
+
+function renderPortfolioCharts(snap, maxAbsPct = null) {
+  Object.values(chartInstances).forEach(ch => ch && ch.destroy());
+  chartInstances = {};
+
+  lastRenderedPortfolioSnap = snap;
+  lastRenderedMaxAbsPct = maxAbsPct;
+
+  renderTrajectoryChart(snap, maxAbsPct);
+
+  const holdings = snap.holdings || [];
+  const scaleMax = (maxAbsPct && maxAbsPct > 0) ? maxAbsPct : computePortfolioMaxAbsPct(snap);
+
+  const commonGrid = { color: "#1d1d1f" };
+  const commonTicks = { color: "#9ca3af", font: { size: 11 } };
+  const monochromePalette = [
+    "#f4f4f5", "#d4d4d8", "#a1a1aa", "#71717a",
+    "#52525b", "#3f3f46", "#2c2c30", "#1f1f23"
+  ];
 
   const allocValues = holdings.map(h => {
     const m = normalizeHoldingMetrics(h, snap);
@@ -1905,3 +2671,149 @@ async function saveWorkLog() {
   if (error) msgEl.innerText = "ERROR : " + error.message;
   else { msgEl.innerText = "SAVED."; loadWorkLogs(); }
 }
+
+// =========================================================
+// LOCALHOST-ONLY PREVIEW FIXTURE (?preview_stock_demo=1)
+// =========================================================
+(function initLocalStockChartDemo() {
+  const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+  const qs = new URLSearchParams(window.location.search);
+  if (!isLocal || qs.get("preview_stock_demo") !== "1") return;
+
+  function buildDemoStockReports() {
+    const dates = [
+      "2026-10-12", "2026-10-14", "2026-10-16", "2026-10-19", "2026-10-21",
+      "2026-10-23", "2026-10-26", "2026-10-28", "2026-10-30",
+      "2026-11-02", "2026-11-04", "2026-11-06", "2026-11-09", "2026-11-11",
+      "2026-11-13", "2026-11-16", "2026-11-18", "2026-11-20", "2026-11-23",
+      "2026-11-25", "2026-11-27", "2026-11-30",
+      "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07",
+      "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14",
+      "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"
+    ];
+    const evalsMan = [
+      1680, 1705, 1692, 1730, 1748, 1720, 1765, 1790, 1775,
+      1802, 1825, 1798, 1840, 1862, 1850, 1895, 1872, 1910, 1938, 1924, 1955, 1982,
+      1995, 1974, 2012, 2038, 2020, 2055, 2084, 2068, 2102, 2126, 2098, 2135, 2162, 2188
+    ];
+    const buysMan = [
+      1550, 1550, 1550, 1585, 1585, 1585, 1585, 1620, 1620,
+      1620, 1655, 1655, 1655, 1655, 1690, 1690, 1690, 1690, 1725, 1725, 1725, 1760,
+      1760, 1760, 1760, 1795, 1795, 1795, 1795, 1830, 1830, 1830, 1830, 1850, 1850, 1850
+    ];
+
+    return dates.map((d, idx) => {
+      const buyKrw = buysMan[idx] * 10000;
+      const evalKrw = evalsMan[idx] * 10000;
+      const pnlKrw = evalKrw - buyKrw;
+      const retPct = Number(((pnlKrw / buyKrw) * 100).toFixed(2));
+      const usBuy = Math.round(buyKrw * 0.65);
+      const usEval = Math.round(evalKrw * 0.67);
+      const krBuy = buyKrw - usBuy;
+      const krEval = evalKrw - usEval;
+      return {
+        report_key: `${d}_CLOSE`,
+        report_date: d,
+        session_slot: "CLOSE",
+        headline: `[LOCAL DEMO] ${d} 포트폴리오 스냅샷`,
+        strategy_action: "[A. 핵심 대응 전략]\n• 비중·매매 포지션: 단일 종목 40% 이하 원칙 유지\n→ 장기 적립식 흐름 지속 관찰",
+        market_summary: `[1. 테스트 요약]\n• 총 평가금액 ${(evalKrw).toLocaleString("ko-KR")}원 (${retPct > 0 ? "+" : ""}${retPct.toFixed(2)}%)`,
+        kiwoom_synced: true,
+        generated_model: "gemini-4-hydrogen",
+        updated_at: `${d}T07:00:00+09:00`,
+        portfolio_snapshot: {
+          usdkrw: 1384.5,
+          total_buy_krw: buyKrw,
+          total_eval_krw: evalKrw,
+          total_pnl_krw: pnlKrw,
+          total_return_pct: retPct,
+          us_buy_krw: usBuy,
+          us_eval_krw: usEval,
+          us_return_pct: Number((((usEval - usBuy) / usBuy) * 100).toFixed(2)),
+          kr_buy_krw: krBuy,
+          kr_eval_krw: krEval,
+          kr_return_pct: Number((((krEval - krBuy) / krBuy) * 100).toFixed(2)),
+          holdings: [
+            { ticker: "QLD", account_type: "US", currency: "USD", quantity: 50, unit_price_krw: 158000, avg_price_krw: 128000, buy_krw: 6400000, eval_krw: 7900000, pnl_krw: 1500000, return_pct: 23.44, weight_pct: 36.1 },
+            { ticker: "GOOGL", account_type: "US", currency: "USD", quantity: 16, unit_price_krw: 268000, avg_price_krw: 222000, buy_krw: 3552000, eval_krw: 4288000, pnl_krw: 736000, return_pct: 20.72, weight_pct: 19.6 },
+            { ticker: "JEPQ", account_type: "US", currency: "USD", quantity: 32, unit_price_krw: 77250, avg_price_krw: 70000, buy_krw: 2240000, eval_krw: 2472000, pnl_krw: 232000, return_pct: 10.36, weight_pct: 11.3 },
+            { ticker: "TIGER 미국나스닥100", account_type: "KR_ISA", currency: "KRW", quantity: 50, unit_price_krw: 144400, avg_price_krw: 126160, buy_krw: 6308000, eval_krw: 7220000, pnl_krw: 912000, return_pct: 14.46, weight_pct: 33.0 }
+          ]
+        }
+      };
+    }).reverse();
+  }
+
+  function buildDemoIntraday(dateStr) {
+    const times = [
+      "09:00", "09:15", "09:30", "10:00", "10:30", "11:00", "11:30",
+      "12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:15"
+    ];
+    const evalsMan = [
+      2184, 2179, 2186, 2192, 2188, 2195, 2201,
+      2198, 2204, 2210, 2206, 2214, 2218, 2221
+    ];
+    const buyKrw = 18500000;
+    return times.map((hm, idx) => {
+      const evalKrw = evalsMan[idx] * 10000;
+      const pnlKrw = evalKrw - buyKrw;
+      return {
+        snapshot_date: dateStr,
+        snapshot_at: `${dateStr}T${hm}:00+09:00`,
+        snapshot_hm: hm,
+        market_session: "KR_REGULAR",
+        total_buy_krw: buyKrw,
+        total_eval_krw: evalKrw,
+        total_pnl_krw: pnlKrw,
+        total_return_pct: Number(((pnlKrw / buyKrw) * 100).toFixed(2)),
+        us_eval_krw: Math.round(evalKrw * 0.67),
+        kr_eval_krw: evalKrw - Math.round(evalKrw * 0.67),
+        usdkrw: Number((1384.2 + idx * 0.15).toFixed(2))
+      };
+    });
+  }
+
+  async function mountDemo() {
+    isDemoStockMode = true;
+    const today = typeof getTodayKST === "function" ? getTodayKST() : "2026-12-19";
+    cachedStockReports = buildDemoStockReports();
+    demoIntradaySnapshotsBackup = buildDemoIntraday(today);
+    const startEmpty = qs.get("demo_intraday_empty") === "1";
+    cachedIntradaySnapshots = startEmpty ? [] : [...demoIntradaySnapshotsBackup];
+    if (startEmpty) trajectoryPeriod = "today";
+    intradayFetchDate = today;
+    trajectorySelectedMonth = "2026-12";
+
+    window.__setDemoIntradayEmpty = (isEmpty) => {
+      cachedIntradaySnapshots = isEmpty ? [] : [...demoIntradaySnapshotsBackup];
+      trajectoryPeriod = "today";
+      if (lastRenderedPortfolioSnap) {
+        renderTrajectoryChart(lastRenderedPortfolioSnap, lastRenderedMaxAbsPct);
+      }
+    };
+
+    if (typeof ensureChartJs === "function") {
+      await ensureChartJs();
+    }
+    const navReport = document.getElementById("nav-report");
+    if (navReport) navReport.style.display = "inline-block";
+    document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+    const reportSec = document.getElementById("sec-report");
+    if (reportSec) reportSec.classList.add("active");
+    document.querySelectorAll(".report-subpanel").forEach(p => p.classList.remove("active"));
+    const stocksPanel = document.getElementById("sub-stocks");
+    if (stocksPanel) stocksPanel.classList.add("active");
+
+    const selectEl = document.getElementById("stock-report-select");
+    if (selectEl) {
+      selectEl.innerHTML = cachedStockReports.map(r =>
+        `<option value="${escapeHtml(r.report_key)}">${escapeHtml(r.report_date)} [장 마감]</option>`
+      ).join("");
+    }
+    selectStockReport(cachedStockReports[0].report_key);
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    setTimeout(() => { mountDemo().catch(err => console.error("[DEMO]", err)); }, 120);
+  });
+})();
