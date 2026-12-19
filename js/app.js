@@ -258,7 +258,7 @@ function ensureLeaflet() {
 // 2. NAVIGATION & REPORT SUB-TABS
 // =========================================================
 function switchTab(tabName) {
-  if ((tabName === "report" || tabName === "footprints") && (!currentUser || currentUser.email !== ADMIN_EMAIL)) {
+  if (tabName === "report" && (!currentUser || currentUser.email !== ADMIN_EMAIL)) {
     tabName = "anatomy3d";
   }
 
@@ -282,11 +282,9 @@ function switchTab(tabName) {
   if (tabName === "guestbook") loadGuestbook();
   if (tabName === "report") switchReportSubTab(currentReportSubTab);
   if (tabName === "footprints") {
-    Promise.all([ensureLeaflet(), ensureChartJs()])
-      .then(() => {
-        if (typeof loadFootprintsHub === "function") loadFootprintsHub();
-      })
-      .catch(err => console.warn("[FOOTPRINTS] Lazy load failed:", err));
+    if (typeof loadFootprintsHub === "function") {
+      loadFootprintsHub();
+    }
   }
 }
 
@@ -376,6 +374,10 @@ async function updateAuthUI(user) {
     adminNavEls.forEach(el => {
       el.style.display = isAdmin ? (el.classList.contains("nav-divider") ? "inline-block" : "inline-flex") : "none";
     });
+    const fpAdminActions = document.getElementById("fp-admin-header-actions");
+    if (fpAdminActions) fpAdminActions.style.display = isAdmin ? "flex" : "none";
+    const fpVisBadge = document.getElementById("fp-visibility-badge");
+    if (fpVisBadge) fpVisBadge.innerText = isAdmin ? "PUBLIC + ADMIN" : "PUBLIC";
 
     const arcDateEl = document.getElementById("arc-date");
     if (isAdmin && arcDateEl && !arcDateEl.value) {
@@ -402,6 +404,14 @@ async function updateAuthUI(user) {
     badgePanel.style.display = "none";
     adminGrantBox.style.display = "none";
     if (reportConfigPanel) reportConfigPanel.style.display = "none";
+    const fpAdminActions = document.getElementById("fp-admin-header-actions");
+    if (fpAdminActions) fpAdminActions.style.display = "none";
+    const fpUploadPanel = document.getElementById("fp-upload-panel");
+    if (fpUploadPanel) fpUploadPanel.style.display = "none";
+    const fpDetailPanel = document.getElementById("fp-detail-admin-panel");
+    if (fpDetailPanel) fpDetailPanel.style.display = "none";
+    const fpVisBadge = document.getElementById("fp-visibility-badge");
+    if (fpVisBadge) fpVisBadge.innerText = "PUBLIC";
     adminNavEls.forEach(el => el.style.display = "none");
     if (typeof resetReportViewState === "function") {
       resetReportViewState();
@@ -875,18 +885,256 @@ function getArchiveCategoryLabel(catCode) {
   return (ARCHIVE_CATEGORY_META[key] && ARCHIVE_CATEGORY_META[key].label) || "일상";
 }
 
+function getArchiveLocations(item) {
+  if (!item) return [];
+  const out = [];
+  const seen = new Set();
+  const pushLoc = (loc) => {
+    if (!loc || typeof loc !== "object") return;
+    const lat = Number(loc.lat ?? loc.latitude);
+    const lng = Number(loc.lng ?? loc.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+    const gridId = loc.grid_id
+      || (window.KOREA_DOT_GRID && window.KOREA_DOT_GRID.snapToLandCell(lat, lng))
+      || null;
+    const dedupKey = gridId || `${lat.toFixed(3)},${lng.toFixed(3)}`;
+    if (seen.has(dedupKey)) return;
+    seen.add(dedupKey);
+    out.push({
+      lat: Number(lat.toFixed(5)),
+      lng: Number(lng.toFixed(5)),
+      taken_at: loc.taken_at || null,
+      source: loc.source || "manual",
+      grid_id: gridId
+    });
+  };
+  if (Array.isArray(item.locations)) {
+    item.locations.forEach(pushLoc);
+  }
+  if (item.lat !== null && item.lat !== undefined && item.lng !== null && item.lng !== undefined) {
+    pushLoc({ lat: item.lat, lng: item.lng, source: "manual" });
+  }
+  return out;
+}
+
+function applyArchiveLocationPreset(prefix, val) {
+  const latEl = document.getElementById(prefix + "-lat");
+  const lngEl = document.getElementById(prefix + "-lng");
+  const nameEl = document.getElementById(prefix + "-location");
+  if (!val) return;
+  const parts = String(val).split(",");
+  if (parts.length >= 2) {
+    if (latEl) latEl.value = parts[0];
+    if (lngEl) lngEl.value = parts[1];
+    if (parts[2] && nameEl && !nameEl.value.trim()) {
+      nameEl.value = parts[2];
+    }
+  }
+}
+
+let exifrLoadPromise = null;
+function ensureExifr() {
+  if (typeof window !== "undefined" && window.exifr && typeof window.exifr.parse === "function") {
+    return Promise.resolve(window.exifr);
+  }
+  if (exifrLoadPromise) return exifrLoadPromise;
+  exifrLoadPromise = new Promise(resolve => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js";
+    s.async = true;
+    const timer = setTimeout(() => resolve(null), 3500);
+    s.onload = () => {
+      clearTimeout(timer);
+      resolve(window.exifr || null);
+    };
+    s.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+    document.head.appendChild(s);
+  });
+  return exifrLoadPromise;
+}
+
+function parseJpegExifGpsFallback(arrayBuffer) {
+  if (!arrayBuffer || arrayBuffer.byteLength < 12) return null;
+  const view = new DataView(arrayBuffer);
+  if (view.getUint16(0, false) !== 0xFFD8) return null;
+
+  let offset = 2;
+  while (offset + 4 <= view.byteLength) {
+    const marker = view.getUint16(offset, false);
+    offset += 2;
+    if (marker === 0xFFDA || marker === 0xFFD9) break;
+    const segLen = view.getUint16(offset, false);
+    if (segLen < 2 || offset + segLen > view.byteLength) break;
+
+    if (marker === 0xFFE1 && segLen >= 16) {
+      const sig = String.fromCharCode(
+        view.getUint8(offset + 2),
+        view.getUint8(offset + 3),
+        view.getUint8(offset + 4),
+        view.getUint8(offset + 5)
+      );
+      if (sig === "Exif") {
+        const tiffStart = offset + 8;
+        if (tiffStart + 8 > view.byteLength) return null;
+        const endian = view.getUint16(tiffStart, false);
+        const le = endian === 0x4949;
+        if (!le && endian !== 0x4D4D) return null;
+        if (view.getUint16(tiffStart + 2, le) !== 42) return null;
+
+        const readAscii = (valOffset, count) => {
+          let s = "";
+          const abs = tiffStart + valOffset;
+          if (abs + count > view.byteLength) return "";
+          for (let i = 0; i < count; i++) {
+            const ch = view.getUint8(abs + i);
+            if (ch === 0) break;
+            s += String.fromCharCode(ch);
+          }
+          return s.trim();
+        };
+
+        const readRationals = (valOffset, count) => {
+          const out = [];
+          const abs = tiffStart + valOffset;
+          for (let i = 0; i < count; i++) {
+            if (abs + i * 8 + 8 > view.byteLength) return null;
+            const num = view.getUint32(abs + i * 8, le);
+            const den = view.getUint32(abs + i * 8 + 4, le);
+            out.push(den ? num / den : 0);
+          }
+          return out;
+        };
+
+        const parseIfd = (ifdRelOffset) => {
+          const map = {};
+          const abs = tiffStart + ifdRelOffset;
+          if (abs + 2 > view.byteLength) return map;
+          const entries = view.getUint16(abs, le);
+          for (let i = 0; i < entries; i++) {
+            const eo = abs + 2 + i * 12;
+            if (eo + 12 > view.byteLength) break;
+            const tag = view.getUint16(eo, le);
+            const type = view.getUint16(eo + 2, le);
+            const count = view.getUint32(eo + 4, le);
+            const rawVal = view.getUint32(eo + 8, le);
+            map[tag] = { type, count, rawVal, eo };
+          }
+          return map;
+        };
+
+        const ifd0 = parseIfd(view.getUint32(tiffStart + 4, le));
+        let takenAt = null;
+        if (ifd0[0x8769]) {
+          const exifIfd = parseIfd(ifd0[0x8769].rawVal);
+          const dtTag = exifIfd[0x9003] || exifIfd[0x9004];
+          if (dtTag && dtTag.count >= 10) {
+            const rawDt = readAscii(dtTag.rawVal, Math.min(dtTag.count, 32));
+            if (/^\d{4}:\d{2}:\d{2}/.test(rawDt)) {
+              takenAt = rawDt.slice(0, 10).replace(/:/g, "-") + "T" + rawDt.slice(11, 19);
+            }
+          }
+        }
+        if (!ifd0[0x8825]) return null;
+        const gpsIfd = parseIfd(ifd0[0x8825].rawVal);
+        if (!gpsIfd[0x0002] || !gpsIfd[0x0004]) return null;
+
+        const readRef = (entry) => {
+          if (!entry) return "";
+          if (entry.count <= 4) {
+            return String.fromCharCode(view.getUint8(entry.eo + 8)).toUpperCase();
+          }
+          return readAscii(entry.rawVal, entry.count).toUpperCase().slice(0, 1);
+        };
+        const latRef = readRef(gpsIfd[0x0001]) || "N";
+        const lngRef = readRef(gpsIfd[0x0003]) || "E";
+        const latDms = readRationals(gpsIfd[0x0002].rawVal, 3);
+        const lngDms = readRationals(gpsIfd[0x0004].rawVal, 3);
+        if (!latDms || !lngDms) return null;
+
+        let lat = latDms[0] + latDms[1] / 60 + latDms[2] / 3600;
+        let lng = lngDms[0] + lngDms[1] / 60 + lngDms[2] / 3600;
+        if (latRef === "S") lat = -lat;
+        if (lngRef === "W") lng = -lng;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
+        return { lat, lng, taken_at: takenAt };
+      }
+    }
+    offset += segLen;
+  }
+  return null;
+}
+
+async function extractImageExifLocation(rawFile) {
+  if (!rawFile) return null;
+  let lat = null;
+  let lng = null;
+  let takenAt = null;
+
+  try {
+    const exifr = await ensureExifr();
+    if (exifr && typeof exifr.parse === "function") {
+      const meta = await exifr.parse(rawFile, { gps: true, pick: ["DateTimeOriginal", "CreateDate"] });
+      if (meta && Number.isFinite(Number(meta.latitude)) && Number.isFinite(Number(meta.longitude))) {
+        lat = Number(meta.latitude);
+        lng = Number(meta.longitude);
+        const dt = meta.DateTimeOriginal || meta.CreateDate;
+        if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
+          takenAt = dt.toISOString();
+        } else if (typeof dt === "string") {
+          takenAt = dt;
+        }
+      }
+    }
+  } catch (_) {}
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    try {
+      const buf = await rawFile.arrayBuffer();
+      const fb = parseJpegExifGpsFallback(buf);
+      if (fb) {
+        lat = fb.lat;
+        lng = fb.lng;
+        takenAt = takenAt || fb.taken_at;
+      }
+    } catch (_) {}
+  }
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const gridId = window.KOREA_DOT_GRID ? window.KOREA_DOT_GRID.snapToLandCell(lat, lng) : null;
+  return {
+    lat: Number(lat.toFixed(5)),
+    lng: Number(lng.toFixed(5)),
+    taken_at: takenAt,
+    source: "exif",
+    grid_id: gridId
+  };
+}
+
 function updateArchiveFileHint(inputId, hintId, isSingleCover = false) {
   const input = document.getElementById(inputId);
   const hint = document.getElementById(hintId);
   if (!input || !hint) return;
-  const count = input.files ? input.files.length : 0;
-  if (count === 0) {
+  const files = input.files ? Array.from(input.files) : [];
+  if (files.length === 0) {
     hint.innerText = "";
     return;
   }
-  hint.innerText = isSingleCover
-    ? `대표 썸네일 선택됨: ${input.files[0].name}`
-    : `선택된 이미지: ${count}장 (업로드 시 2048px WebP 고화질 최적화)`;
+  const baseText = isSingleCover
+    ? `대표 썸네일 선택됨: ${files[0].name}`
+    : `선택된 이미지: ${files.length}장 (업로드 시 2048px WebP 고화질 최적화)`;
+  hint.innerText = baseText;
+
+  Promise.all(files.map(f => extractImageExifLocation(f))).then(results => {
+    const gpsCount = results.filter(Boolean).length;
+    if (gpsCount > 0 && hint.innerText.startsWith(isSingleCover ? "대표 썸네일" : "선택된 이미지")) {
+      hint.innerText = `${baseText} · GPS EXIF ${gpsCount}장 감지`;
+    }
+  }).catch(() => {});
 }
 
 function encodeCanvasBlob(canvas, mime, quality) {
@@ -977,6 +1225,7 @@ async function uploadArchiveImageFiles(fileList, statusEl, labelPrefix = "") {
   }
 
   const urls = [];
+  const locations = [];
   const files = Array.from(fileList || []);
   let totalRawBytes = 0;
   let totalCompBytes = 0;
@@ -985,6 +1234,10 @@ async function uploadArchiveImageFiles(fileList, statusEl, labelPrefix = "") {
   for (let i = 0; i < files.length; i++) {
     const rawFile = files[i];
     totalRawBytes += rawFile.size || 0;
+
+    // Extract EXIF GPS from original file BEFORE canvas compression strips metadata
+    const exifLoc = await extractImageExifLocation(rawFile);
+    if (exifLoc) locations.push(exifLoc);
 
     if (statusEl) statusEl.innerText = `${tag}최적화 중 (${i + 1}/${files.length})...`;
     const file = await compressArchiveImage(rawFile);
@@ -1036,7 +1289,7 @@ async function uploadArchiveImageFiles(fileList, statusEl, labelPrefix = "") {
     urls.push(uploadedUrl);
   }
 
-  return { urls, totalRawBytes, totalCompBytes };
+  return { urls, locations, totalRawBytes, totalCompBytes };
 }
 
 function animateImageSwap(imgEl, nextSrc, dir = 1) {
@@ -1148,6 +1401,8 @@ function renderArchives() {
     const recordDate = getArchiveRecordDate(item);
     const catLabel = getArchiveCategoryLabel(item.category);
     const locationText = (item.location_name || "").trim();
+    const itemLocs = getArchiveLocations(item);
+    const hasGps = itemLocs.length > 0;
 
     const mediaHtml = imgs.length > 0 ? `
       <div class="arc-media-wrap">
@@ -1183,7 +1438,7 @@ function renderArchives() {
             ` : ""}
           </div>
           <div class="archive-title" style="cursor:pointer;" onclick="openArchiveLightbox(${item.id})">${escapeHtml(item.title)}</div>
-          ${locationText ? `<div class="arc-location-line">◎ ${escapeHtml(locationText)}</div>` : ""}
+          ${(locationText || hasGps) ? `<div class="arc-location-line">◎ ${escapeHtml(locationText || "위치 기록")}${hasGps ? ` <span class="arc-gps-chip">GPS ${itemLocs.length}</span>` : ""}</div>` : ""}
           <div class="archive-desc">${escapeHtml(item.description || "")}</div>
         </div>
       </article>
@@ -1217,18 +1472,61 @@ function openArchiveLightbox(id) {
   const recordDate = getArchiveRecordDate(item);
   const catLabel = getArchiveCategoryLabel(item.category);
   const loc = (item.location_name || "").trim();
+  const locs = getArchiveLocations(item);
 
   lightboxState = {
+    archiveId: item.id,
+    archiveItem: item,
     images: imgs,
     index: startIdx,
     title: item.title || "",
     meta: `${recordDate} · ${catLabel}${loc ? ` · ${loc}` : ""}`,
-    desc: (item.description || "").trim()
+    desc: (item.description || "").trim(),
+    locations: locs
   };
 
   renderLightboxThumbnails();
   renderArchiveLightbox(0);
+
+  const locStrip = document.getElementById("lb-location-strip");
+  const locSummary = document.getElementById("lb-loc-summary");
+  const locCoords = document.getElementById("lb-loc-coords");
+  const miniCanvas = document.getElementById("lb-mini-map");
+  if (locStrip) {
+    if (locs.length > 0) {
+      locStrip.style.display = "flex";
+      const regionNames = [...new Set(locs.map(l =>
+        window.KOREA_DOT_GRID ? window.KOREA_DOT_GRID.getRegionLabel(l.lat, l.lng) : "대한민국"
+      ))];
+      if (locSummary) {
+        locSummary.innerText = loc ? `${loc} (${regionNames.join(", ")})` : regionNames.join(", ");
+      }
+      if (locCoords) {
+        const first = locs[0];
+        locCoords.innerText = locs.length > 1
+          ? `위치 ${locs.length}곳 기록 · 대표 ${first.lat.toFixed(3)}, ${first.lng.toFixed(3)}`
+          : `좌표 ${first.lat.toFixed(3)}, ${first.lng.toFixed(3)} · ${first.source === "exif" ? "EXIF GPS" : "MANUAL"}`;
+      }
+      if (miniCanvas && typeof window.renderArchiveMiniDotMap === "function") {
+        window.renderArchiveMiniDotMap(miniCanvas, locs);
+      }
+    } else {
+      locStrip.style.display = "none";
+    }
+  }
+
   document.getElementById("archive-lightbox").classList.add("open");
+}
+
+function openCurrentLightboxInFootprints() {
+  const item = lightboxState && lightboxState.archiveItem;
+  if (!item) return;
+  closeArchiveLightbox();
+  if (typeof window.focusArchiveOnFootprints === "function") {
+    window.focusArchiveOnFootprints(item);
+  } else {
+    switchTab("footprints");
+  }
 }
 
 function renderLightboxThumbnails() {
@@ -1387,12 +1685,14 @@ async function publishArchive() {
 
   try {
     let uploadedUrls = [];
+    let extractedLocs = [];
     let totalRawBytes = 0;
     let totalCompBytes = 0;
 
     if (thumbInput && thumbInput.files && thumbInput.files.length > 0) {
       const thumbRes = await uploadArchiveImageFiles([thumbInput.files[0]], statusEl, "[대표 썸네일]");
       uploadedUrls.push(...thumbRes.urls);
+      if (Array.isArray(thumbRes.locations)) extractedLocs.push(...thumbRes.locations);
       totalRawBytes += thumbRes.totalRawBytes;
       totalCompBytes += thumbRes.totalCompBytes;
     }
@@ -1400,9 +1700,23 @@ async function publishArchive() {
     if (fileInput.files && fileInput.files.length > 0) {
       const res = await uploadArchiveImageFiles(fileInput.files, statusEl);
       uploadedUrls.push(...res.urls);
+      if (Array.isArray(res.locations)) extractedLocs.push(...res.locations);
       totalRawBytes += res.totalRawBytes;
       totalCompBytes += res.totalCompBytes;
     }
+
+    const manLat = parseFloat((document.getElementById("arc-lat") || {}).value);
+    const manLng = parseFloat((document.getElementById("arc-lng") || {}).value);
+    if (Number.isFinite(manLat) && Number.isFinite(manLng)) {
+      extractedLocs.push({
+        lat: Number(manLat.toFixed(5)),
+        lng: Number(manLng.toFixed(5)),
+        taken_at: recordDate,
+        source: "manual",
+        grid_id: window.KOREA_DOT_GRID ? window.KOREA_DOT_GRID.snapToLandCell(manLat, manLng) : null
+      });
+    }
+    const finalLocs = getArchiveLocations({ locations: extractedLocs });
 
     let sizeSummary = "";
     if (totalRawBytes > 0) {
@@ -1411,28 +1725,47 @@ async function publishArchive() {
       sizeSummary = ` · ${rawMB}MB → ${compMB}MB`;
     }
 
-    const { error } = await sb.from("archives").insert({
+    const payload = {
       title,
       description,
       record_date: recordDate,
       category,
       location_name: locationName || null,
       image_url: uploadedUrls[0] || "",
-      image_urls: uploadedUrls
-    });
+      image_urls: uploadedUrls,
+      lat: finalLocs[0] ? finalLocs[0].lat : null,
+      lng: finalLocs[0] ? finalLocs[0].lng : null,
+      locations: finalLocs
+    };
+
+    let { error } = await sb.from("archives").insert(payload);
+    if (error && /locations|column|schema cache/i.test(String(error.message || ""))) {
+      delete payload.locations;
+      ({ error } = await sb.from("archives").insert(payload));
+    }
 
     if (error) {
       statusEl.innerText = "PUBLISH ERROR : " + error.message;
     } else {
-      statusEl.innerText = `PUBLISHED (${uploadedUrls.length}장${sizeSummary}).`;
+      const gpsNote = finalLocs.length > 0 ? ` · GPS ${finalLocs.length}곳` : "";
+      statusEl.innerText = `PUBLISHED (${uploadedUrls.length}장${sizeSummary}${gpsNote}).`;
       document.getElementById("arc-title").value = "";
       document.getElementById("arc-desc").value = "";
       document.getElementById("arc-location").value = "";
+      const latEl = document.getElementById("arc-lat");
+      const lngEl = document.getElementById("arc-lng");
+      const presetEl = document.getElementById("arc-loc-preset");
+      if (latEl) latEl.value = "";
+      if (lngEl) lngEl.value = "";
+      if (presetEl) presetEl.value = "";
       if (thumbInput) thumbInput.value = "";
       fileInput.value = "";
       updateArchiveFileHint("arc-thumb-file", "arc-thumb-hint", true);
       updateArchiveFileHint("arc-file", "arc-file-hint");
       await loadArchives();
+      if (typeof window.syncArchiveDotsToPublicMap === "function") {
+        window.syncArchiveDotsToPublicMap(cachedArchives);
+      }
     }
   } catch (err) {
     statusEl.innerText = err.message || String(err);
@@ -1487,6 +1820,13 @@ function openArchiveEditModal(id) {
   document.getElementById("edit-arc-date").value = getArchiveRecordDate(item) || getTodayKST();
   document.getElementById("edit-arc-category").value = String(item.category || "DAILY").toUpperCase();
   document.getElementById("edit-arc-location").value = item.location_name || "";
+  const editLatEl = document.getElementById("edit-arc-lat");
+  const editLngEl = document.getElementById("edit-arc-lng");
+  const editPresetEl = document.getElementById("edit-arc-loc-preset");
+  const existingLocs = getArchiveLocations(item);
+  if (editLatEl) editLatEl.value = existingLocs[0] ? existingLocs[0].lat : "";
+  if (editLngEl) editLngEl.value = existingLocs[0] ? existingLocs[0].lng : "";
+  if (editPresetEl) editPresetEl.value = "";
   document.getElementById("edit-arc-title").value = item.title || "";
   document.getElementById("edit-arc-desc").value = item.description || "";
   document.getElementById("edit-arc-file").value = "";
@@ -1531,14 +1871,17 @@ async function submitArchiveEdit() {
   try {
     const oldUrls = getArchiveImages(item);
     let finalUrls = [...oldUrls];
+    let mergedLocs = [...getArchiveLocations(item)];
 
     if (fileInput.files && fileInput.files.length > 0) {
       const res = await uploadArchiveImageFiles(fileInput.files, statusEl);
       const newUrls = res.urls;
       if (shouldAppend) {
         finalUrls = [...oldUrls, ...newUrls];
+        if (Array.isArray(res.locations)) mergedLocs.push(...res.locations);
       } else {
         finalUrls = newUrls;
+        mergedLocs = Array.isArray(res.locations) ? [...res.locations] : [];
         const oldSbPaths = oldUrls
           .filter(u => u && u.includes("/archive-images/"))
           .map(u => u.split("/archive-images/").pop())
@@ -1551,6 +1894,7 @@ async function submitArchiveEdit() {
 
     if (thumbInput && thumbInput.files && thumbInput.files.length > 0) {
       const thumbRes = await uploadArchiveImageFiles([thumbInput.files[0]], statusEl, "[대표 썸네일]");
+      if (Array.isArray(thumbRes.locations)) mergedLocs.push(...thumbRes.locations);
       const newCover = thumbRes.urls[0];
       if (newCover) {
         finalUrls = [newCover, ...finalUrls.filter(u => u !== newCover)];
@@ -1559,18 +1903,40 @@ async function submitArchiveEdit() {
       finalUrls = [selectedCoverUrl, ...finalUrls.filter(u => u !== selectedCoverUrl)];
     }
 
-    const { error } = await sb
+    const editLat = parseFloat((document.getElementById("edit-arc-lat") || {}).value);
+    const editLng = parseFloat((document.getElementById("edit-arc-lng") || {}).value);
+    if (Number.isFinite(editLat) && Number.isFinite(editLng)) {
+      mergedLocs.unshift({
+        lat: Number(editLat.toFixed(5)),
+        lng: Number(editLng.toFixed(5)),
+        taken_at: recordDate,
+        source: "manual",
+        grid_id: window.KOREA_DOT_GRID ? window.KOREA_DOT_GRID.snapToLandCell(editLat, editLng) : null
+      });
+    }
+    const finalLocs = getArchiveLocations({ locations: mergedLocs });
+
+    const updatePayload = {
+      title,
+      description,
+      record_date: recordDate,
+      category,
+      location_name: locationName || null,
+      image_url: finalUrls[0] || "",
+      image_urls: finalUrls,
+      lat: finalLocs[0] ? finalLocs[0].lat : null,
+      lng: finalLocs[0] ? finalLocs[0].lng : null,
+      locations: finalLocs
+    };
+
+    let { error } = await sb
       .from("archives")
-      .update({
-        title,
-        description,
-        record_date: recordDate,
-        category,
-        location_name: locationName || null,
-        image_url: finalUrls[0] || "",
-        image_urls: finalUrls
-      })
+      .update(updatePayload)
       .eq("id", id);
+    if (error && /locations|column|schema cache/i.test(String(error.message || ""))) {
+      delete updatePayload.locations;
+      ({ error } = await sb.from("archives").update(updatePayload).eq("id", id));
+    }
 
     if (error) {
       statusEl.innerText = "UPDATE ERROR : " + error.message;
@@ -1578,6 +1944,9 @@ async function submitArchiveEdit() {
       archiveCardSlideIdx[id] = 0;
       closeArchiveEditModal();
       await loadArchives();
+      if (typeof window.syncArchiveDotsToPublicMap === "function") {
+        window.syncArchiveDotsToPublicMap(cachedArchives);
+      }
     }
   } catch (err) {
     statusEl.innerText = err.message || String(err);

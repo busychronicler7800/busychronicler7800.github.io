@@ -33,7 +33,7 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2y" />
+  <link rel="stylesheet" href="styles.css?v=2z" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
   <link rel="stylesheet" href="anatomy_viewer.css?v=11" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -55,13 +55,13 @@
       <button class="nav-btn" id="nav-archive" onclick="switchTab('archive')">03. ARCHIVE</button>
       <button class="nav-btn" id="nav-bio" onclick="switchTab('bio')">04. BIO</button>
       <button class="nav-btn" id="nav-guestbook" onclick="switchTab('guestbook')">05. GUESTBOOK</button>
+      <button class="nav-btn" id="nav-footprints" onclick="switchTab('footprints')">
+        <span>06. FOOTPRINTS</span>
+      </button>
       <span class="nav-divider admin-only" style="display:none;"></span>
       <button class="nav-btn admin-only" id="nav-report" style="display:none;" onclick="switchTab('report')">
-        <span>06. REPORT</span>
+        <span>07. REPORT</span>
         <span class="unread-dot" id="nav-report-dot" style="display:none;" title="확인하지 않은 리포트가 있습니다"></span>
-      </button>
-      <button class="nav-btn admin-only" id="nav-footprints" style="display:none;" onclick="switchTab('footprints')">
-        <span>07. FOOTPRINTS</span>
       </button>
     </nav>
     <button type="button" class="header-status header-auth-btn" id="header-auth-status" onclick="openAuthModal()">SIGN IN</button>
@@ -234,6 +234,30 @@
           <div class="form-group" style="margin:0;">
             <label>LOCATION (장소 — 선택)</label>
             <input type="text" id="arc-location" placeholder="예: 도쿄 시부야, 국립현대미술관" maxlength="60" />
+          </div>
+        </div>
+        <div class="form-row-3 arc-gps-row">
+          <div class="form-group" style="margin:0;">
+            <label>REGION PRESET (좌표 빠른 입력 · 선택)</label>
+            <select id="arc-loc-preset" onchange="applyArchiveLocationPreset('arc', this.value)">
+              <option value="">직접 입력 / 사진 EXIF 자동 추출</option>
+              <option value="37.5665,126.9780,서울">서울 (37.57, 126.98)</option>
+              <option value="37.4563,126.7052,인천">인천 (37.46, 126.71)</option>
+              <option value="35.1796,129.0756,부산">부산 (35.18, 129.08)</option>
+              <option value="33.4996,126.5312,제주">제주 (33.50, 126.53)</option>
+              <option value="37.7519,128.8761,강릉">강릉 (37.75, 128.88)</option>
+              <option value="35.8562,129.2247,경주">경주 (35.86, 129.22)</option>
+              <option value="34.7604,127.6622,여수">여수 (34.76, 127.66)</option>
+              <option value="35.8242,127.1480,전주">전주 (35.82, 127.15)</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>LATITUDE (위도 · EXIF 없을 때 보완)</label>
+            <input type="number" id="arc-lat" step="0.0001" placeholder="예: 35.1796" />
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>LONGITUDE (경도 · EXIF 없을 때 보완)</label>
+            <input type="number" id="arc-lng" step="0.0001" placeholder="예: 129.0756" />
           </div>
         </div>
         <div class="form-row-3">
@@ -714,18 +738,27 @@
       </div>
     </section>
 
-    <!-- 06. FOOTPRINTS (ADMIN ONLY — GOOGLE TIMELINE MAP & CHRONICLE) -->
+    <!-- 06. FOOTPRINTS (PUBLIC DOT-MATRIX MAP + ADMIN DETAIL LOG) -->
     <section id="sec-footprints" class="section">
       <div class="box">
         <div class="fp-header-bar">
-          <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">06. FOOTPRINTS — PERSONAL TIMELINE &amp; CHRONICLE (ADMIN ONLY)</h2>
-          <button class="btn-outline" id="btn-fp-upload-toggle" onclick="toggleFootprintsUploadPanel()">+ UPLOAD TIMELINE.JSON</button>
+          <div class="fp-title-wrap">
+            <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">06. FOOTPRINTS — KOREA DOT MATRIX</h2>
+            <span class="fp-visibility-badge" id="fp-visibility-badge">PUBLIC</span>
+          </div>
+          <div id="fp-admin-header-actions" class="fp-admin-header-actions" style="display:none;">
+            <div class="fp-view-switch" role="group" aria-label="발자취 뷰 전환">
+              <button type="button" class="btn-outline active" id="btn-fp-view-dot" onclick="setFootprintViewMode('dot')">[ DOT MAP ]</button>
+              <button type="button" class="btn-outline" id="btn-fp-view-detail" onclick="setFootprintViewMode('detail')">[ DETAIL LOG (ADMIN) ]</button>
+            </div>
+            <button type="button" class="btn-outline" id="btn-fp-upload-toggle" onclick="toggleFootprintsUploadPanel()">+ UPLOAD TIMELINE.JSON</button>
+          </div>
         </div>
 
-        <!-- TIMELINE.JSON BROWSER IMPORTER -->
+        <!-- TIMELINE.JSON BROWSER IMPORTER (ADMIN ONLY) -->
         <div id="fp-upload-panel" class="fp-upload-panel" style="display:none;">
           <div class="fp-upload-desc">
-            스마트폰에서 내보낸 <strong>Timeline.json</strong>을 선택하면 브라우저에서 직접 파싱해 관리자 전용 Supabase DB로 중복 없이 증분 적재합니다. (GitHub 공개 저장소에는 저장되지 않습니다)
+            스마트폰에서 내보낸 <strong>Timeline.json</strong>을 선택하면 브라우저에서 직접 파싱해 관리자 전용 Supabase DB로 중복 없이 증분 적재하고, 공개 점 지도 집계 테이블(<code>public_footprint_dots</code>)에도 익명 격자 셀만 동기화합니다. (원본 JSON·상세 좌표·시간은 공개되지 않습니다)
           </div>
           <div class="fp-upload-row">
             <input type="file" id="fp-file-input" accept=".json,application/json" />
@@ -736,6 +769,45 @@
           </div>
           <div id="fp-upload-status" style="margin-top:8px; font-size:0.78rem; color:#cccccc;"></div>
         </div>
+
+        <!-- PUBLIC KOREA DOT-MATRIX VIEW -->
+        <div id="fp-dot-view" class="fp-dot-view">
+          <div class="fp-dot-bar">
+            <div class="fp-dot-stats">
+              <span id="fp-dot-summary" class="fp-dot-summary">EXPLORED : - / - DOTS (-%)</span>
+              <span id="fp-dot-breakdown" class="fp-dot-breakdown">LOADING GRID...</span>
+            </div>
+            <div class="fp-dot-controls">
+              <button type="button" class="btn-sm" id="btn-fp-dot-accent" onclick="toggleFootprintDotAccent()">COLOR : MONO</button>
+              <button type="button" class="btn-sm" onclick="zoomFootprintDotMap(1.35)" aria-label="확대">ZOOM +</button>
+              <button type="button" class="btn-sm" onclick="zoomFootprintDotMap(0.74)" aria-label="축소">ZOOM −</button>
+              <button type="button" class="btn-sm" onclick="resetFootprintDotMap()">RESET</button>
+            </div>
+          </div>
+
+          <div id="fp-dot-highlight-banner" class="fp-dot-highlight-banner" style="display:none;">
+            <span id="fp-dot-highlight-text">ARCHIVE LINK</span>
+            <button type="button" class="btn-sm" onclick="clearFootprintDotHighlight()">CLEAR ✕</button>
+          </div>
+
+          <div class="fp-dot-stage" id="fp-dot-stage">
+            <canvas id="fp-dot-canvas" class="fp-dot-canvas"></canvas>
+            <div id="fp-dot-tooltip" class="fp-dot-tooltip" style="display:none;"></div>
+            <div class="fp-dot-hint">DRAG : PAN · SCROLL : ZOOM · HOVER : REGION</div>
+          </div>
+
+          <div class="fp-dot-legend">
+            <span class="fp-legend-item"><i class="fp-swatch" style="background:#26262a;"></i>UNVISITED</span>
+            <span class="fp-legend-item"><i class="fp-swatch" style="background:#7d7d86;"></i>LV.1</span>
+            <span class="fp-legend-item"><i class="fp-swatch" style="background:#c4c4cc;"></i>LV.2</span>
+            <span class="fp-legend-item"><i class="fp-swatch" style="background:#ffffff;"></i>LV.3</span>
+            <span class="fp-legend-item"><i class="fp-swatch fp-swatch-ring"></i>ARCHIVE</span>
+            <span class="fp-legend-note">※ 공개 지도는 약 5km 균일 격자의 익명 집계 셀만 표시합니다 (상세 경로·시각·주소 비공개).</span>
+          </div>
+        </div>
+
+        <!-- ADMIN-ONLY DETAIL LOG PANEL -->
+        <div id="fp-detail-admin-panel" style="display:none;">
 
         <!-- SCOPE & FILTER TOOLBAR -->
         <div class="fp-toolbar">
@@ -823,6 +895,7 @@
             <div id="fp-day-archive-list" class="fp-scroll-list"></div>
           </div>
         </div>
+        </div>
       </div>
     </section>
   </main>
@@ -908,6 +981,30 @@
         <label>LOCATION (장소 — 선택)</label>
         <input type="text" id="edit-arc-location" maxlength="60" placeholder="장소명" />
       </div>
+      <div class="form-row-3 arc-gps-row">
+        <div class="form-group" style="margin:0;">
+          <label>REGION PRESET (좌표 보완)</label>
+          <select id="edit-arc-loc-preset" onchange="applyArchiveLocationPreset('edit-arc', this.value)">
+            <option value="">직접 입력 / 기존 좌표 유지</option>
+            <option value="37.5665,126.9780,서울">서울</option>
+            <option value="37.4563,126.7052,인천">인천</option>
+            <option value="35.1796,129.0756,부산">부산</option>
+            <option value="33.4996,126.5312,제주">제주</option>
+            <option value="37.7519,128.8761,강릉">강릉</option>
+            <option value="35.8562,129.2247,경주">경주</option>
+            <option value="34.7604,127.6622,여수">여수</option>
+            <option value="35.8242,127.1480,전주">전주</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>LATITUDE (위도)</label>
+          <input type="number" id="edit-arc-lat" step="0.0001" placeholder="예: 35.1796" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>LONGITUDE (경도)</label>
+          <input type="number" id="edit-arc-lng" step="0.0001" placeholder="예: 129.0756" />
+        </div>
+      </div>
       <div class="form-group">
         <label>TITLE</label>
         <input type="text" id="edit-arc-title" />
@@ -962,6 +1059,15 @@
       </div>
       <div id="lb-thumbs" class="arc-lb-thumbs"></div>
       <div id="lb-desc" class="arc-lightbox-desc"></div>
+      <div id="lb-location-strip" class="arc-lb-loc-strip" style="display:none;">
+        <canvas id="lb-mini-map" class="arc-lb-mini-canvas" width="136" height="156"></canvas>
+        <div class="arc-lb-loc-info">
+          <div class="arc-lb-loc-kicker">VISITED LOCATION // 이 기록에서 방문한 곳</div>
+          <div id="lb-loc-summary" class="arc-lb-loc-summary">-</div>
+          <div id="lb-loc-coords" class="arc-lb-loc-coords">-</div>
+          <button type="button" class="btn-outline arc-lb-fp-btn" id="btn-lb-open-footprints" onclick="openCurrentLightboxInFootprints()">FOOTPRINTS에서 보기 →</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1013,9 +1119,10 @@
     <span>MINIMAL MONOCHROME ARCHIVE</span>
   </footer>
 
-  <script src="js/app.js?v=2x"></script>
+  <script src="js/app.js?v=2y"></script>
   <script src="js/report.js?v=3a"></script>
-  <script src="js/footprints.js?v=2l"></script>
+  <script src="js/korea_dot_grid.js?v=1"></script>
+  <script src="js/footprints.js?v=2n"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
   <script type="module" src="js/anatomy_viewer.js?v=29"></script>
