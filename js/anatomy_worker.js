@@ -377,8 +377,8 @@ function sampleMeshContourRowsRaw(rawMesh, surfData, mobile, globalGrid) {
   if (rawMesh.suppressGlyphs) return [];
 
   const sizeScale = rawMesh.sizeScale || 1.0;
-  const stepRow = (mobile ? 0.0048 : 0.0036) * sizeScale;
-  const stepCol = (mobile ? 0.00435 : 0.00325) * sizeScale;
+  const stepRow = (mobile ? 0.00335 : 0.00238) * sizeScale;
+  const stepCol = (mobile ? 0.00305 : 0.00215) * sizeScale;
   const normalOffset = 0.00018;
   const minGap = stepCol * 0.86;
   const minGapSq = minGap * minGap;
