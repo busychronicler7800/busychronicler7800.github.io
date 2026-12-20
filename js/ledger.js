@@ -56,19 +56,19 @@
     return Number(n || 0).toLocaleString("ko-KR");
   }
 
-  // Proportional Red/Blue Delta Color (matches js/report.js hsl(2) / hsl(214))
+  // Proportional Red/Blue Delta Color (synced with 07. REPORT low-saturation tone)
   function lgDeltaTextColor(val, maxAbs) {
     const num = Number(val || 0);
     if (!Number.isFinite(num) || num === 0) return "#8c8c96";
     const denom = maxAbs > 0 ? maxAbs : Math.abs(num);
     const ratio = Math.min(1, Math.max(0, Math.abs(num) / denom));
     if (num > 0) {
-      const sat = Math.round(28 + ratio * 64);
-      const light = Math.round(78 - ratio * 20);
+      const sat = Math.round(24 + ratio * 38);
+      const light = Math.round(74 - ratio * 12);
       return `hsl(2, ${sat}%, ${light}%)`;
     } else {
-      const sat = Math.round(28 + ratio * 66);
-      const light = Math.round(78 - ratio * 20);
+      const sat = Math.round(24 + ratio * 38);
+      const light = Math.round(74 - ratio * 12);
       return `hsl(214, ${sat}%, ${light}%)`;
     }
   }
@@ -108,13 +108,15 @@
     const diff = curr - prev;
     const pct = calcWowPct(curr, prev);
     const color = lgDeltaTextColor(pct, maxAbsPct);
-    const sign = diff > 0 ? "+" : diff < 0 ? "" : "±";
-    const arrow = diff > 0 ? "▲" : diff < 0 ? "▼" : "—";
+    const sign = diff > 0 ? "+" : diff < 0 ? "" : "";
     if (prev === 0 && curr === 0) {
-      return `<span style="color:#777777;">WoW 0${unitSuffix || ""}</span>`;
+      return `<span style="color:#8c8c96;">0${unitSuffix || ""}</span>`;
     }
-    const pctText = prev > 0 ? `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%` : "NEW";
-    return `<span style="color:${color}; font-weight:600;">${arrow} ${pctText} (${sign}${fmt(diff)}${unitSuffix || ""})</span>`;
+    if (prev === 0) {
+      return `<span style="color:${color}; font-weight:600;">${sign}${fmt(diff)}${unitSuffix || ""}</span>`;
+    }
+    const pctText = `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`;
+    return `<span style="color:${color}; font-weight:600;">${sign}${fmt(diff)}${unitSuffix || ""} (${pctText})</span>`;
   }
 
   function showBanner(msg) {
@@ -214,8 +216,8 @@
       state.loaded = true;
 
       if (syncEl) {
-        const nowStr = new Date().toLocaleTimeString("ko-KR", { hour12: false });
-        syncEl.textContent = `SYNC ${nowStr} · ${fmt(state.events.length)} EV`;
+        const nowStr = new Date().toLocaleString("ko-KR", { hour12: false });
+        syncEl.textContent = `UPDATED : ${nowStr} · ${fmt(state.events.length)} EVENTS`;
       }
 
       renderAll();
@@ -249,9 +251,6 @@
     const evCur = evCurArr.length;
     const evPrev = evPrevArr.length;
 
-    const valCur = evCurArr.reduce((s, e) => s + Number(e.retail_price || 0), 0);
-    const valPrev = evPrevArr.reduce((s, e) => s + Number(e.retail_price || 0), 0);
-
     const settledGfs = state.gifticons.filter(g => g.settle_status === "settled" || g.settle_status === "sold");
     const cashCur = settledGfs
       .filter(g => inRange(g.settled_at || g.sold_at || g.won_at, curStart, today))
@@ -263,7 +262,6 @@
     const pcts = [
       Math.abs(calcWowPct(ptsCur, ptsPrev)),
       Math.abs(calcWowPct(evCur, evPrev)),
-      Math.abs(calcWowPct(valCur, valPrev)),
       Math.abs(calcWowPct(cashCur, cashPrev))
     ];
     const maxAbsPct = Math.max(...pcts, 25);
@@ -272,7 +270,6 @@
       rangeLabel: `${curStart.slice(5)}~${today.slice(5)} vs ${prevStart.slice(5)}~${prevEnd.slice(5)}`,
       pts: { cur: ptsCur, prev: ptsPrev },
       events: { cur: evCur, prev: evPrev },
-      expected: { cur: valCur, prev: valPrev },
       cash: { cur: cashCur, prev: cashPrev },
       maxAbsPct
     };
@@ -292,7 +289,7 @@
     renderPanelsSection();
   }
 
-  // 1. EXECUTIVE KPI STRIP (5 COLUMNS)
+  // 1. EXECUTIVE KPI STRIP (4 COLUMNS / MOBILE 2x2 — 07. REPORT STYLE)
   function renderKPIs(wow) {
     const settled = state.gifticons.filter(g => g.settle_status === "settled" || g.settle_status === "sold");
     const realizedCash = settled.reduce((s, g) => s + Number(g.sold_price || 0), 0);
@@ -301,10 +298,6 @@
 
     const panelBalances = state.points.filter(p => p.record_type === "panel_balance");
     const totalPoints = panelBalances.reduce((s, p) => s + Number(p.points || 0), 0);
-
-    const appliedEvents = state.events.filter(e => e.status === "applied");
-    const expectedValue = appliedEvents.reduce((s, e) => s + Number(e.retail_price || 0), 0);
-    const pricedApplied = appliedEvents.filter(e => Number(e.retail_price || 0) > 0).length;
 
     const wonCount = state.events.filter(e => e.status === "won").length;
     const lostCount = state.events.filter(e => e.status === "lost").length;
@@ -316,38 +309,31 @@
 
     el.innerHTML = `
       <div class="lg-kpi-card">
-        <div class="lg-kpi-top"><span>실현 현금</span><span>KRW</span></div>
+        <div class="lg-kpi-top">REALIZED CASH (실현 현금)</div>
         <div class="lg-kpi-val">${fmt(realizedCash)}원</div>
         <div class="lg-kpi-sub">기프티콘 정산 완료 ${fmt(settled.length)}건</div>
-        <div class="lg-kpi-wow"><span>7D WoW</span>${formatWowBadge(wow.cash.cur, wow.cash.prev, wow.maxAbsPct, "원")}</div>
+        <div class="lg-kpi-wow">전주비 ${formatWowBadge(wow.cash.cur, wow.cash.prev, wow.maxAbsPct, "원")}</div>
       </div>
 
       <div class="lg-kpi-card">
-        <div class="lg-kpi-top"><span>보유 적립금</span><span>PTS</span></div>
+        <div class="lg-kpi-top">POINTS BALANCE (보유 적립금)</div>
         <div class="lg-kpi-val">${fmt(totalPoints)}P</div>
         <div class="lg-kpi-sub">패널 ${fmt(panelBalances.length)}곳 잔액 합산</div>
-        <div class="lg-kpi-wow"><span>7D 적립</span>${formatWowBadge(wow.pts.cur, wow.pts.prev, wow.maxAbsPct, "P")}</div>
+        <div class="lg-kpi-wow">전주비 ${formatWowBadge(wow.pts.cur, wow.pts.prev, wow.maxAbsPct, "P")}</div>
       </div>
 
       <div class="lg-kpi-card">
-        <div class="lg-kpi-top"><span>진행 중 기대가액</span><span>PIPELINE</span></div>
-        <div class="lg-kpi-val">${fmt(expectedValue)}원</div>
-        <div class="lg-kpi-sub">대기 ${fmt(appliedEvents.length)}건 중 단가 기재 ${fmt(pricedApplied)}건</div>
-        <div class="lg-kpi-wow"><span>7D 신규</span>${formatWowBadge(wow.expected.cur, wow.expected.prev, wow.maxAbsPct, "원")}</div>
-      </div>
-
-      <div class="lg-kpi-card">
-        <div class="lg-kpi-top"><span>확정 당첨률</span><span>WIN RATE</span></div>
+        <div class="lg-kpi-top">WIN RATE (확정 당첨률)</div>
         <div class="lg-kpi-val">${winRate.toFixed(1)}%</div>
-        <div class="lg-kpi-sub">당첨 ${fmt(wonCount)} / 확정 ${fmt(confirmed)} · 전체 ${fmt(state.events.length)}건</div>
-        <div class="lg-kpi-wow"><span>7D 응모</span>${formatWowBadge(wow.events.cur, wow.events.prev, wow.maxAbsPct, "건")}</div>
+        <div class="lg-kpi-sub">당첨 ${fmt(wonCount)} / 확정 ${fmt(confirmed)} · 총 ${fmt(state.events.length)}건</div>
+        <div class="lg-kpi-wow">전주비 ${formatWowBadge(wow.events.cur, wow.events.prev, wow.maxAbsPct, "건")}</div>
       </div>
 
       <div class="lg-kpi-card">
-        <div class="lg-kpi-top"><span>평균 현금화 효율</span><span>YIELD</span></div>
+        <div class="lg-kpi-top">CASH YIELD (현금화 효율)</div>
         <div class="lg-kpi-val">${cashEff.toFixed(1)}%</div>
         <div class="lg-kpi-sub">판매 ${fmt(realizedCash)}원 / 원가 ${fmt(retailSettled)}원</div>
-        <div class="lg-kpi-wow"><span>정산 장부</span><span style="color:#d4d4d8;">총 ${fmt(state.gifticons.length)}건 등록</span></div>
+        <div class="lg-kpi-wow">정산 장부 총 ${fmt(state.gifticons.length)}건 등록</div>
       </div>
     `;
   }
@@ -359,19 +345,19 @@
       <div class="lg-wow-head">WEEKLY WoW DELTA // ${esc(wow.rangeLabel)}</div>
       <div class="lg-wow-chips">
         <div class="lg-wow-chip">
-          <span class="lg-wow-chip-label">적립금</span>
+          <span class="lg-wow-chip-label">실현 현금</span>
+          <span>${fmt(wow.cash.cur)}원</span>
+          ${formatWowBadge(wow.cash.cur, wow.cash.prev, wow.maxAbsPct, "원")}
+        </div>
+        <div class="lg-wow-chip">
+          <span class="lg-wow-chip-label">주간 적립</span>
           <span>${fmt(wow.pts.cur)}P</span>
           ${formatWowBadge(wow.pts.cur, wow.pts.prev, wow.maxAbsPct, "P")}
         </div>
         <div class="lg-wow-chip">
-          <span class="lg-wow-chip-label">응모</span>
+          <span class="lg-wow-chip-label">주간 응모</span>
           <span>${fmt(wow.events.cur)}건</span>
           ${formatWowBadge(wow.events.cur, wow.events.prev, wow.maxAbsPct, "건")}
-        </div>
-        <div class="lg-wow-chip">
-          <span class="lg-wow-chip-label">기대가액</span>
-          <span>${fmt(wow.expected.cur)}원</span>
-          ${formatWowBadge(wow.expected.cur, wow.expected.prev, wow.maxAbsPct, "원")}
         </div>
       </div>
     `;
@@ -727,7 +713,6 @@
     const overdue = state.events.filter(
       e => e.status === "applied" && e.announce_date && e.announce_date < today
     );
-    const overdueVal = overdue.reduce((s, e) => s + Number(e.retail_price || 0), 0);
 
     // Panel highlights
     const panels = state.points
@@ -780,7 +765,7 @@
           <div class="lg-insight-metric">${fmt(overdue.length)}건 미확인</div>
           <p class="lg-insight-body">
             발표일(${esc(today)} 이전)이 경과했으나 아직 <strong>applied</strong> 상태인 이벤트가
-            <strong>${fmt(overdue.length)}건</strong> (기재 기대가액 ${fmt(overdueVal)}원) 있습니다.
+            <strong>${fmt(overdue.length)}건</strong> 있습니다.
             당첨·미당첨 확정 시 당첨률 지표가 정확해집니다.
           </p>
         </div>

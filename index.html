@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="styles.css?v=3c" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
   <link rel="stylesheet" href="anatomy_viewer.css?v=14" />
-  <link rel="stylesheet" href="ledger.css?v=1" />
+  <link rel="stylesheet" href="ledger.css?v=2" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -979,20 +979,19 @@
     <section id="sec-ledger" class="section">
       <div class="lg-shell">
         <div class="lg-header">
-          <div>
-            <div class="lg-eyebrow">INDEX 08 // EVENT &amp; YIELD ARCHIVE</div>
-            <h2 class="lg-title">SSALMUK LEDGER</h2>
+          <div class="lg-header-left">
+            <h2 class="lg-title">08. SSALMUK LEDGER (EVENT &amp; YIELD)</h2>
+            <span class="lg-sync-meta" id="lg-sync-meta">UPDATED : —</span>
           </div>
           <div class="lg-header-actions">
-            <span class="lg-sync-meta" id="lg-sync-meta">SYNC —</span>
-            <button type="button" class="btn-outline" onclick="window.loadLedgerDashboard(true)">REFRESH</button>
-            <button type="button" class="btn" onclick="window.ledgerOpenImportModal()">+ IMPORT JSON</button>
+            <button type="button" class="btn-outline lg-head-btn" onclick="window.loadLedgerDashboard(true)">REFRESH</button>
+            <button type="button" class="btn-outline lg-head-btn" onclick="window.ledgerOpenImportModal()">+ IMPORT JSON</button>
           </div>
         </div>
 
         <div id="lg-error-banner" class="lg-error-banner" role="alert"></div>
 
-        <!-- 1. EXECUTIVE KPI STRIP (5 COLUMNS) -->
+        <!-- 1. EXECUTIVE KPI STRIP (4 COLUMNS / MOBILE 2x2) -->
         <div id="lg-kpi-grid" class="lg-kpi-grid"></div>
 
         <!-- WEEKLY WoW DELTA SUMMARY STRIP -->
@@ -1469,7 +1468,7 @@
   <script src="js/footprints.js?v=4a"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script src="js/ledger.js?v=1"></script>
+  <script src="js/ledger.js?v=2"></script>
   <script type="module" src="js/anatomy_viewer.js?v=33"></script>
 </body>
 </html>
