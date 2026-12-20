@@ -835,3 +835,247 @@
     display: none;
   }
 }
+
+/* =========================================================
+   LIGHT / INVERT THEME (DARK INK ON #F6F6F6 GALLERY PAPER)
+   ========================================================= */
+body.av-body.av-invert {
+  background: #f6f6f6;
+  color: #111111;
+}
+
+body.av-body.av-invert header,
+body.av-body.av-invert footer {
+  background: #f6f6f6;
+  border-color: #d4d4d8;
+  color: #52525b;
+}
+
+body.av-body.av-invert header .brand,
+body.av-body.av-invert header .nav-btn.active {
+  color: #111111;
+  border-color: #111111;
+}
+
+body.av-body.av-invert header .nav-btn {
+  color: #666670;
+}
+
+body.av-body.av-invert header .nav-btn:hover {
+  color: #111111;
+}
+
+body.av-body.av-invert .header-auth-btn {
+  background: #ffffff;
+  color: #111111;
+  border-color: #a1a1aa;
+}
+
+.av-main.av-invert .av-status-bar,
+.av-embedded-wrap.av-invert .av-status-bar {
+  background: #ffffff;
+  border-color: #d4d4d8;
+}
+
+.av-main.av-invert .av-work-title,
+.av-embedded-wrap.av-invert .av-work-title {
+  color: #111111;
+}
+
+.av-main.av-invert .av-top-btn,
+.av-embedded-wrap.av-invert .av-top-btn {
+  background: #f6f6f6;
+  color: #52525b;
+  border-color: #d4d4d8;
+}
+
+.av-main.av-invert .av-top-btn:hover,
+.av-embedded-wrap.av-invert .av-top-btn:hover {
+  border-color: #111111;
+  color: #111111;
+}
+
+.av-main.av-invert .av-top-btn.active,
+.av-embedded-wrap.av-invert .av-top-btn.active {
+  background: #111111;
+  color: #ffffff;
+  border-color: #111111;
+}
+
+.av-main.av-invert .av-top-sep,
+.av-embedded-wrap.av-invert .av-top-sep {
+  background: #d4d4d8;
+}
+
+.av-layout.av-invert {
+  border-color: #d4d4d8;
+  background: #f6f6f6;
+}
+
+.av-layout.av-invert .av-stage-shell {
+  background: radial-gradient(ellipse 72% 68% at 50% 42%, #ffffff 0%, #f7f7f7 58%, #ececef 100%);
+}
+
+.av-layout.av-invert .av-meta-top,
+.av-layout.av-invert .av-meta-right,
+.av-layout.av-invert .av-hud-chip,
+.av-layout.av-invert .av-hint {
+  color: #52525b;
+}
+
+.av-layout.av-invert .av-hud-chip.is-live,
+.av-layout.av-invert .av-telemetry {
+  color: #18181b;
+}
+
+.av-layout.av-invert .av-controls .btn-outline {
+  background: rgba(255, 255, 255, 0.86);
+  color: #18181b;
+  border-color: #b4b4bc;
+  opacity: 0.9;
+}
+
+.av-layout.av-invert .av-controls .btn-outline:hover:not(:disabled) {
+  border-color: #111111;
+  color: #111111;
+  opacity: 1;
+}
+
+.av-layout.av-invert .av-controls .btn-outline.active,
+.av-layout.av-invert .av-panel-actions .btn-outline.active {
+  background: #111111;
+  color: #ffffff;
+  border-color: #111111;
+}
+
+.av-layout.av-invert .av-panel,
+.av-layout.av-invert.has-selection .av-panel {
+  background: #ffffff;
+  color: #111111;
+  border-left-color: #d4d4d8;
+}
+
+.av-layout.av-invert .av-panel-head,
+.av-layout.av-invert .av-picker,
+.av-layout.av-invert .av-detail-top,
+.av-layout.av-invert .av-chip-section,
+.av-layout.av-invert .av-detail-head {
+  border-color: #e4e4e7;
+  background: #ffffff;
+}
+
+.av-layout.av-invert .av-kicker,
+.av-layout.av-invert .av-panel-title,
+.av-layout.av-invert .av-name-ko,
+.av-layout.av-invert .av-empty-title,
+.av-layout.av-invert .av-spec-val,
+.av-layout.av-invert .av-detail-title,
+.av-layout.av-invert .av-spec-body {
+  color: #111111;
+}
+
+.av-layout.av-invert .av-name-en,
+.av-layout.av-invert .av-mesh-tag,
+.av-layout.av-invert .av-detail-sub,
+.av-layout.av-invert .av-detail-meshid,
+.av-layout.av-invert .av-spec-label,
+.av-layout.av-invert .av-panel-badge {
+  color: #52525b;
+  border-color: #d4d4d8;
+}
+
+.av-layout.av-invert .av-hidden-badge,
+.av-layout.av-invert .av-region-tag,
+.av-layout.av-invert .av-panel-close {
+  background: #f4f4f5;
+  color: #18181b;
+  border-color: #d4d4d8;
+}
+
+.av-layout.av-invert .av-panel-close:hover {
+  border-color: #111111;
+  color: #111111;
+}
+
+.av-layout.av-invert .av-search,
+.av-layout.av-invert .av-search-input {
+  background: #f6f6f6 !important;
+  color: #111111 !important;
+  border-color: #c4c4cc;
+}
+
+.av-layout.av-invert .av-search-input::placeholder {
+  color: #71717a;
+}
+
+.av-layout.av-invert .av-spec-item,
+.av-layout.av-invert .av-spec-card,
+.av-layout.av-invert .av-empty-state {
+  background: #f8f8f9;
+  color: #27272a;
+  border-color: #e4e4e7;
+}
+
+.av-layout.av-invert .av-spec-item.clinical {
+  border-left-color: #111111;
+}
+
+.av-layout.av-invert .av-chips,
+.av-layout.av-invert .av-panel-body {
+  scrollbar-color: #c4c4cc #f6f6f6;
+}
+
+.av-layout.av-invert .av-chips::-webkit-scrollbar-track,
+.av-layout.av-invert .av-panel-body::-webkit-scrollbar-track {
+  background: #f6f6f6;
+}
+
+.av-layout.av-invert .av-chips::-webkit-scrollbar-thumb,
+.av-layout.av-invert .av-panel-body::-webkit-scrollbar-thumb {
+  background: #c4c4cc;
+}
+
+.av-layout.av-invert .av-chip {
+  background: #f6f6f6;
+  color: #27272a;
+  border-color: #d4d4d8;
+}
+
+.av-layout.av-invert .av-chip:hover {
+  border-color: #111111;
+  color: #111111;
+}
+
+.av-layout.av-invert .av-chip.active {
+  background: #111111;
+  color: #ffffff;
+  border-color: #111111;
+}
+
+.av-layout.av-invert .av-panel .btn-outline,
+.av-layout.av-invert .av-panel .btn-sm {
+  background: #f6f6f6;
+  color: #111111;
+  border-color: #b4b4bc;
+}
+
+.av-layout.av-invert .av-panel .btn-outline:hover,
+.av-layout.av-invert .av-panel .btn-sm:hover {
+  border-color: #111111;
+  background: #111111;
+  color: #ffffff;
+}
+
+.av-layout.av-invert .av-lock-overlay {
+  background: rgba(246, 246, 246, 0.92);
+}
+
+.av-layout.av-invert .av-lock-card {
+  background: #ffffff;
+  border-color: #111111;
+  color: #111111;
+}
+
+.av-layout.av-invert .av-lock-desc {
+  color: #3f3f46;
+}

@@ -96,6 +96,8 @@ function buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize) {
 
   const INF = 1e10;
   const spread = cellSize * 0.12;
+  const blurRadius = cellSize >= 128 ? 8 : 6;
+  const blurSigma = cellSize >= 128 ? 4.2 : 3.2;
 
   for (let i = 1; i < charsCount; i++) {
     const glyphOff = i * cellPx;
@@ -120,7 +122,7 @@ function buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize) {
 
     edt2d(outerGrid, cellSize, edtF, edtD1, edtV, edtZ);
     edt2d(innerGrid, cellSize, edtF, edtD1, edtV, edtZ);
-    gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, 6, 3.2);
+    gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, blurRadius, blurSigma);
 
     const avgInk = sumAlpha / cellPx;
     const inkComp = Math.max(0.84, Math.min(1.22, Math.sqrt(0.18 / Math.max(avgInk, 0.045))));
@@ -377,13 +379,13 @@ function sampleMeshContourRowsRaw(rawMesh, surfData, mobile, globalGrid) {
   if (rawMesh.suppressGlyphs) return [];
 
   const sizeScale = rawMesh.sizeScale || 1.0;
-  const stepRow = (mobile ? 0.00335 : 0.00238) * sizeScale;
-  const stepCol = (mobile ? 0.00305 : 0.00215) * sizeScale;
-  const normalOffset = 0.00018;
-  const minGap = stepCol * 0.86;
+  const stepRow = (mobile ? 0.00255 : 0.00182) * sizeScale;
+  const stepCol = (mobile ? 0.00230 : 0.00164) * sizeScale;
+  const normalOffset = 0.00024;
+  const minGap = stepCol * 0.84;
   const minGapSq = minGap * minGap;
   const effectiveGlobalGrid = rawMesh.isBone ? null : globalGrid;
-  const globalGap = stepCol * 0.36;
+  const globalGap = stepCol * 0.34;
   const globalGapSq = globalGap * globalGap;
 
   const vertColors = rawMesh.vertColorsU8;
@@ -681,7 +683,7 @@ function sampleMeshContourRowsRaw(rawMesh, surfData, mobile, globalGrid) {
         const chain = chains[c];
         let totalLen = 0;
         for (let k = 0; k < chain.length; k++) totalLen += chain[k].len;
-        if (totalLen < stepCol * 0.45) continue;
+        if (totalLen < stepCol * 1.45) continue;
 
         let segIdx = 0;
         let segStartDist = 0;
