@@ -18,7 +18,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v29";
+const CACHE_SCHEMA_VERSION = "v31";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -204,6 +204,7 @@ const state = {
   renderMode: "typo",    // "typo" (halftone variable-weight point-cloud sculpture) | "mesh"
   scriptMode: "ko",      // "ko" (한글) | "hanja" (한자어) | "eng" (ENG) | "ascii" (ASCII) | "num" (NUM/IKEDA)
   colorEnabled: false,   // false (default strict monochrome) | true
+  invertMode: false,     // false (DARK #000000) | true (LIGHT #F6F6F6)
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
   atlasInfo: null,       // { tex, gridSize, charMap, digitBase, chars }
   mergedPoints: null,    // single draw-call THREE.Points
@@ -273,6 +274,7 @@ if (hostEl) {
   const scriptControlsEl = document.getElementById("av-script-controls");
   const scriptButtons = Array.from(document.querySelectorAll(".av-script-btn"));
   const btnColor = document.getElementById("btn-av-color");
+  const btnInvert = document.getElementById("btn-av-invert");
   const btnIsolate = document.getElementById("btn-av-isolate");
   const btnHide = document.getElementById("btn-av-hide");
   const btnReset = document.getElementById("btn-av-reset");
@@ -289,10 +291,15 @@ if (hostEl) {
   const scene = new THREE.Scene();
   scene.background = null;
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.02, 40);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.015, 25);
   camera.position.copy(state.defaultCamPos);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    powerPreference: "high-performance",
+    logarithmicDepthBuffer: true,
+  });
   renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, (window.innerWidth <= 860 ? 1.5 : 2.0)));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -307,7 +314,7 @@ if (hostEl) {
   controls.rotateSpeed = 0.78;
   controls.zoomSpeed = 0.88;
   controls.panSpeed = 0.82;
-  controls.minDistance = 0.045;
+  controls.minDistance = 0.14;
   controls.maxDistance = 9.0;
   controls.target.copy(state.defaultTarget);
   controls.update();
@@ -322,6 +329,13 @@ if (hostEl) {
   gridHelper.material.opacity = 0.26;
   scene.add(gridHelper);
 
+  const lightGridHelper = new THREE.GridHelper(3.8, 16, 0xc8c8d0, 0xdcdcde);
+  lightGridHelper.position.y = 0;
+  lightGridHelper.material.transparent = true;
+  lightGridHelper.material.opacity = 0.42;
+  lightGridHelper.visible = false;
+  scene.add(lightGridHelper);
+
   // Original picking meshes live in modelRoot (layer 1 in TYPO mode); points & occluder live in offscreen pointsScene for OIT compositing.
   const modelRoot = new THREE.Group();
   scene.add(modelRoot);
@@ -331,6 +345,9 @@ if (hostEl) {
   pointsScene.add(pointsRoot);
 
   const glCtx = renderer.getContext();
+  const gpuPtRange = glCtx.getParameter(glCtx.ALIASED_POINT_SIZE_RANGE) || [1, 64];
+  const gpuMaxPtSize = Number(gpuPtRange[1]) > 0 ? Number(gpuPtRange[1]) : 64;
+  const getMaxPointSizePx = (dpr) => Math.max(16.0, Math.min(36.0 * dpr, gpuMaxPtSize));
   const hasHalfFloatRT = Boolean(
     renderer.capabilities.isWebGL2 &&
       (glCtx.getExtension("EXT_color_buffer_float") || glCtx.getExtension("EXT_color_buffer_half_float"))
@@ -468,9 +485,8 @@ if (hostEl) {
       .trim();
     if (!s) return "근육";
     if (isEnglish) {
-      s = s.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
-      if (!s) return "MUSCLE ";
-      return `${s} `;
+      s = s.toUpperCase().replace(/[^A-Z0-9]+/g, "");
+      return s || "MUSCLE";
     }
     s = s.replace(/\s+/g, "");
     return s || "근육";
@@ -715,7 +731,7 @@ if (hostEl) {
 
     const total = chars.length;
     const gridSize = total <= 256 ? 16 : Math.ceil(Math.sqrt(total));
-    const cellSize = 64;
+    const cellSize = _mobile ? 64 : 128;
     const cellPx = cellSize * cellSize;
     const atlasDim = gridSize * cellSize;
     const glyphAlphas = new Uint8Array(total * cellPx);
@@ -728,9 +744,9 @@ if (hostEl) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    // ~22% cell padding prevents cross-cell bleed during hardware LinearMipmapLinearFilter downsampling
-    const hangulFont = `500 ${Math.floor(cellSize * 0.56)}px "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif`;
-    const monoFont = `500 ${Math.floor(cellSize * 0.60)}px "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace`;
+    // High-contrast 2048px+ glyph atlas with generous padding to prevent mip bleed
+    const hangulFont = `600 ${Math.floor(cellSize * 0.58)}px "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif`;
+    const monoFont = `600 ${Math.floor(cellSize * 0.62)}px "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace`;
 
     for (let i = 1; i < chars.length; i++) {
       const ch = chars[i];
@@ -818,7 +834,7 @@ if (hostEl) {
 
       edt2d(outerGrid, cellSize, edtF, edtD1, edtV, edtZ);
       edt2d(innerGrid, cellSize, edtF, edtD1, edtV, edtZ);
-      gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, 6, 3.2);
+      gaussianBlur2d(alphaBuf, farMass, blurTmp, cellSize, cellSize >= 128 ? 8 : 6, cellSize >= 128 ? 4.2 : 3.2);
 
       const avgInk = sumAlpha / cellPx;
       const inkComp = Math.max(0.84, Math.min(1.22, Math.sqrt(0.18 / Math.max(avgInk, 0.045))));
@@ -1169,13 +1185,13 @@ if (hostEl) {
     if (opts.suppressGlyphs) return [];
 
     const sizeScale = opts.sizeScale || 1.0;
-    const stepRow = (mobile ? 0.00335 : 0.00238) * sizeScale;
-    const stepCol = (mobile ? 0.00305 : 0.00215) * sizeScale;
-    const normalOffset = 0.00018;
-    const minGap = stepCol * 0.86;
+    const stepRow = (mobile ? 0.00255 : 0.00182) * sizeScale;
+    const stepCol = (mobile ? 0.00230 : 0.00164) * sizeScale;
+    const normalOffset = 0.00024;
+    const minGap = stepCol * 0.84;
     const minGapSq = minGap * minGap;
     const globalGrid = isBone ? null : (opts.globalGrid || null);
-    const globalGap = stepCol * 0.36;
+    const globalGap = stepCol * 0.34;
     const globalGapSq = globalGap * globalGap;
 
     const getVert = (idx) => ({
@@ -1465,7 +1481,7 @@ if (hostEl) {
         for (const chain of chains) {
           let totalLen = 0;
           for (const s of chain) totalLen += s.len;
-          if (totalLen < stepCol * 0.45) continue;
+          if (totalLen < stepCol * 1.45) continue;
 
           let segIdx = 0;
           let segStartDist = 0;
@@ -1618,8 +1634,11 @@ if (hostEl) {
     occGeom.setAttribute("position", new THREE.BufferAttribute(bundle.occPositions, 3));
     occGeom.setAttribute("aNormal", new THREE.BufferAttribute(bundle.occNormalsI8, 3, true));
     occGeom.setAttribute("aMeshId", new THREE.BufferAttribute(bundle.occMeshIdsU16, 1, false));
+    occGeom.computeBoundingSphere();
 
     const occVertexShader = `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       attribute float aMeshId;
       attribute vec3 aNormal;
       uniform sampler2D uMeshStateTex;
@@ -1630,29 +1649,44 @@ if (hostEl) {
           return;
         }
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        float viewDist = max(0.05, -mvPos.z);
-        vec3 Vdir = normalize(-mvPos.xyz);
-        mvPos.xyz -= Vdir * (0.0014 + viewDist * 0.00038);
+        float viewDist = max(0.015, -mvPos.z);
+        vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
+        mvPos.xyz -= Vdir * (0.0022 + viewDist * 0.00045);
         gl_Position = projectionMatrix * mvPos;
+        #include <logdepthbuf_vertex>
       }
     `;
 
     const occMatSolid = new THREE.ShaderMaterial({
       uniforms: { uMeshStateTex: { value: stateTex } },
       vertexShader: occVertexShader,
-      fragmentShader: `void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }`,
+      fragmentShader: `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        void main() {
+          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+          #include <logdepthbuf_fragment>
+        }
+      `,
       colorWrite: false,
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 3.5,
-      polygonOffsetUnits: 3.5,
+      polygonOffsetFactor: 4.0,
+      polygonOffsetUnits: 4.0,
     });
 
     const occMatWire = new THREE.ShaderMaterial({
       uniforms: { uMeshStateTex: { value: stateTex } },
       vertexShader: occVertexShader,
-      fragmentShader: `void main() { gl_FragColor = vec4(0.16, 0.16, 0.19, 1.0); }`,
+      fragmentShader: `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        void main() {
+          gl_FragColor = vec4(0.16, 0.16, 0.19, 1.0);
+          #include <logdepthbuf_fragment>
+        }
+      `,
       wireframe: true,
       depthWrite: true,
       side: THREE.DoubleSide,
@@ -1683,6 +1717,7 @@ if (hostEl) {
     ptGeom.setAttribute("aCharIdx", new THREE.BufferAttribute(bundle.charIdxU16, 3, false));
     ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(bundle.meshMetaU8, 4, true));
     ptGeom.setAttribute("aAo", new THREE.BufferAttribute(bundle.aoU8, 1, true));
+    ptGeom.computeBoundingSphere();
 
     const atlasTex = bundle.tex || makeAtlasDataTexture(bundle.atlasData, bundle.atlasDim);
     const charMap = bundle.charMap || buildCharMapFromArray(bundle.chars || []);
@@ -1699,11 +1734,12 @@ if (hostEl) {
     state.hasMountedPointCloud = true;
     if (bundle.dbSig) state.mountedDbSig = bundle.dbSig;
 
-    const worldSize = mobile ? 0.00305 : 0.00215;
+    const worldSize = mobile ? 0.00195 : 0.00138;
     const h = hostEl.clientHeight || 700;
     const fovRad = (camera.fov * Math.PI) / 180;
     const projScale = h / (2 * Math.tan(fovRad / 2));
     const dpr = getTargetDpr();
+    const maxPointSizePx = getMaxPointSizePx(dpr);
     const scriptNum =
       state.scriptMode === "hanja" ? 1.0 :
       state.scriptMode === "eng" ? 2.0 :
@@ -1718,13 +1754,17 @@ if (hostEl) {
         uWorldSize: { value: worldSize },
         uProjectionScale: { value: projScale },
         uDpr: { value: dpr },
+        uMaxPointSize: { value: maxPointSizePx },
         uScriptMode: { value: scriptNum },
         uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
+        uInvert: { value: state.invertMode ? 1.0 : 0.0 },
         uDigitBase: { value: digitBase },
         uTick: { value: 0.0 },
         uAccumScale: { value: ACCUM_SCALE },
       },
       vertexShader: `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
         attribute vec3 aNormal;
         attribute vec3 aCharIdx;
         attribute vec3 aColor;
@@ -1735,6 +1775,7 @@ if (hostEl) {
         uniform float uWorldSize;
         uniform float uProjectionScale;
         uniform float uDpr;
+        uniform float uMaxPointSize;
         uniform float uDigitBase;
         uniform float uTick;
 
@@ -1763,16 +1804,27 @@ if (hostEl) {
             return;
           }
 
-          vec3 Nobj = normalize(aNormal);
-          vec3 liftedPos = position + Nobj * 0.0005;
-          vec3 N = normalize(normalMatrix * Nobj);
+          vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
+          vec3 liftedPos = position + Nobj * 0.0024;
+          vec3 Nraw = normalMatrix * Nobj;
+          vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
-          vec3 V = normalize(-mvPosition.xyz);
-          float dist = max(0.05, -mvPosition.z);
-          mvPosition.xyz += V * (0.0013 + dist * 0.00025);
-          gl_Position = projectionMatrix * mvPosition;
-
+          vec3 V = length(mvPosition.xyz) > 1e-4 ? normalize(-mvPosition.xyz) : vec3(0.0, 0.0, 1.0);
           float ndotv = dot(N, V);
+
+          // Strict backface culling stops rear/side glyphs from colliding during max-zoom rotation
+          if (ndotv < 0.05) {
+            gl_PointSize = 0.0;
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+          }
+
+          float dist = max(0.015, -mvPosition.z);
+          float viewPull = min(0.0018 + dist * 0.00028, max(0.0, dist - 0.018));
+          mvPosition.xyz += V * viewPull;
+          gl_Position = projectionMatrix * mvPosition;
+          #include <logdepthbuf_vertex>
+
           vFacing = ndotv;
           vCharIdx = aCharIdx;
           vColor = aColor;
@@ -1790,26 +1842,26 @@ if (hostEl) {
           float diff = mix(max(keyDot, 0.0), pow(halfLambert, 1.90), 0.36);
           float fill = max(dot(N, fillDir), 0.0) * 0.16;
           float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.26;
-          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.4) * 0.14 * smoothstep(0.06, 0.45, diff);
+          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.4) * 0.16 * smoothstep(0.04, 0.45, diff);
           float hemi = mix(0.86, 1.08, smoothstep(0.05, 1.68, position.y));
 
-          float rawShade = clamp((0.035 + diff * 0.85 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
+          float rawShade = clamp((0.04 + diff * 0.85 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
           vRim = rim;
-          vShade = pow(rawShade, 1.32);
+          vShade = pow(rawShade, 1.28);
 
-          // Nyquist point sizing: physical minimum >= 3.2px (sigma >= 0.85px) stops sub-pixel twinkling at ~1M density
-          float angleShrink = mix(0.84, 1.0, smoothstep(0.04, 0.42, ndotv));
-          float halftoneScale = mix(0.76, 1.05, smoothstep(0.04, 0.88, vShade));
+          // Ultra-dense micro point sizing with safe GPU max clamp
+          float angleShrink = mix(0.88, 1.0, smoothstep(0.06, 0.42, ndotv));
+          float halftoneScale = mix(0.78, 1.04, smoothstep(0.04, 0.88, vShade));
           float rawPxCss = (uWorldSize * aMeshMeta.w * halftoneScale * angleShrink * uProjectionScale) / dist;
           float rawPxPhys = rawPxCss * uDpr;
-          float ptSizePhys = clamp(rawPxPhys, 3.2, 64.0 * uDpr);
-          gl_PointSize = (ndotv < -0.02) ? 0.0 : ptSizePhys;
+          float ptSizePhys = clamp(rawPxPhys, 1.8 * uDpr, uMaxPointSize);
+          gl_PointSize = ptSizePhys;
 
           vRawPxCss = rawPxCss;
           vPtSizePhys = ptSizePhys;
           float areaRatio = clamp(rawPxPhys / max(ptSizePhys, 1.0), 0.06, 1.0);
-          vEnergyAtten = pow(areaRatio, 1.85) * mix(0.68, 1.0, smoothstep(1.6, 5.2, rawPxCss));
-          vCloseBoost = mix(1.0, 1.26, smoothstep(5.0, 12.0, rawPxCss));
+          vEnergyAtten = pow(areaRatio, 1.60) * mix(0.78, 1.0, smoothstep(1.3, 4.5, rawPxCss));
+          vCloseBoost = mix(1.0, 1.28, smoothstep(4.0, 10.0, rawPxCss));
 
           // Ryoji Ikeda horizontal telemetry bands & binary/decimal numeric stream
           float band = floor(position.y * 64.0);
@@ -1826,10 +1878,13 @@ if (hostEl) {
         }
       `,
       fragmentShader: `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
         uniform sampler2D uAtlas;
         uniform float uGridSize;
         uniform float uScriptMode;
         uniform float uColorEnabled;
+        uniform float uInvert;
         uniform float uAccumScale;
 
         varying vec3 vCharIdx;
@@ -1865,19 +1920,20 @@ if (hostEl) {
           float softDot = exp(-0.5 * dot(centered, centered) / (sigmaUv * sigmaUv)) * smoothstep(0.50, 0.34, r);
           float dotWeighted = softDot * mix(0.76, 1.08, clamp(texel.b * 1.25, 0.0, 1.0));
 
-          // Mid-range: crisp glyph alpha; Close-up: crisp SDF edges
-          float weightEdge = mix(0.535, 0.465, smoothstep(0.06, 0.92, shadeVal));
-          float sdfAa = clamp(1.10 / max(ptSizePhys, 1.0), 0.016, 0.20);
+          // Mid-range: crisp glyph alpha; Close-up: razor-sharp SDF edges
+          float weightEdge = mix(0.525, 0.455, smoothstep(0.06, 0.92, shadeVal));
+          float sdfAa = clamp(0.95 / max(ptSizePhys, 1.0), 0.012, 0.16);
           float sdfGlyph = smoothstep(weightEdge - sdfAa, weightEdge + sdfAa, texel.r);
           float mipGlyph = texel.g;
-          float textGlyph = mix(mipGlyph, sdfGlyph, smoothstep(7.2, 12.5, rawPxCss));
+          float textGlyph = mix(mipGlyph, sdfGlyph, smoothstep(5.4, 9.6, rawPxCss));
 
-          float textFactor = smoothstep(4.2, 9.2, rawPxCss);
+          float textFactor = smoothstep(3.4, 7.2, rawPxCss);
           return mix(dotWeighted, textGlyph, textFactor);
         }
 
         void main() {
-          float ef = smoothstep(0.02, 0.42, vFacing);
+          #include <logdepthbuf_fragment>
+          float ef = smoothstep(0.05, 0.38, vFacing);
           float edgeFade = ef * ef;
           if (edgeFade <= 0.0008) discard;
 
@@ -1917,7 +1973,46 @@ if (hostEl) {
           vec3 outCol;
           float opacityWeight;
 
-          if (uColorEnabled > 0.5) {
+          if (uInvert > 0.5) {
+            // LIGHT / INVERT MODE: dark architectural ink on bright paper (#F6F6F6)
+            float inkDepth = clamp((1.0 - shadeEff) * 0.78 + (1.0 - clamp(vFacing, 0.0, 1.0)) * 0.30, 0.0, 1.0);
+            if (uColorEnabled > 0.5) {
+              float gray = dot(vColor, vec3(0.299, 0.587, 0.114));
+              vec3 mutedRgb = mix(vec3(gray), vColor, 0.70);
+              vec3 plateCol = mutedRgb * mix(0.52, 0.92, shadeEff) + vec3(0.04);
+              if (isIkedaNum > 0.5) plateCol *= mix(0.90, 1.04, step(0.5, vBandTone));
+
+              if (isSelected > 0.5) {
+                outCol = mix(plateCol * 0.72, vec3(0.04), 0.28) * inkComp;
+                opacityWeight = mix(0.84, 1.05, inkDepth) * mix(1.0, inkComp, 0.5);
+              } else if (isDimmed > 0.5) {
+                outCol = mix(plateCol, vec3(0.64), 0.56) * inkComp;
+                opacityWeight = mix(0.44, 0.66, inkDepth) * mix(1.0, inkComp, 0.5);
+              } else if (isHovered > 0.5) {
+                outCol = plateCol * 0.85 * inkComp;
+                opacityWeight = mix(0.68, 0.98, inkDepth) * mix(1.0, inkComp, 0.5);
+              } else {
+                outCol = plateCol * inkComp;
+                opacityWeight = mix(0.48, 0.96, inkDepth) * mix(0.65, 1.0, toneScale) * mix(1.0, inkComp, 0.5);
+              }
+            } else {
+              float boneShift = isIkedaNum > 0.5 ? 1.0 : mix(0.92, 1.08, vIsBone);
+              if (isSelected > 0.5) {
+                outCol = vec3(mix(0.10, 0.015, inkDepth)) * inkComp;
+                opacityWeight = mix(0.84, 1.05, inkDepth) * mix(1.0, inkComp, 0.5);
+              } else if (isHovered > 0.5) {
+                outCol = vec3(mix(0.24, 0.06, inkDepth)) * boneShift * inkComp;
+                opacityWeight = mix(0.68, 0.98, inkDepth) * mix(1.0, inkComp, 0.5);
+              } else if (isDimmed > 0.5) {
+                // Calm mid-light gray clearly distinct from #F6F6F6 background for easy clicking
+                outCol = vec3(mix(0.66, 0.48, inkDepth)) * boneShift * inkComp;
+                opacityWeight = mix(0.44, 0.66, inkDepth) * mix(1.0, inkComp, 0.5);
+              } else {
+                outCol = vec3(mix(0.38, 0.04, inkDepth)) * boneShift * inkComp;
+                opacityWeight = mix(0.46, 0.96, inkDepth) * mix(0.65, 1.0, toneScale) * mix(1.0, inkComp, 0.5);
+              }
+            }
+          } else if (uColorEnabled > 0.5) {
             float gray = dot(vColor, vec3(0.299, 0.587, 0.114));
             vec3 mutedRgb = mix(vec3(gray), vColor, 0.66);
             vec3 shadedCol = mutedRgb * mix(0.06, 1.02, shadeEff) * toneScale * vCloseBoost + vec3(vRim * 0.14 * toneScale);
@@ -1927,8 +2022,8 @@ if (hostEl) {
               outCol = mix(shadedCol * 1.18, vec3(0.98), 0.16 + vRim * 0.28) * inkComp;
               opacityWeight = mix(0.74, 1.05, shadeEff) * mix(1.0, inkComp, 0.5);
             } else if (isDimmed > 0.5) {
-              outCol = shadedCol * 0.28 * inkComp;
-              opacityWeight = mix(0.14, 0.44, shadeEff) * mix(1.0, inkComp, 0.5);
+              outCol = (shadedCol * 0.46 + vec3(vRim * 0.18)) * inkComp;
+              opacityWeight = mix(0.42, 0.68, shadeEff) * mix(1.0, inkComp, 0.5);
             } else if (isHovered > 0.5) {
               outCol = (shadedCol * 1.12 + vec3(vRim * 0.16)) * inkComp;
               opacityWeight = mix(0.54, 1.0, shadeEff) * mix(1.0, inkComp, 0.5);
@@ -1951,8 +2046,9 @@ if (hostEl) {
               outCol = monoTone * hovLum;
               opacityWeight = mix(0.48, 1.0, shadeEff) * mix(1.0, inkComp, 0.5);
             } else if (isDimmed > 0.5) {
-              outCol = monoTone * (mix(0.03, 0.22, shadeEff) * toneScale * inkComp);
-              opacityWeight = mix(0.14, 0.44, shadeEff) * mix(1.0, inkComp, 0.5);
+              // ~35-42% calm mid-tone + rim light so unselected muscles remain easily clickable
+              outCol = monoTone * (mix(0.24, 0.44, shadeEff) * toneScale * inkComp + vRim * 0.22);
+              opacityWeight = mix(0.42, 0.68, shadeEff) * mix(1.0, inkComp, 0.5);
             } else {
               outCol = monoTone * (mix(0.04, 1.00, shadeEff) * toneScale * vCloseBoost * cadence * inkComp);
               opacityWeight = mix(0.16, 1.0, smoothstep(0.0, 0.80, shadeEff)) * mix(0.50, 1.0, toneScale) * mix(1.0, inkComp, 0.5);
@@ -2156,6 +2252,7 @@ if (hostEl) {
         uOrigColor: { value: origColor },
         uIsBone: { value: isBone ? 1.0 : 0.0 },
         uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
+        uInvert: { value: state.invertMode ? 1.0 : 0.0 },
         uSelected: { value: 0.0 },
         uHovered: { value: 0.0 },
         uDimmed: { value: 0.0 },
@@ -2179,6 +2276,7 @@ if (hostEl) {
         uniform vec3 uOrigColor;
         uniform float uIsBone;
         uniform float uColorEnabled;
+        uniform float uInvert;
         uniform float uSelected;
         uniform float uHovered;
         uniform float uDimmed;
@@ -2205,20 +2303,37 @@ if (hostEl) {
           float lightScalar = pow(clamp(0.18 + keyDiff * 0.66 + fillDiff + backDiff, 0.0, 1.0), 0.96);
 
           vec3 col;
-          if (uColorEnabled > 0.5) {
+          if (uInvert > 0.5) {
+            if (uColorEnabled > 0.5) {
+              vec3 texRgb = uHasOrigTex > 0.5 ? texture2D(uOrigTex, vUv).rgb : uOrigColor;
+              float g = dot(texRgb, vec3(0.299, 0.587, 0.114));
+              vec3 mutedRgb = mix(vec3(g), texRgb, 0.68);
+              col = mutedRgb * mix(0.55, 0.96, lightScalar) + vec3(spec * 0.35);
+              if (uSelected > 0.5) col = col * 0.78;
+              else if (uDimmed > 0.5) col = mix(col, vec3(0.72), 0.52);
+              else if (uHovered > 0.5) col = col * 0.88;
+            } else {
+              float shade = 1.0 - lightScalar;
+              float v = mix(0.46, 0.10, shade) * (uIsBone > 0.5 ? 1.06 : 0.94);
+              if (uSelected > 0.5) v = mix(0.20, 0.03, shade);
+              else if (uHovered > 0.5) v = mix(0.32, 0.07, shade);
+              else if (uDimmed > 0.5) v = mix(0.76, 0.56, shade);
+              col = vec3(v);
+            }
+          } else if (uColorEnabled > 0.5) {
             vec3 texRgb = uHasOrigTex > 0.5 ? texture2D(uOrigTex, vUv).rgb : uOrigColor;
             float g = dot(texRgb, vec3(0.299, 0.587, 0.114));
             vec3 mutedRgb = mix(vec3(g), texRgb, 0.68);
             col = mutedRgb * lightScalar + vec3(spec * 0.7);
             if (uSelected > 0.5) col = col * 1.18 + vec3(0.22 * fresnel);
-            else if (uDimmed > 0.5) col *= 0.30;
+            else if (uDimmed > 0.5) col = col * 0.48 + vec3(0.10 * fresnel);
             else if (uHovered > 0.5) col = col * 1.10 + vec3(0.12 * fresnel);
           } else {
             float baseTone = uIsBone > 0.5 ? 0.66 : 0.78;
             if (uSelected > 0.5) baseTone = 0.92;
             else if (uHovered > 0.5) baseTone = 0.84;
-            else if (uDimmed > 0.5) baseTone *= 0.32;
-            float v = 0.08 + baseTone * lightScalar + spec * (uSelected > 0.5 ? 0.8 : 0.35) + (uSelected > 0.5 ? 0.22 : 0.10) * fresnel;
+            else if (uDimmed > 0.5) baseTone *= 0.46;
+            float v = 0.08 + baseTone * lightScalar + spec * (uSelected > 0.5 ? 0.8 : 0.35) + (uSelected > 0.5 ? 0.22 : (uDimmed > 0.5 ? 0.14 : 0.10)) * fresnel;
             col = vec3(v);
           }
           gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -3061,7 +3176,7 @@ if (hostEl) {
     };
 
     try {
-      const worker = new Worker("js/anatomy_worker.js?v=6");
+      const worker = new Worker("js/anatomy_worker.js?v=7");
       state.activeWorker = worker;
 
       const transferables = [sheet.glyphAlphas.buffer];
@@ -3323,6 +3438,7 @@ if (hostEl) {
     const hasSel = Boolean(state.selectedMesh);
     const isTypo = state.renderMode === "typo";
     const isColor = state.colorEnabled;
+    const isInvert = state.invertMode;
     const scriptNum =
       state.scriptMode === "hanja" ? 1.0 :
       state.scriptMode === "eng" ? 2.0 :
@@ -3331,7 +3447,15 @@ if (hostEl) {
 
     if (layoutEl) {
       layoutEl.classList.toggle("has-selection", hasSel);
+      layoutEl.classList.toggle("av-invert", isInvert);
     }
+    const mainWrap = hostEl.closest(".av-main") || hostEl.closest(".av-embedded-wrap");
+    if (mainWrap) mainWrap.classList.toggle("av-invert", isInvert);
+    if (document.body.classList.contains("av-body")) {
+      document.body.classList.toggle("av-invert", isInvert);
+    }
+    if (gridHelper) gridHelper.visible = !isInvert;
+    if (lightGridHelper) lightGridHelper.visible = isInvert;
 
     const stateData = state.meshStateData;
     const stateTex = state.meshStateTex;
@@ -3365,6 +3489,7 @@ if (hostEl) {
           mesh.material = mvMat;
           mvMat.wireframe = state.wireframe;
           mvMat.uniforms.uColorEnabled.value = isColor ? 1.0 : 0.0;
+          if (mvMat.uniforms.uInvert) mvMat.uniforms.uInvert.value = isInvert ? 1.0 : 0.0;
           mvMat.uniforms.uSelected.value = isSelected ? 1.0 : 0.0;
           mvMat.uniforms.uHovered.value = isHovered ? 1.0 : 0.0;
           mvMat.uniforms.uDimmed.value = hasSel && !isSelected ? 1.0 : 0.0;
@@ -3389,6 +3514,7 @@ if (hostEl) {
       const pu = state.mergedPoints.material.uniforms;
       pu.uScriptMode.value = scriptNum;
       pu.uColorEnabled.value = isColor ? 1.0 : 0.0;
+      if (pu.uInvert) pu.uInvert.value = isInvert ? 1.0 : 0.0;
     }
 
     if (btnModeTypo) btnModeTypo.classList.toggle("active", isTypo);
@@ -3405,9 +3531,13 @@ if (hostEl) {
       btnColor.classList.toggle("active", isColor);
       btnColor.textContent = "COLOR";
     }
+    if (btnInvert) {
+      btnInvert.classList.toggle("active", isInvert);
+      btnInvert.textContent = isInvert ? "LIGHT" : "INVERT";
+    }
     if (toneBadgeEl) {
       const modeDesc = isTypo ? `TYPO (${SCRIPT_LABEL_MAP[state.scriptMode] || "한글"})` : "MESH";
-      toneBadgeEl.textContent = `${modeDesc} · ${isColor ? "COLOR" : "MONO"}`;
+      toneBadgeEl.textContent = `${modeDesc} · ${isColor ? "COLOR" : "MONO"}${isInvert ? " · LIGHT" : ""}`;
     }
     if (btnIsolate) {
       btnIsolate.disabled = !hasSel;
@@ -3807,6 +3937,12 @@ if (hostEl) {
       applyVisualState();
     });
   }
+  if (btnInvert) {
+    btnInvert.addEventListener("click", () => {
+      state.invertMode = !state.invertMode;
+      applyVisualState();
+    });
+  }
   if (btnIsolate) btnIsolate.addEventListener("click", toggleIsolate);
   if (btnHide) btnHide.addEventListener("click", hideSelectedMesh);
   if (btnReset) btnReset.addEventListener("click", resetViewer);
@@ -3867,6 +4003,9 @@ if (hostEl) {
       const projScale = h / (2 * Math.tan(fovRad / 2));
       state.mergedPoints.material.uniforms.uProjectionScale.value = projScale;
       state.mergedPoints.material.uniforms.uDpr.value = dpr;
+      if (state.mergedPoints.material.uniforms.uMaxPointSize) {
+        state.mergedPoints.material.uniforms.uMaxPointSize.value = getMaxPointSizePx(dpr);
+      }
     }
   }
 
