@@ -18,7 +18,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v29";
+const CACHE_SCHEMA_VERSION = "v30";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -289,7 +289,7 @@ if (hostEl) {
   const scene = new THREE.Scene();
   scene.background = null;
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.02, 40);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.005, 40);
   camera.position.copy(state.defaultCamPos);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
@@ -307,7 +307,7 @@ if (hostEl) {
   controls.rotateSpeed = 0.78;
   controls.zoomSpeed = 0.88;
   controls.panSpeed = 0.82;
-  controls.minDistance = 0.045;
+  controls.minDistance = 0.14;
   controls.maxDistance = 9.0;
   controls.target.copy(state.defaultTarget);
   controls.update();
@@ -331,6 +331,9 @@ if (hostEl) {
   pointsScene.add(pointsRoot);
 
   const glCtx = renderer.getContext();
+  const gpuPtRange = glCtx.getParameter(glCtx.ALIASED_POINT_SIZE_RANGE) || [1, 64];
+  const gpuMaxPtSize = Number(gpuPtRange[1]) > 0 ? Number(gpuPtRange[1]) : 64;
+  const getMaxPointSizePx = (dpr) => Math.max(16.0, Math.min(36.0 * dpr, gpuMaxPtSize));
   const hasHalfFloatRT = Boolean(
     renderer.capabilities.isWebGL2 &&
       (glCtx.getExtension("EXT_color_buffer_float") || glCtx.getExtension("EXT_color_buffer_half_float"))
@@ -1169,9 +1172,9 @@ if (hostEl) {
     if (opts.suppressGlyphs) return [];
 
     const sizeScale = opts.sizeScale || 1.0;
-    const stepRow = (mobile ? 0.00335 : 0.00238) * sizeScale;
-    const stepCol = (mobile ? 0.00305 : 0.00215) * sizeScale;
-    const normalOffset = 0.00018;
+    const stepRow = (mobile ? 0.00265 : 0.00192) * sizeScale;
+    const stepCol = (mobile ? 0.00240 : 0.00174) * sizeScale;
+    const normalOffset = 0.00022;
     const minGap = stepCol * 0.86;
     const minGapSq = minGap * minGap;
     const globalGrid = isBone ? null : (opts.globalGrid || null);
@@ -1618,6 +1621,7 @@ if (hostEl) {
     occGeom.setAttribute("position", new THREE.BufferAttribute(bundle.occPositions, 3));
     occGeom.setAttribute("aNormal", new THREE.BufferAttribute(bundle.occNormalsI8, 3, true));
     occGeom.setAttribute("aMeshId", new THREE.BufferAttribute(bundle.occMeshIdsU16, 1, false));
+    occGeom.computeBoundingSphere();
 
     const occVertexShader = `
       attribute float aMeshId;
@@ -1630,8 +1634,8 @@ if (hostEl) {
           return;
         }
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        float viewDist = max(0.05, -mvPos.z);
-        vec3 Vdir = normalize(-mvPos.xyz);
+        float viewDist = max(0.01, -mvPos.z);
+        vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
         mvPos.xyz -= Vdir * (0.0014 + viewDist * 0.00038);
         gl_Position = projectionMatrix * mvPos;
       }
@@ -1683,6 +1687,7 @@ if (hostEl) {
     ptGeom.setAttribute("aCharIdx", new THREE.BufferAttribute(bundle.charIdxU16, 3, false));
     ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(bundle.meshMetaU8, 4, true));
     ptGeom.setAttribute("aAo", new THREE.BufferAttribute(bundle.aoU8, 1, true));
+    ptGeom.computeBoundingSphere();
 
     const atlasTex = bundle.tex || makeAtlasDataTexture(bundle.atlasData, bundle.atlasDim);
     const charMap = bundle.charMap || buildCharMapFromArray(bundle.chars || []);
@@ -1699,11 +1704,12 @@ if (hostEl) {
     state.hasMountedPointCloud = true;
     if (bundle.dbSig) state.mountedDbSig = bundle.dbSig;
 
-    const worldSize = mobile ? 0.00305 : 0.00215;
+    const worldSize = mobile ? 0.00225 : 0.00155;
     const h = hostEl.clientHeight || 700;
     const fovRad = (camera.fov * Math.PI) / 180;
     const projScale = h / (2 * Math.tan(fovRad / 2));
     const dpr = getTargetDpr();
+    const maxPointSizePx = getMaxPointSizePx(dpr);
     const scriptNum =
       state.scriptMode === "hanja" ? 1.0 :
       state.scriptMode === "eng" ? 2.0 :
@@ -1718,6 +1724,7 @@ if (hostEl) {
         uWorldSize: { value: worldSize },
         uProjectionScale: { value: projScale },
         uDpr: { value: dpr },
+        uMaxPointSize: { value: maxPointSizePx },
         uScriptMode: { value: scriptNum },
         uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
         uDigitBase: { value: digitBase },
@@ -1735,6 +1742,7 @@ if (hostEl) {
         uniform float uWorldSize;
         uniform float uProjectionScale;
         uniform float uDpr;
+        uniform float uMaxPointSize;
         uniform float uDigitBase;
         uniform float uTick;
 
@@ -1763,13 +1771,15 @@ if (hostEl) {
             return;
           }
 
-          vec3 Nobj = normalize(aNormal);
-          vec3 liftedPos = position + Nobj * 0.0005;
-          vec3 N = normalize(normalMatrix * Nobj);
+          vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
+          vec3 liftedPos = position + Nobj * 0.0020;
+          vec3 Nraw = normalMatrix * Nobj;
+          vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
-          vec3 V = normalize(-mvPosition.xyz);
-          float dist = max(0.05, -mvPosition.z);
-          mvPosition.xyz += V * (0.0013 + dist * 0.00025);
+          vec3 V = length(mvPosition.xyz) > 1e-4 ? normalize(-mvPosition.xyz) : vec3(0.0, 0.0, 1.0);
+          float dist = max(0.01, -mvPosition.z);
+          float viewPull = min(0.0016 + dist * 0.00025, max(0.0, dist - 0.006));
+          mvPosition.xyz += V * viewPull;
           gl_Position = projectionMatrix * mvPosition;
 
           float ndotv = dot(N, V);
@@ -1797,19 +1807,19 @@ if (hostEl) {
           vRim = rim;
           vShade = pow(rawShade, 1.32);
 
-          // Nyquist point sizing: physical minimum >= 3.2px (sigma >= 0.85px) stops sub-pixel twinkling at ~1M density
-          float angleShrink = mix(0.84, 1.0, smoothstep(0.04, 0.42, ndotv));
+          // Ultra-fine Nyquist point sizing: safe GPU max clamp prevents close-up disappearing
+          float angleShrink = mix(0.86, 1.0, smoothstep(0.02, 0.40, ndotv));
           float halftoneScale = mix(0.76, 1.05, smoothstep(0.04, 0.88, vShade));
           float rawPxCss = (uWorldSize * aMeshMeta.w * halftoneScale * angleShrink * uProjectionScale) / dist;
           float rawPxPhys = rawPxCss * uDpr;
-          float ptSizePhys = clamp(rawPxPhys, 3.2, 64.0 * uDpr);
-          gl_PointSize = (ndotv < -0.02) ? 0.0 : ptSizePhys;
+          float ptSizePhys = clamp(rawPxPhys, 1.8 * uDpr, uMaxPointSize);
+          gl_PointSize = (ndotv < -0.05) ? 0.0 : ptSizePhys;
 
           vRawPxCss = rawPxCss;
           vPtSizePhys = ptSizePhys;
           float areaRatio = clamp(rawPxPhys / max(ptSizePhys, 1.0), 0.06, 1.0);
-          vEnergyAtten = pow(areaRatio, 1.85) * mix(0.68, 1.0, smoothstep(1.6, 5.2, rawPxCss));
-          vCloseBoost = mix(1.0, 1.26, smoothstep(5.0, 12.0, rawPxCss));
+          vEnergyAtten = pow(areaRatio, 1.65) * mix(0.76, 1.0, smoothstep(1.4, 4.8, rawPxCss));
+          vCloseBoost = mix(1.0, 1.28, smoothstep(4.2, 10.5, rawPxCss));
 
           // Ryoji Ikeda horizontal telemetry bands & binary/decimal numeric stream
           float band = floor(position.y * 64.0);
@@ -1870,14 +1880,14 @@ if (hostEl) {
           float sdfAa = clamp(1.10 / max(ptSizePhys, 1.0), 0.016, 0.20);
           float sdfGlyph = smoothstep(weightEdge - sdfAa, weightEdge + sdfAa, texel.r);
           float mipGlyph = texel.g;
-          float textGlyph = mix(mipGlyph, sdfGlyph, smoothstep(7.2, 12.5, rawPxCss));
+          float textGlyph = mix(mipGlyph, sdfGlyph, smoothstep(6.0, 10.5, rawPxCss));
 
-          float textFactor = smoothstep(4.2, 9.2, rawPxCss);
+          float textFactor = smoothstep(3.6, 7.6, rawPxCss);
           return mix(dotWeighted, textGlyph, textFactor);
         }
 
         void main() {
-          float ef = smoothstep(0.02, 0.42, vFacing);
+          float ef = smoothstep(-0.02, 0.35, vFacing);
           float edgeFade = ef * ef;
           if (edgeFade <= 0.0008) discard;
 
@@ -3867,6 +3877,9 @@ if (hostEl) {
       const projScale = h / (2 * Math.tan(fovRad / 2));
       state.mergedPoints.material.uniforms.uProjectionScale.value = projScale;
       state.mergedPoints.material.uniforms.uDpr.value = dpr;
+      if (state.mergedPoints.material.uniforms.uMaxPointSize) {
+        state.mergedPoints.material.uniforms.uMaxPointSize.value = getMaxPointSizePx(dpr);
+      }
     }
   }
 
