@@ -744,8 +744,10 @@ self.onmessage = function (ev) {
   const { jobId, mobile, headCenter, cellSize, gridSize, charsCount, glyphAlphas, meshes } = data;
 
   try {
+    const _t0 = performance.now();
     // 1. Off-thread 4-channel Multi-Scale SDF + Gaussian LOD Atlas
     const { atlasData, atlasDim } = buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize);
+    const _tAtlas = performance.now();
 
     // 2. Priority-ordered geometry smoothing + contour-row sampling
     const globalGrid = new Map();
@@ -757,17 +759,24 @@ self.onmessage = function (ev) {
     const sampledFlat = new Array(meshes.length);
     let totalTris = 0;
     let totalPoints = 0;
+    let _extractMs = 0;
+    let _sampleMs = 0;
 
     for (let s = 0; s < sortedOrder.length; s++) {
       const { m, idx } = sortedOrder[s];
+      const _te0 = performance.now();
       const surf = extractMeshWorldDataRaw(m, headCenter);
+      const _te1 = performance.now();
+      _extractMs += _te1 - _te0;
       surfList[idx] = surf;
       totalTris += surf.triCount;
 
       const pts = sampleMeshContourRowsRaw(m, surf, mobile, m.isBone ? null : globalGrid);
+      _sampleMs += performance.now() - _te1;
       sampledFlat[idx] = pts;
       totalPoints += Math.floor(pts.length / 11);
     }
+    const _tPack0 = performance.now();
 
     // 3. Compact Typed-Array Packing (VRAM + IndexedDB friendly)
     const safePts = Math.max(1, totalPoints);
@@ -893,9 +902,17 @@ self.onmessage = function (ev) {
     const finalOccNorm = occTriCursor === safeTris ? occNormalsI8 : occNormalsI8.slice(0, occTriCursor * 9);
     const finalOccIds = occTriCursor === safeTris ? occMeshIdsU16 : occMeshIdsU16.slice(0, occTriCursor * 3);
 
+    const _tEnd = performance.now();
     self.postMessage(
       {
         jobId,
+        timings: {
+          atlasMs: Math.round(_tAtlas - _t0),
+          extractMs: Math.round(_extractMs),
+          sampleMs: Math.round(_sampleMs),
+          packMs: Math.round(_tEnd - _tPack0),
+          totalMs: Math.round(_tEnd - _t0),
+        },
         atlasDim,
         atlasData,
         totalPoints: ptCursor,

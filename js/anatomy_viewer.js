@@ -3238,6 +3238,9 @@ if (hostEl) {
           return;
         }
 
+        if (msg.timings) {
+          window.__avBootTiming.worker = msg.timings;
+        }
         const hdBundle = {
           schema: CACHE_SCHEMA_VERSION,
           dbSig: workerDbSig,
@@ -4020,30 +4023,7 @@ if (hostEl) {
   let perfLastSample = performance.now();
   window.__avPerf = { fps: 0, drawCalls: 0, points: 0, meshes: 0 };
 
-  function animate() {
-    requestAnimationFrame(animate);
-    const parentSec = hostEl.closest(".section");
-    if (parentSec && !parentSec.classList.contains("active")) return;
-
-    if (state.camAnim) {
-      camera.position.lerp(state.camAnim.pos, 0.14);
-      controls.target.lerp(state.camAnim.target, 0.14);
-      if (
-        camera.position.distanceTo(state.camAnim.pos) < 0.004 &&
-        controls.target.distanceTo(state.camAnim.target) < 0.004
-      ) {
-        camera.position.copy(state.camAnim.pos);
-        controls.target.copy(state.camAnim.target);
-        state.camAnim = null;
-      }
-    }
-
-    if (state.mergedPoints && state.mergedPoints.visible && state.scriptMode === "num") {
-      state.mergedPoints.material.uniforms.uTick.value = Math.floor(performance.now() / 320) % 1000;
-    }
-
-    controls.update();
-
+  function renderFrame() {
     let totalDrawCalls = 0;
     if (state.renderMode === "typo" && state.mergedPoints) {
       renderer.setRenderTarget(accumRT);
@@ -4068,6 +4048,34 @@ if (hostEl) {
       renderer.render(scene, camera);
       totalDrawCalls = renderer.info.render.calls;
     }
+    return totalDrawCalls;
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const parentSec = hostEl.closest(".section");
+    if (parentSec && !parentSec.classList.contains("active")) return;
+
+    if (state.camAnim) {
+      camera.position.lerp(state.camAnim.pos, 0.14);
+      controls.target.lerp(state.camAnim.target, 0.14);
+      if (
+        camera.position.distanceTo(state.camAnim.pos) < 0.004 &&
+        controls.target.distanceTo(state.camAnim.target) < 0.004
+      ) {
+        camera.position.copy(state.camAnim.pos);
+        controls.target.copy(state.camAnim.target);
+        state.camAnim = null;
+      }
+    }
+
+    if (state.mergedPoints && state.mergedPoints.visible && state.scriptMode === "num") {
+      state.mergedPoints.material.uniforms.uTick.value = Math.floor(performance.now() / 320) % 1000;
+    }
+
+    controls.update();
+
+    const totalDrawCalls = renderFrame();
 
     perfFrameCount++;
     const now = performance.now();
@@ -4087,6 +4095,140 @@ if (hostEl) {
     }
   }
   animate();
+
+  if (IS_LOCAL_HOST) {
+    const _dbgRay = new THREE.Raycaster();
+    _dbgRay.layers.enable(1);
+    window.__avDebug = {
+      camera,
+      controls,
+      renderer,
+      state,
+      renderFrame,
+      timing: window.__avBootTiming,
+      perf: window.__avPerf,
+      meshNames() {
+        return state.meshes.map((m) => ({
+          name: m.name,
+          isBone: Boolean(m.userData && m.userData.isBone),
+          mapped: Boolean(findMuscleRecord(m.name)),
+          suppress: Boolean(m.userData && m.userData.suppressGlyphs),
+        }));
+      },
+      surfacePoint(origin, dir) {
+        const o = new THREE.Vector3(...origin);
+        const d = new THREE.Vector3(...dir).normalize();
+        _dbgRay.set(o, d);
+        const targets = state.meshes.filter((m) => m.isMesh && m.visible);
+        const hits = _dbgRay.intersectObjects(targets, false);
+        if (!hits || hits.length === 0) return null;
+        return hits[0].point.toArray();
+      },
+      sweep({ target = [0, 1.32, 0], radius = 0.34, elev = 0, fromDeg = 0, toDeg = 360, stepDeg = 10 } = {}) {
+        const prevPos = camera.position.clone();
+        const prevTgt = controls.target.clone();
+        const prevDamp = controls.enableDamping;
+        controls.enableDamping = false;
+        const tgt = new THREE.Vector3(...target);
+        const gl = renderer.getContext();
+        const cw = gl.drawingBufferWidth;
+        const ch = gl.drawingBufferHeight;
+        const bx = Math.floor(cw * 0.3);
+        const by = Math.floor(ch * 0.3);
+        const bw = Math.max(1, Math.floor(cw * 0.4));
+        const bh = Math.max(1, Math.floor(ch * 0.4));
+        const buf = new Uint8Array(bw * bh * 4);
+        const elRad = (elev * Math.PI) / 180;
+        const angles = [];
+        const coverage = [];
+        for (let a = fromDeg; a <= toDeg + 1e-6; a += stepDeg) {
+          const rad = (a * Math.PI) / 180;
+          controls.target.copy(tgt);
+          camera.position.set(
+            tgt.x + radius * Math.cos(elRad) * Math.sin(rad),
+            tgt.y + radius * Math.sin(elRad),
+            tgt.z + radius * Math.cos(elRad) * Math.cos(rad)
+          );
+          controls.update();
+          renderFrame();
+          gl.readPixels(bx, by, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+          let hit = 0;
+          let tot = 0;
+          for (let y = 0; y < bh; y += 4) {
+            const row = y * bw * 4;
+            for (let x = 0; x < bw; x += 4) {
+              tot++;
+              if (buf[row + x * 4 + 3] > 10) hit++;
+            }
+          }
+          angles.push(Math.round(a));
+          coverage.push(Number((hit / Math.max(1, tot)).toFixed(4)));
+        }
+        controls.target.copy(prevTgt);
+        camera.position.copy(prevPos);
+        controls.update();
+        controls.enableDamping = prevDamp;
+        renderFrame();
+        const sorted = coverage.slice().sort((x, y) => x - y);
+        const min = sorted[0];
+        const mid = Math.floor(sorted.length / 2);
+        const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        let maxStepDrop = 0;
+        for (let i = 1; i < coverage.length; i++) {
+          const drop = coverage[i - 1] - coverage[i];
+          if (drop > maxStepDrop) maxStepDrop = drop;
+        }
+        return {
+          angles,
+          coverage,
+          min,
+          median: Number(median.toFixed(4)),
+          ratio: Number((median > 0 ? min / median : 0).toFixed(4)),
+          maxStepDrop: Number(maxStepDrop.toFixed(4)),
+        };
+      },
+      pose(name) {
+        const prevDamp = controls.enableDamping;
+        controls.enableDamping = false;
+        state.camAnim = null;
+        if (name === "front-zoom") {
+          controls.target.set(0, 1.32, 0);
+          camera.position.set(0, 1.32, 0.34);
+        } else if (name === "side-zoom") {
+          controls.target.set(0, 1.32, 0);
+          camera.position.set(0.34, 1.32, 0);
+        } else if (name === "macro-front" || name === "macro-side") {
+          const sp = this.surfacePoint([0, 1.32, 1], [0, 0, -1]) || [0, 1.32, 0.08];
+          const rad = name === "macro-side" ? (60 * Math.PI) / 180 : 0;
+          controls.target.set(sp[0], sp[1], sp[2]);
+          camera.position.set(sp[0] + 0.07 * Math.sin(rad), sp[1], sp[2] + 0.07 * Math.cos(rad));
+        } else if (name === "overview") {
+          controls.target.copy(state.defaultTarget);
+          camera.position.copy(state.defaultCamPos);
+        }
+        controls.update();
+        controls.enableDamping = prevDamp;
+        renderFrame();
+        return { pos: camera.position.toArray(), target: controls.target.toArray() };
+      },
+      measureFps(ms = 3000) {
+        return new Promise((resolve) => {
+          const samples = [];
+          const start = performance.now();
+          const iv = setInterval(() => {
+            if (window.__avPerf.fps > 0) samples.push(window.__avPerf.fps);
+            if (performance.now() - start >= ms) {
+              clearInterval(iv);
+              const avg = samples.length
+                ? Math.round(samples.reduce((a, b) => a + b, 0) / samples.length)
+                : window.__avPerf.fps;
+              resolve({ avg, samples, last: { ...window.__avPerf } });
+            }
+          }, 480);
+        });
+      },
+    };
+  }
 
   (() => {
     fontsReadyPromise = preloadViewerFonts();
