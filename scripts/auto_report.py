@@ -120,8 +120,34 @@ MORNING_SCHEMA = {
         "dev_strategy": {"type": "STRING"},
         "news_brief": {"type": "STRING"},
         "weather_tip": {"type": "STRING"},
+        "pipeline_status": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "status": {"type": "STRING"},
+                    "progress_pct": {"type": "INTEGER"},
+                    "note": {"type": "STRING"},
+                },
+                "required": ["name", "status", "progress_pct", "note"],
+            },
+        },
+        "action_table": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "priority": {"type": "STRING"},
+                    "project": {"type": "STRING"},
+                    "task": {"type": "STRING"},
+                    "impact": {"type": "STRING"},
+                },
+                "required": ["priority", "project", "task", "impact"],
+            },
+        },
     },
-    "required": ["headline", "dev_strategy", "news_brief", "weather_tip"],
+    "required": ["headline", "dev_strategy", "news_brief", "weather_tip", "pipeline_status", "action_table"],
 }
 
 STOCK_SCHEMA = {
@@ -2027,391 +2053,20 @@ def build_stock_legacy_monolithic_prompt(
 {chr(10).join(market_news) if market_news else "(없음)"}
 
 [필드별 작성 규칙]
-1. headline: "{today_str} ({weekday_ko}) {slot_info['label']} — 핵심 장세 및 계좌 대응 한 줄 요약"
-2. macro_comment: 현재 세션({slot_info['label']}) 기준 한·미 증시·금리(US10Y)·VIX·환율 흐름 핵심 해석 2~3문장.
-3. holding_comments: 보유 종목 {len(holding_details)}개 전체에 대해 ticker(위 이름 그대로)와 comment(현재가 흐름·비중·직전 거래일 대비 수량/수익률 변동 기준 1~2문장 전략 코멘트)를 빠짐없이 반환.
-4. strategy_action: 아래 2개 소제목 형식으로 지금 시점의 구체적 대응 방향 작성:
-   [A. {slot_info['label']} 핵심 대응 전략]
-   • 비중·매매 포지션: ...
-   • 레버리지·변동성 관리 (QLD·나스닥100 등): ...
-   • 핵심 관찰 지표 및 트리거: ...
-   [B. 다음 업데이트 전 체크포인트]
-   • 체크 항목 1~2건
-   → 최종 실행 한 줄 결론
-5. daily_catalyst: 오늘 장 특이점(거시 지표·섹터 로테이션·수급·단일주 급등락/실적 이슈) 핵심 요약 2~3문장.
-6. recommended_stocks: 오늘 장 특이점과 실적·모멘텀 분석을 바탕으로 주목할 단일주 정확히 5종목 (빅테크·초대형주에만 편중하지 말고, 당일 특이사항·실적·수급 모멘텀이 있는 중소형 성장주를 최소 2종 이상 혼합, 현재 보유 종목과 중복 최소화). 각 항목에 ticker, name, market("US" 또는 "KR"), catalyst(당일 핵심 이슈 1구절), reason(선정 근거 및 리스크·체크포인트 1~2문장) 작성.
-7. recommended_etfs: 오늘 장세 대응 및 기존 포트폴리오(해외 위탁 + 중개형 ISA) 보완에 적합한 ETF 정확히 3종목 (지수·배당·섹터·채권/헤지 등 역할 분산). 각 항목에 ticker, name, market("US" 또는 "KR"), category(역할 분류), reason(장세 기반 추천 근거 및 보완 역할 1~2문장) 작성.
-"""
-
-
-def build_stock_s1_prompt(
-    today_str: str,
-    weekday_ko: str,
-    time_hm: str,
-    slot: str,
-    slot_info: dict,
-    macro_compact: str,
-    current_totals: dict,
-    delta_one_line: str,
-    market_news: list,
-) -> str:
-    headlines = "\n".join(market_news[:5]) if market_news else "(없음)"
-    return f"""[섹션 ① 시장·포트폴리오 총평] 마크다운(**, ##) 금지. 수치 창작 금지. 한국어 간결 JSON.
-시각:{today_str}({weekday_ko}) {time_hm} KST | 세션:[{slot}] {slot_info['label']}
-초점:{slot_info['focus']}
-[거시]{macro_compact}
-[계좌요약]평가 {round(current_totals['total_eval']):,}원 / 손익 {round(current_totals['total_pnl']):+,}원 ({current_totals['total_ret']:+.2f}%) | US {current_totals['us_ret']:+.2f}% | ISA {current_totals['kr_ret']:+.2f}%
-[변동]{delta_one_line}
-[헤드라인]
-{headlines}
-출력:
-- headline: "{today_str} ({weekday_ko}) {slot_info['label']} — 한 줄 요약"
-- macro_comment: 한·미 지수·금리·VIX·환율 핵심 해석 2문장
-- daily_catalyst: 오늘 장 특이점(수급·섹터·이슈) 2문장"""
-
-
-def build_stock_s2_prompt(
-    slot_info: dict,
-    holdings_compact: str,
-    position_changes_line: str,
-    holding_count: int,
-) -> str:
-    return f"""[섹션 ② 보유 종목별 핵심 변동 분석] 마크다운(**, ##) 금지. 수치 창작 금지. 한국어 간결 JSON.
-세션:{slot_info['label']} | 종목수:{holding_count}
-[포지션변동]{position_changes_line}
-[보유종목]
-{holdings_compact}
-출력:
-- holding_comments: 위 {holding_count}개 종목 전체에 대해 ticker(원문 그대로)와 comment(흐름·비중·전일비 기반 1~2문장)를 누락 없이 반환."""
-
-
-def build_stock_s3_prompt(
-    slot_info: dict,
-    macro_compact: str,
-    risk_summary: str,
-    daily_catalyst: str,
-    held_tickers_csv: str,
-) -> str:
-    return f"""[섹션 ③ 리스크 점검 및 액션 가이드] 마크다운(**, ##) 금지. 한국어 간결 JSON.
-세션:{slot_info['label']} | 원칙:해외위탁+ISA 병행, ETF 적립식+대형 단일주, 단일비중 40% 이하
-[거시요약]{macro_compact}
-[리스크요약]{risk_summary}
-[당일특이점]{daily_catalyst}
-[보유티커(중복피함)]{held_tickers_csv}
-출력:
-- strategy_action: 실제 줄바꿈(\\n)으로 구분:
-[A. {slot_info['label']} 핵심 대응 전략]
-• 비중·매매 포지션: ...
-• 레버리지·변동성 관리: ...
-• 관찰 지표·트리거: ...
-[B. 다음 업데이트 전 체크포인트]
-• 체크 1~2건
-→ 최종 실행 한 줄 결론
-- recommended_stocks: 단일주 정확히 5종(빅테크·대형주 편중 금지, 당일 특이사항·모멘텀 있는 중소형 성장주 최소 2종 이상 혼합, 보유티커 중복 회피; ticker,name,market[US/KR],catalyst,reason 1문장)
-- recommended_etfs: 보완 ETF 정확히 3종(ticker,name,market[US/KR],category,reason 1문장)"""
-
-
-def generate_stock_report_chunked(
-    today_str: str,
-    weekday_ko: str,
-    time_hm: str,
-    slot: str,
-    slot_info: dict,
-    sync_label: str,
-    macro_compact: str,
-    current_totals: dict,
-    holding_details: list,
-    holdings_compact: str,
-    delta_compact: str,
-    market_news: list,
-    client_override=None,
-    sleep_fn=time.sleep,
-) -> tuple:
-    # S1: 최소 슬라이스(거시 + 계좌합계 + 헤드라인 5건)
-    delta_lines = [ln.strip() for ln in delta_compact.splitlines() if ln.strip()]
-    delta_one_line = " / ".join(delta_lines[:2]) if delta_lines else "(변동 없음)"
-    s1_prompt = build_stock_s1_prompt(
-        today_str, weekday_ko, time_hm, slot, slot_info, macro_compact, current_totals, delta_one_line, market_news
-    )
-    s1_res, s1_meta = call_gemini_json_with_meta(
-        s1_prompt,
-        response_schema=STOCK_S1_OVERVIEW_SCHEMA,
-        section_name="S1_OVERVIEW",
-        max_output_tokens=2048,
-        client_override=client_override,
-        sleep_fn=sleep_fn,
-    )
-
-    sleep_fn(1.5 if client_override is None else 0.0)
-
-    # S2: 최소 슬라이스(보유종목 컴팩트 + 포지션 변동만)
-    pos_changes = [ln.strip() for ln in delta_lines[2:] if ln.strip()]
-    pos_changes_line = " / ".join(pos_changes) if pos_changes else "신규/매도/수량변동 없음"
-    s2_prompt = build_stock_s2_prompt(slot_info, holdings_compact, pos_changes_line, len(holding_details))
-    s2_res, s2_meta = call_gemini_json_with_meta(
-        s2_prompt,
-        response_schema=STOCK_S2_HOLDINGS_SCHEMA,
-        section_name="S2_HOLDINGS",
-        max_output_tokens=3072,
-        client_override=client_override,
-        sleep_fn=sleep_fn,
-    )
-
-    sleep_fn(1.5 if client_override is None else 0.0)
-
-    # S3: 최소 슬라이스(리스크/비중 요약 + S1 특이점 + 보유 티커)
-    top_weight = max((h.get("weight_pct", 0) for h in holding_details), default=0)
-    top_name = holding_details[0]["ticker"] if holding_details else "-"
-    risk_summary = (
-        f"총평가 {round(current_totals['total_eval']):,}원({current_totals['total_ret']:+.2f}%), "
-        f"최대비중 {top_name} {top_weight}%(한도40%), US {current_totals['us_ret']:+.2f}% / ISA {current_totals['kr_ret']:+.2f}%"
-    )
-    held_tickers_csv = ", ".join(h["ticker"] for h in holding_details)
-    daily_catalyst = normalize_comment_line(str(s1_res.get("daily_catalyst") or ""))
-    s3_prompt = build_stock_s3_prompt(slot_info, macro_compact, risk_summary, daily_catalyst, held_tickers_csv)
-    s3_res, s3_meta = call_gemini_json_with_meta(
-        s3_prompt,
-        response_schema=STOCK_S3_STRATEGY_SCHEMA,
-        section_name="S3_STRATEGY",
-        max_output_tokens=4096,
-        client_override=client_override,
-        sleep_fn=sleep_fn,
-    )
-
-    metas = [s1_meta, s2_meta, s3_meta]
-    primary_hits = sum(1 for m in metas if not m["fallback"])
-    fallback_hits = sum(1 for m in metas if m["fallback"])
-    total_in = sum(m["in_tokens"] for m in metas)
-    total_out = sum(m["out_tokens"] for m in metas)
-    max_single_in = max(m["in_tokens"] for m in metas)
-    used_model = GEMINI_MODEL if fallback_hits == 0 else f"{s1_meta['model']} (partial-fallback)"
-
-    print(
-        f"[GEMINI][STOCK_SUMMARY] sections_on_primary={primary_hits}/{len(metas)} | "
-        f"fallback_count={fallback_hits} | total_in={total_in} | total_out={total_out} | max_single_in={max_single_in}"
-    )
-
-    merged = {
-        "headline": s1_res.get("headline") or f"{today_str} ({weekday_ko}) {slot_info['label']} 주식 리포트",
-        "macro_comment": s1_res.get("macro_comment") or "",
-        "daily_catalyst": daily_catalyst,
-        "holding_comments": s2_res.get("holding_comments") or [],
-        "strategy_action": s3_res.get("strategy_action") or "",
-        "recommended_stocks": s3_res.get("recommended_stocks") or [],
-        "recommended_etfs": s3_res.get("recommended_etfs") or [],
-    }
-    return merged, used_model, metas
-
-
-def run_dry_run_stock_test() -> None:
-    """오프라인으로 분할 생성 전/후 토큰 추정치, 429 지수 백오프 재시도, 섹션 조립을 검증한다."""
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-
-    now_kst = datetime.now(KST)
-    today_str = now_kst.strftime("%Y-%m-%d")
-    time_hm = now_kst.strftime("%H:%M")
-    weekday_ko = WEEKDAYS_KO[now_kst.weekday()]
-    slot = "KR_CLOSE"
-    slot_info = SLOT_META[slot]
-
-    macro = {
-        "S&P 500": {"price": 5980.12, "change_pct": 0.42, "date": today_str},
-        "NASDAQ": {"price": 19420.55, "change_pct": 0.68, "date": today_str},
-        "DOW 30": {"price": 43810.0, "change_pct": 0.15, "date": today_str},
-        "US 10Y": {"price": 4.21, "change_pct": -0.04, "date": today_str},
-        "VIX": {"price": 14.3, "change_pct": -3.1, "date": today_str},
-        "KOSPI": {"price": 2518.4, "change_pct": 0.54, "date": today_str},
-        "KOSDAQ": {"price": 712.8, "change_pct": 0.31, "date": today_str},
-        "USD/KRW": {"price": 1384.5, "change_pct": -0.18, "date": today_str},
-    }
-    macro_compact = " | ".join([
-        format_macro_item("S&P500", macro["S&P 500"]),
-        format_macro_item("NASDAQ", macro["NASDAQ"]),
-        format_macro_item("DOW", macro["DOW 30"]),
-        format_macro_item("US10Y", macro["US 10Y"], "%"),
-        format_macro_item("VIX", macro["VIX"]),
-        format_macro_item("KOSPI", macro["KOSPI"]),
-        format_macro_item("KOSDAQ", macro["KOSDAQ"]),
-        format_macro_item("USD/KRW", macro["USD/KRW"], "원"),
-    ])
-    holding_details = [
-        {"ticker": "QLD", "raw_ticker": "QLD", "account_type": "US", "currency": "USD", "quantity": 50, "unit_price_krw": 158000, "avg_price_krw": 128000, "close_price": 114.12, "daily_change_pct": 1.35, "session_tag": "정규장", "buy_krw": 6400000, "eval_krw": 7900000, "pnl_krw": 1500000, "return_pct": 23.44, "weight_pct": 36.1, "status": "UNCHANGED", "qty_delta": 0, "return_delta_pp": 1.12, "pnl_delta_krw": 75000, "avg_price_delta_krw": 0},
-        {"ticker": "GOOGL", "raw_ticker": "GOOGL", "account_type": "US", "currency": "USD", "quantity": 16, "unit_price_krw": 268000, "avg_price_krw": 222000, "close_price": 193.57, "daily_change_pct": 0.92, "session_tag": "정규장", "buy_krw": 3552000, "eval_krw": 4288000, "pnl_krw": 736000, "return_pct": 20.72, "weight_pct": 19.6, "status": "UNCHANGED", "qty_delta": 0, "return_delta_pp": 0.65, "pnl_delta_krw": 28000, "avg_price_delta_krw": 0},
-        {"ticker": "JEPQ", "raw_ticker": "JEPQ", "account_type": "US", "currency": "USD", "quantity": 32, "unit_price_krw": 77250, "avg_price_krw": 70000, "close_price": 55.80, "daily_change_pct": 0.25, "session_tag": "정규장", "buy_krw": 2240000, "eval_krw": 2472000, "pnl_krw": 232000, "return_pct": 10.36, "weight_pct": 11.3, "status": "INCREASED", "qty_delta": 2, "return_delta_pp": -0.15, "pnl_delta_krw": 6000, "avg_price_delta_krw": 450},
-        {"ticker": "TIGER 미국나스닥100", "raw_ticker": "133690.KS", "account_type": "KR_ISA", "currency": "KRW", "quantity": 50, "unit_price_krw": 144400, "avg_price_krw": 126160, "close_price": 144400, "daily_change_pct": 0.62, "session_tag": "종가", "buy_krw": 6308000, "eval_krw": 7220000, "pnl_krw": 912000, "return_pct": 14.46, "weight_pct": 33.0, "status": "UNCHANGED", "qty_delta": 0, "return_delta_pp": 0.42, "pnl_delta_krw": 30000, "avg_price_delta_krw": 0},
-    ]
-    current_totals = {
-        "total_buy": 18500000, "total_eval": 21880000, "total_pnl": 3380000, "total_ret": 18.27,
-        "us_buy": 12192000, "us_eval": 14660000, "us_pnl": 2468000, "us_ret": 20.24,
-        "kr_buy": 6308000, "kr_eval": 7220000, "kr_pnl": 912000, "kr_ret": 14.46,
-    }
-    holdings_compact = "\n".join(
-        f"- {h['ticker']}|{h['account_type']}|{h['status']}|{format_qty(h['quantity'])}주|현재가{h['unit_price_krw']:,}원|평단{h['avg_price_krw']:,}원|총평가{h['eval_krw']:,}원|비중{h['weight_pct']}%|일간{h['daily_change_pct']:+.2f}%|누적{h['return_pct']:+.2f}%"
-        for h in holding_details
-    )
-    delta_compact = "기준 스냅샷: 2026-12-18 (CLOSE)\n전체 변동: 평가 +139,000원 / 손익 +139,000원 / 수익률 +0.75%p\n수량 변동: JEPQ(+2주)"
-    market_news = [
-        "- 나스닥, AI 반도체 강세 속 상승 마감",
-        "- 미 10년물 국채금리 4.21%로 소폭 하락 안정",
-        "- 원/달러 환율 1,384원대 마감, 외국인 코스피 순매수",
-        "- 빅테크 실적 모멘텀 재부각",
-        "- 배당 성장 ETF 자금 유입 확대",
-        "- 다음 주 연준 위원 발언 및 물가 지표 대기",
-    ]
-
-    legacy_prompt = build_stock_legacy_monolithic_prompt(
-        today_str, weekday_ko, time_hm, slot, slot_info, "DRY-RUN MOCK", macro_compact,
-        current_totals, holding_details, holdings_compact, delta_compact, market_news,
-    )
-    legacy_est_in = estimate_tokens(legacy_prompt)
-    s1_p = build_stock_s1_prompt(today_str, weekday_ko, time_hm, slot, slot_info, macro_compact, current_totals, "기준 2026-12-18 / 전체 +139,000원 (+0.75%p)", market_news)
-    s2_p = build_stock_s2_prompt(slot_info, holdings_compact, "수량 변동: JEPQ(+2주)", len(holding_details))
-    s3_p = build_stock_s3_prompt(slot_info, macro_compact, "총평가 21,880,000원(+18.27%), 최대비중 QLD 36.1%", "AI 반도체 및 국채금리 안정으로 성장주 우위", "QLD, GOOGL, JEPQ, TIGER 미국나스닥100")
-
-    print("=" * 72)
-    print(f"[DRY-RUN] Primary Model Locked: {GEMINI_MODEL}")
-    print(f"[BEFORE] Legacy monolithic prompt : {len(legacy_prompt):4d} chars | ~{legacy_est_in} in_tokens (single big call)")
-    print(f"[AFTER ] S1_OVERVIEW prompt       : {len(s1_p):4d} chars | ~{estimate_tokens(s1_p)} in_tokens ({round((1 - estimate_tokens(s1_p)/legacy_est_in)*100)}% smaller)")
-    print(f"[AFTER ] S2_HOLDINGS prompt       : {len(s2_p):4d} chars | ~{estimate_tokens(s2_p)} in_tokens ({round((1 - estimate_tokens(s2_p)/legacy_est_in)*100)}% smaller)")
-    print(f"[AFTER ] S3_STRATEGY prompt       : {len(s3_p):4d} chars | ~{estimate_tokens(s3_p)} in_tokens ({round((1 - estimate_tokens(s3_p)/legacy_est_in)*100)}% smaller)")
-    max_chunk = max(estimate_tokens(s1_p), estimate_tokens(s2_p), estimate_tokens(s3_p))
-    print(f"[SAVING] Peak single-call input reduction: {legacy_est_in} -> {max_chunk} tokens ({round((1 - max_chunk/legacy_est_in)*100)}% reduction)")
-    print("=" * 72)
-
-    class FakeResp:
-        def __init__(self, text, in_t, out_t):
-            self.text = text
-            self.usage_metadata = type("UM", (), {
-                "prompt_token_count": in_t,
-                "candidates_token_count": out_t,
-                "thoughts_token_count": 0,
-                "total_token_count": in_t + out_t,
-            })()
-
-    call_log = {"s1_calls": 0}
-    sleep_waits = []
-
-    class FakeModels:
-        def generate_content(self, model, contents, config=None):
-            if "[섹션 ①" in contents:
-                call_log["s1_calls"] += 1
-                if call_log["s1_calls"] <= 2:
-                    raise RuntimeError("429 RESOURCE_EXHAUSTED: transient per-minute quota")
-                return FakeResp(json.dumps({
-                    "headline": f"{today_str} ({weekday_ko}) {slot_info['label']} — 금리 안정·기술주 견조",
-                    "macro_comment": "미 10년물 금리 안정과 VIX 하락 속 나스닥 중심 강세가 이어졌습니다.",
-                    "daily_catalyst": "AI 반도체 수급 개선 및 외국인 코스피 순매수 유입이 특징적입니다.",
-                }, ensure_ascii=False), estimate_tokens(contents), 145)
-            if "[섹션 ②" in contents:
-                return FakeResp(json.dumps({
-                    "holding_comments": [
-                        {"ticker": h["ticker"], "comment": f"{h['ticker']} 비중 {h['weight_pct']}% 유지, 누적 {h['return_pct']:+.2f}% 흐름 안정적."}
-                        for h in holding_details
-                    ]
-                }, ensure_ascii=False), estimate_tokens(contents), 210)
-            return FakeResp(json.dumps({
-                "strategy_action": f"[A. {slot_info['label']} 핵심 대응 전략]\n• 비중·매매 포지션: 단일 40% 이하 원칙 유지\n→ 적립식 유지",
-                "recommended_stocks": [
-                    {"ticker": "MSFT", "name": "Microsoft", "market": "US", "catalyst": "클라우드", "reason": "AI 인프라 수요 견조."},
-                    {"ticker": "AVGO", "name": "Broadcom", "market": "US", "catalyst": "커스텀칩", "reason": "네트워크/ASIC 모멘텀."},
-                    {"ticker": "RKLB", "name": "Rocket Lab", "market": "US", "catalyst": "발사체 수주", "reason": "중소형 우주항공 성장주 수주 잔고 확대."},
-                    {"ticker": "ALAB", "name": "Astera Labs", "market": "US", "catalyst": "AI 인터커넥트", "reason": "데이터센터 고속 연결칩 실적 모멘텀."},
-                    {"ticker": "277810", "name": "레인보우로보틱스", "market": "KR", "catalyst": "로봇 수급", "reason": "협동로봇·휴머노이드 테마 수급 유입."},
-                ],
-                "recommended_etfs": [
-                    {"ticker": "SCHD", "name": "Schwab US Dividend", "market": "US", "category": "배당성장", "reason": "변동성 방어."},
-                    {"ticker": "TLT", "name": "iShares 20+ Treasury", "market": "US", "category": "채권헤지", "reason": "금리 하락기 방어."},
-                    {"ticker": "360750", "name": "TIGER 미국S&P500", "market": "KR", "category": "코어지수", "reason": "ISA 분산 강화."},
-                ],
-            }, ensure_ascii=False), estimate_tokens(contents), 280)
-
-    fake_client = type("FakeClient", (), {"models": FakeModels()})()
-    merged, used_model, metas = generate_stock_report_chunked(
-        today_str, weekday_ko, time_hm, slot, slot_info, "DRY-RUN MOCK", macro_compact,
-        current_totals, holding_details, holdings_compact, delta_compact, market_news,
-        client_override=fake_client,
-        sleep_fn=lambda s: sleep_waits.append(s),
-    )
-    summary_text = assemble_market_summary(
-        sync_notice="※ [DRY-RUN] 모의 검증",
-        macro=macro,
-        totals=current_totals,
-        holding_details=holding_details,
-        macro_comment=merged["macro_comment"],
-        holding_comments_list=merged["holding_comments"],
-        delta_summary={"has_prev": True, "prev_report_date": "2026-12-18", "prev_session_slot": "CLOSE", "total_eval_delta_krw": 139000, "total_pnl_delta_krw": 139000, "total_return_delta_pp": 0.75, "us_return_delta_pp": 0.85, "kr_return_delta_pp": 0.42},
-    )
-    picks = normalize_daily_picks(merged)
-    print(f"[RETRY_CHECK] S1 transient 429 simulated -> backoff sleeps={sleep_waits}s | stayed_on={metas[0]['model']} | fallback={metas[0]['fallback']}")
-    print(f"[ASSEMBLY_CHECK] used_model={used_model} | summary_chars={len(summary_text)} | stocks={len(picks['recommended_stocks'])} | etfs={len(picks['recommended_etfs'])}")
-
-
-# =========================================================
-# MODE 2: MORNING BRIEF (NON-STOCK: PROJECT + NEWS/WEATHER + EXHIBITIONS)
-# =========================================================
-def run_morning_brief(force_exhibition: bool = False):
-    now_kst = datetime.now(KST)
-    today_str = now_kst.strftime("%Y-%m-%d")
-    weekday_ko = WEEKDAYS_KO[now_kst.weekday()]
-    should_update_exhibition = (now_kst.weekday() == 0) or force_exhibition
-    dynamic_context = build_dynamic_context(include_recent_activity=True)
-
-    prev_briefs = sb_select(
-        "morning_briefings",
-        {"select": "brief_date,exhibition_picks", "order": "brief_date.desc", "limit": 5},
-    )
-    last_exhibition = "[주간 서울·수도권 추천 전시 (매주 월요일 07:00 정기 갱신)]\n• 매주 월요일 오전 7시 정기 스케줄에 맞춰 업데이트됩니다."
-    for b in prev_briefs:
-        if b.get("exhibition_picks"):
-            last_exhibition = b["exhibition_picks"]
-            break
-
-    weather = fetch_pyeongtaek_weather()
-    econ_news = fetch_google_news_rss("미국 증시 코스피 금리 환율 경제 when:1d", limit=4)
-    tech_news = fetch_google_news_rss("AI 반도체 엔비디아 구글 빅테크 IT when:1d", limit=4)
-    politics_news = fetch_google_news_rss("한국 정치 국회 대통령 정부 정책 when:1d", limit=4)
-    world_news = fetch_google_news_rss("국제 외교 미국 중국 유럽 중동 세계 뉴스 when:1d", limit=4)
-
-    weather_compact = (
-        f"최저 {weather['min_c']}°C / 최고 {weather['max_c']}°C / 일교차 {weather['diurnal_range_c']}°C / 강수 {weather['rain_pct']}% / {weather['desc']}"
-        if weather.get("min_c") is not None
-        else "조회 실패"
-    )
-
-    prompt = f"""너는 개인 웹 허브(busychronicler7800.github.io)의 수석 아키텍트 겸 뉴스 큐레이터다.
-기준 시각: {today_str} ({weekday_ko}) 07:00 KST.
-주식·포트폴리오는 별도 탭(01. STOCKS)으로 분리되었으므로, 모닝 브리핑은 프로젝트 전략·글로벌 뉴스·날씨에만 집중하라.
-마크다운 기호(**, ##) 절대 금지. 모든 불릿(•), 하위항목(-), 시사점(→)은 반드시 실제 줄바꿈(\\n)으로 구분하라.
-
-{dynamic_context}
-
-[뉴스 헤드라인 — 경제]
-{chr(10).join(econ_news) if econ_news else "(없음)"}
-
-[뉴스 헤드라인 — IT]
-{chr(10).join(tech_news) if tech_news else "(없음)"}
-
-[뉴스 헤드라인 — 정치]
-{chr(10).join(politics_news) if politics_news else "(없음)"}
-
-[뉴스 헤드라인 — 세계]
-{chr(10).join(world_news) if world_news else "(없음)"}
-
-[평택 날씨]
-{weather_compact}
-
-[필드별 작성 규칙]
-1. headline: "{today_str} ({weekday_ko}) 07:00 모닝 브리핑 — 오늘의 프로젝트·주요 이슈 한 줄 요약"
-2. dev_strategy (12~16줄, 기존 새벽 분석 리포트·작업 일지 통합 섹션):
-   [A. 전일 완료 핵심 및 활성 파이프라인 (최근 커밋·작업 일지 기반 3~4줄 요약)]
-   [B. 발견된 이슈·병목 및 오늘 최우선 실행 전략 (구체적 액션 3~4줄)]
-   위 소제목 아래 • 항목 / - 세부 / → 핵심 제안 형식으로 중복 없이 줄바꿈해 작성.
+1. headline: 반드시 실제 커밋과 오늘의 핵심 이슈를 담은 구체적 제목 1줄로 작성 (예시 문구 복사 절대 금지, 형식: "{today_str} ({weekday_ko}) 07:00 브리핑 — 구체적 핵심 성과·이슈").
+2. dev_strategy (20~26줄, 기존 새벽 분석 리포트·작업 일지·모닝 전략을 중복 없이 깊이 있게 통합):
+   [A. 전일 완료 핵심 및 커밋 성과] (구체적 파일명·기능·수치 기반 3~4개 항목)
+   [B. 활성 파이프라인 및 시스템 현황] (웹 허브·3D 뷰어·주식 자동화·숏폼 등 현재 가동 상태)
+   [C. 발견된 이슈·병목 및 개선 인사이트] (구조적 한계·버그·한도 관리 등 핵심 분석)
+   [D. 오늘 최우선 실행 전략] (우선순위별 구체적 다음 액션)
+   위 4개 소제목 아래 • 항목 / - 세부 / → 핵심 제안 형식으로 각각 줄바꿈해 충실히 작성.
 3. news_brief: 경제·IT·정치·세계 4영역에서 균형 있게 총 6건(각 영역 최소 1건)을 선정해 반드시 아래와 같이 줄바꿈하여 작성 (소제목 중복 금지):
    • [영역] 간결한 뉴스 제목
    - 핵심 사건 요약 1줄
    → 시장·정세·생활 시사점 1줄
-4. weather_tip: 위 평택 날씨 수치에 맞는 옷차림·외출 팁 1문장.
+4. weather_tip: → 평택 날씨 수치에 맞는 옷차림·외출 팁 1문장.
+5. pipeline_status: 현재 진행 중인 핵심 프로젝트 4~5개의 배열 (name: 짧은 영문/한글명, status: ACTIVE/DONE/HOLD 중 택1, progress_pct: 0~100 정수, note: 15자 이내 핵심 현황).
+6. action_table: 오늘 실행할 최우선 작업 4~5개의 배열 (priority: P0/P1/P2, project: 프로젝트명, task: 구체적 실행 과제, impact: 기대 효과 1줄).
 """
 
     result, used_model = call_gemini_json(prompt, response_schema=MORNING_SCHEMA)
@@ -2431,14 +2086,29 @@ def run_morning_brief(force_exhibition: bool = False):
         except Exception as e:
             print(f"[WARN] Exhibition curation failed, keeping previous picks: {e}")
 
+    gh_7d = fetch_github_7day_activity()
+    visual_payload = {
+        "v": 2,
+        "github_7d": gh_7d,
+        "weather": weather,
+        "news_counts": {
+            "경제": len(econ_news),
+            "IT": len(tech_news),
+            "정치": len(politics_news),
+            "세계": len(world_news),
+        },
+        "pipeline_status": (result.get("pipeline_status") or [])[:6],
+        "action_table": (result.get("action_table") or [])[:6],
+    }
+
     sb_upsert(
         "morning_briefings",
         "brief_date",
         {
             "brief_date": today_str,
-            "headline": result.get("headline", f"{today_str} ({weekday_ko}) 07:00 모닝 브리핑"),
+            "headline": result.get("headline", f"{today_str} ({weekday_ko}) 07:00 데일리 통합 브리핑"),
             "dev_strategy": result.get("dev_strategy", ""),
-            "market_summary": "",
+            "market_summary": json.dumps(visual_payload, ensure_ascii=False),
             "news_weather": news_weather,
             "exhibition_picks": exhibition_picks,
             "generated_model": used_model,

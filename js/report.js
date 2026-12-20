@@ -589,6 +589,7 @@ function selectMorningBrief(dateStr) {
       <div class="brief-text">${formatReportText(brief.exhibition_picks)}</div>
     </div>
   `;
+  renderMorningVisualDashboard(brief);
 }
 
 // =========================================================
@@ -2834,12 +2835,195 @@ async function saveWorkLog() {
 })();
 
 
-// LEGACY ARCHIVE TOGGLE (UNIFIED 07:00 BRIEF)
+
+// =========================================================
+// LEGACY ARCHIVE TOGGLE & DAILY BRIEF VISUAL DASHBOARD (v2)
+// =========================================================
 function toggleLegacyReportArchive() {
   const nav = document.getElementById("legacy-archive-nav");
   const btn = document.getElementById("btn-toggle-legacy-archive");
   if (!nav || !btn) return;
-  const opening = nav.style.display === "none";
+  const opening = nav.style.display === "none" || !nav.style.display;
   nav.style.display = opening ? "flex" : "none";
-  btn.textContent = opening ? "과거 일지 접기 ▴" : "과거 일지 보기 ▾";
+  const span = btn.querySelector("span");
+  if (span) span.textContent = opening ? "과거 일지 (ARCHIVE) ▴" : "과거 일지 (ARCHIVE) ▾";
+}
+
+async function renderMorningVisualDashboard(brief) {
+  const host = document.getElementById("brief-visual-dashboard");
+  if (!host) return;
+  if (chartInstances.briefCommits) {
+    try { chartInstances.briefCommits.destroy(); } catch (_) {}
+    chartInstances.briefCommits = null;
+  }
+
+  let meta = null;
+  try {
+    const raw = String(brief && brief.market_summary || "").trim();
+    if (raw.startsWith("{")) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.v === 2) meta = parsed;
+    }
+  } catch (_) {}
+
+  if (!meta) {
+    host.innerHTML = "";
+    return;
+  }
+
+  const gh = meta.github_7d || { labels: [], counts: [], total_7d: 0, last_24h: 0 };
+  const w = meta.weather || {};
+  const pipes = Array.isArray(meta.pipeline_status) ? meta.pipeline_status : [];
+  const actions = Array.isArray(meta.action_table) ? meta.action_table : [];
+  const nc = meta.news_counts || {};
+  const totalNews = Object.values(nc).reduce((a, b) => a + Number(b || 0), 0);
+
+  const weatherVal = (w.min_c !== undefined && w.min_c !== null)
+    ? `${w.min_c}° / ${w.max_c}°C`
+    : "-";
+  const weatherSub = (w.rain_pct !== undefined && w.rain_pct !== null)
+    ? `강수 ${w.rain_pct}% · ${w.desc || ""}`
+    : "기상 정보 없음";
+
+  const activePipes = pipes.filter(p => String(p.status || "").toUpperCase() === "ACTIVE").length;
+  const avgPct = pipes.length
+    ? Math.round(pipes.reduce((s, p) => s + Number(p.progress_pct || 0), 0) / pipes.length)
+    : 0;
+
+  const kpiHtml = `
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:14px;">
+      <div style="border:1px solid var(--line); background:var(--bg); padding:12px 14px;">
+        <div style="font-size:0.68rem; color:var(--muted); letter-spacing:0.08em;">24H COMMITS</div>
+        <div style="font-size:1.35rem; font-weight:700; margin:4px 0 2px;">${gh.last_24h || 0} <span style="font-size:0.75rem; font-weight:400; color:var(--muted);">건</span></div>
+        <div style="font-size:0.72rem; color:var(--muted);">최근 7일 합계 ${gh.total_7d || 0}건</div>
+      </div>
+      <div style="border:1px solid var(--line); background:var(--bg); padding:12px 14px;">
+        <div style="font-size:0.68rem; color:var(--muted); letter-spacing:0.08em;">ACTIVE PIPELINES</div>
+        <div style="font-size:1.35rem; font-weight:700; margin:4px 0 2px;">${activePipes} / ${pipes.length}</div>
+        <div style="font-size:0.72rem; color:var(--muted);">평균 진행률 ${avgPct}%</div>
+      </div>
+      <div style="border:1px solid var(--line); background:var(--bg); padding:12px 14px;">
+        <div style="font-size:0.68rem; color:var(--muted); letter-spacing:0.08em;">PYEONGTAEK WEATHER</div>
+        <div style="font-size:1.25rem; font-weight:700; margin:4px 0 2px;">${escapeHtml(weatherVal)}</div>
+        <div style="font-size:0.72rem; color:var(--muted);">${escapeHtml(weatherSub)}</div>
+      </div>
+      <div style="border:1px solid var(--line); background:var(--bg); padding:12px 14px;">
+        <div style="font-size:0.68rem; color:var(--muted); letter-spacing:0.08em;">NEWS FEED POOL</div>
+        <div style="font-size:1.35rem; font-weight:700; margin:4px 0 2px;">${totalNews} <span style="font-size:0.75rem; font-weight:400; color:var(--muted);">건 스캔</span></div>
+        <div style="font-size:0.72rem; color:var(--muted);">경제·IT·정치·세계 큐레이션</div>
+      </div>
+    </div>
+  `;
+
+  const pipeRowsHtml = pipes.length
+    ? pipes.map(p => {
+        const pct = Math.max(0, Math.min(100, Number(p.progress_pct || 0)));
+        const st = String(p.status || "ACTIVE").toUpperCase();
+        const stColor = st === "DONE" ? "#9ee2b5" : (st === "HOLD" ? "#888" : "#ffffff");
+        return `
+          <div style="margin-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.76rem; margin-bottom:4px;">
+              <span><strong>${escapeHtml(p.name || "")}</strong> <span style="font-size:0.66rem; border:1px solid var(--line); padding:1px 5px; margin-left:4px; color:${stColor};">${escapeHtml(st)}</span></span>
+              <span style="color:var(--muted); font-variant-numeric:tabular-nums;">${pct}%</span>
+            </div>
+            <div style="height:5px; background:#1c1c1c; border:1px solid #2b2b2b; overflow:hidden;">
+              <div style="height:100%; width:${pct}%; background:${st === "HOLD" ? "#555" : "#e6e6e6"};"></div>
+            </div>
+            <div style="font-size:0.71rem; color:var(--muted); margin-top:3px;">${escapeHtml(p.note || "")}</div>
+          </div>
+        `;
+      }).join("")
+    : `<div style="font-size:0.78rem; color:var(--muted);">파이프라인 데이터 없음</div>`;
+
+  const actionRowsHtml = actions.length
+    ? `
+      <div class="brief-card" style="margin-top:14px;">
+        <h3>00. TODAY PRIORITY ACTION MATRIX</h3>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+            <thead>
+              <tr style="border-bottom:1px solid var(--line); color:var(--muted); text-align:left; font-size:0.72rem; letter-spacing:0.06em;">
+                <th style="padding:8px 10px; width:56px;">PRI</th>
+                <th style="padding:8px 10px; width:150px;">PROJECT</th>
+                <th style="padding:8px 10px;">ACTION ITEM</th>
+                <th style="padding:8px 10px;">EXPECTED IMPACT</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${actions.map(a => {
+                const pri = String(a.priority || "P1").toUpperCase();
+                const priStyle = pri === "P0"
+                  ? "background:#fff; color:#000; font-weight:700;"
+                  : "border:1px solid var(--line); color:#ddd;";
+                return `
+                  <tr style="border-bottom:1px solid #1e1e1e;">
+                    <td style="padding:9px 10px;"><span style="display:inline-block; padding:1px 6px; font-size:0.7rem; ${priStyle}">${escapeHtml(pri)}</span></td>
+                    <td style="padding:9px 10px; font-weight:600; white-space:nowrap;">${escapeHtml(a.project || "")}</td>
+                    <td style="padding:9px 10px;">${escapeHtml(a.task || "")}</td>
+                    <td style="padding:9px 10px; color:var(--muted);">${escapeHtml(a.impact || "")}</td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `
+    : "";
+
+  host.innerHTML = `
+    ${kpiHtml}
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px;">
+      <div class="brief-card" style="margin:0;">
+        <h3>7-DAY GITHUB COMMIT VELOCITY</h3>
+        <div style="height:175px; position:relative;">
+          <canvas id="chart-brief-commits"></canvas>
+        </div>
+      </div>
+      <div class="brief-card" style="margin:0;">
+        <h3>ACTIVE PIPELINE PROGRESS</h3>
+        <div style="margin-top:6px;">${pipeRowsHtml}</div>
+      </div>
+    </div>
+    ${actionRowsHtml}
+  `;
+
+  if (typeof ensureChartJs === "function") {
+    try { await ensureChartJs(); } catch (_) {}
+  }
+  const canvas = document.getElementById("chart-brief-commits");
+  if (canvas && typeof Chart !== "undefined") {
+    chartInstances.briefCommits = new Chart(canvas.getContext("2d"), {
+      type: "bar",
+      data: {
+        labels: gh.labels || [],
+        datasets: [{
+          label: "Commits",
+          data: gh.counts || [],
+          backgroundColor: (gh.counts || []).map((_, idx, arr) =>
+            idx === arr.length - 1 ? "#ffffff" : "rgba(255,255,255,0.35)"
+          ),
+          borderColor: "#ffffff",
+          borderWidth: 1,
+          barPercentage: 0.55,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            grid: { color: "rgba(255,255,255,0.06)" },
+            ticks: { color: "#9a9a9a", font: { size: 11 } },
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: "rgba(255,255,255,0.08)" },
+            ticks: { color: "#9a9a9a", precision: 0, font: { size: 11 } },
+          },
+        },
+      },
+    });
+  }
 }

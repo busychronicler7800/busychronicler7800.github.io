@@ -466,6 +466,9 @@
           <button class="btn-outline" id="subnav-morningbrief" onclick="switchReportSubTab('morningbrief')">
             <span>02. 데일리 브리핑 (DAILY BRIEF · 07:00)</span>
           </button>
+          <button class="btn-outline" id="btn-toggle-legacy-archive" type="button" onclick="toggleLegacyReportArchive()">
+            <span>과거 일지 (ARCHIVE) ▾</span>
+          </button>
           <button class="btn-outline" id="subnav-dailyreview" style="display:none;" onclick="switchReportSubTab('dailyreview')">
             <span>03. 분석 리포트 (DAILY REVIEW)</span>
             <span class="unread-dot" id="subdot-dailyreview" style="display:none;" title="확인하지 않은 분석 리포트가 있습니다"></span>
@@ -480,6 +483,15 @@
           <button class="btn-outline" id="btn-toggle-report-config" onclick="toggleReportConfigPanel()">
             <span>AI 지침 설정 (CONFIG)</span>
           </button>
+        </div>
+
+        <!-- LEGACY ARCHIVE BAR (UNIFIED PREVIOUS REPORTS) -->
+        <div id="legacy-archive-nav" style="display:none; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; border:1px solid var(--line); background:var(--bg); padding:10px 14px; margin-bottom:18px;">
+          <span style="font-size:0.74rem; color:var(--muted); letter-spacing:0.06em;">LEGACY ARCHIVE · 통합 이전 기록 열람</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn-outline" type="button" onclick="switchReportSubTab('dailyreview')">과거 분석 리포트 (REVIEW)</button>
+            <button class="btn-outline" type="button" onclick="switchReportSubTab('worklog')">과거 작업 일지 (WORK LOG)</button>
+          </div>
         </div>
 
         <!-- ADMIN REALTIME AI REPORT CONFIG PANEL -->
@@ -540,18 +552,8 @@
             <span id="mb-msg" style="margin-left:12px; font-size:0.78rem; color:var(--muted);"></span>
           </div>
 
+          <div id="brief-visual-dashboard" style="margin-bottom:20px;"></div>
           <div class="brief-stack" id="brief-sections-grid"></div>
-
-          <div id="legacy-archive-bar" style="margin-top:26px; padding-top:16px; border-top:1px solid var(--line);">
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-              <span style="font-size:0.74rem; color:var(--muted); letter-spacing:0.06em;">LEGACY ARCHIVE · 통합 이전 기록 (분석 리포트 / 작업 일지)</span>
-              <button class="btn-outline" id="btn-toggle-legacy-archive" type="button" onclick="toggleLegacyReportArchive()">과거 일지 보기 ▾</button>
-            </div>
-            <div id="legacy-archive-nav" style="display:none; margin-top:12px; gap:8px; flex-wrap:wrap;">
-              <button class="btn-outline" type="button" onclick="switchReportSubTab('dailyreview')">과거 분석 리포트 (REVIEW)</button>
-              <button class="btn-outline" type="button" onclick="switchReportSubTab('worklog')">과거 작업 일지 (WORK LOG)</button>
-            </div>
-          </div>
         </div>
 
         <!-- SUB-PANEL 2: DAILY REVIEW -->
