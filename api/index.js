@@ -2,6 +2,7 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "*");
+  res.setHeader("Access-Control-Expose-Headers", "content-range, preference-applied, content-profile");
 
   if (req.method === "OPTIONS") {
     return res.status(204).end();
@@ -20,9 +21,22 @@ export default async function handler(req, res) {
     "content-type": req.headers["content-type"] || "application/json",
     "accept": req.headers["accept"] || "*/*"
   };
-  if (req.headers["x-client-info"]) headers["x-client-info"] = req.headers["x-client-info"];
-  if (req.headers["x-upsert"]) headers["x-upsert"] = req.headers["x-upsert"];
-  if (req.headers["range"]) headers["range"] = req.headers["range"];
+  const forwardReqHeaders = [
+    "prefer",
+    "accept-profile",
+    "content-profile",
+    "range",
+    "range-unit",
+    "if-match",
+    "if-none-match",
+    "x-client-info",
+    "x-upsert"
+  ];
+  for (const h of forwardReqHeaders) {
+    if (req.headers[h] !== undefined && req.headers[h] !== "") {
+      headers[h] = req.headers[h];
+    }
+  }
 
   let body;
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -41,7 +55,12 @@ export default async function handler(req, res) {
     const data = await response.arrayBuffer();
     res.status(response.status);
     res.setHeader("Content-Type", response.headers.get("content-type") || "application/json");
+    for (const h of ["content-range", "preference-applied", "content-profile"]) {
+      const val = response.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
     res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Expose-Headers", "content-range, preference-applied, content-profile");
     return res.send(Buffer.from(data));
   } catch (e) {
     return res.status(502).json({
