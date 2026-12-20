@@ -10,8 +10,6 @@ on:
         type: choice
         options:
           - morning
-          - review
-          - worklog
 
 permissions:
   contents: read

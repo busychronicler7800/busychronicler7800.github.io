@@ -432,7 +432,7 @@ function refreshUnreadIndicators() {
   const navReportDot = document.getElementById("nav-report-dot");
   if (subDotDR) subDotDR.style.display = hasUnreadDR ? "inline-block" : "none";
   if (subDotWL) subDotWL.style.display = hasUnreadWL ? "inline-block" : "none";
-  if (navReportDot) navReportDot.style.display = (hasUnreadDR || hasUnreadWL) ? "inline-block" : "none";
+  if (navReportDot) navReportDot.style.display = "none";
 }
 
 async function preloadReportDataForUnreadBadges() {
@@ -577,7 +577,7 @@ function selectMorningBrief(dateStr) {
 
   document.getElementById("brief-sections-grid").innerHTML = `
     <div class="brief-card">
-      <h3>01. PROJECT STRATEGY &amp; ARCHITECTURE</h3>
+      <h3>01. YESTERDAY LOG &amp; TODAY STRATEGY</h3>
       <div class="brief-text">${formatReportText(brief.dev_strategy)}</div>
     </div>
     <div class="brief-card">
@@ -2832,3 +2832,14 @@ async function saveWorkLog() {
     setTimeout(() => { mountDemo().catch(err => console.error("[DEMO]", err)); }, 120);
   });
 })();
+
+
+// LEGACY ARCHIVE TOGGLE (UNIFIED 07:00 BRIEF)
+function toggleLegacyReportArchive() {
+  const nav = document.getElementById("legacy-archive-nav");
+  const btn = document.getElementById("btn-toggle-legacy-archive");
+  if (!nav || !btn) return;
+  const opening = nav.style.display === "none";
+  nav.style.display = opening ? "flex" : "none";
+  btn.textContent = opening ? "과거 일지 접기 ▴" : "과거 일지 보기 ▾";
+}

@@ -2403,10 +2403,10 @@ def run_morning_brief(force_exhibition: bool = False):
 
 [필드별 작성 규칙]
 1. headline: "{today_str} ({weekday_ko}) 07:00 모닝 브리핑 — 오늘의 프로젝트·주요 이슈 한 줄 요약"
-2. dev_strategy (10~14줄):
-   [A. 웹사이트 및 shortform-factory 진행 현황 & 다음 실행 계획]
-   [B. 중장기 로드맵 (단일 리포트 푸시 · 3D 인체/차량 아카이브)]
-   두 소제목 아래 • 항목 / - 세부 / → 핵심 제안 형식으로 각각 줄바꿈해 작성.
+2. dev_strategy (12~16줄, 기존 새벽 분석 리포트·작업 일지 통합 섹션):
+   [A. 전일 완료 핵심 및 활성 파이프라인 (최근 커밋·작업 일지 기반 3~4줄 요약)]
+   [B. 발견된 이슈·병목 및 오늘 최우선 실행 전략 (구체적 액션 3~4줄)]
+   위 소제목 아래 • 항목 / - 세부 / → 핵심 제안 형식으로 중복 없이 줄바꿈해 작성.
 3. news_brief: 경제·IT·정치·세계 4영역에서 균형 있게 총 6건(각 영역 최소 1건)을 선정해 반드시 아래와 같이 줄바꿈하여 작성 (소제목 중복 금지):
    • [영역] 간결한 뉴스 제목
    - 핵심 사건 요약 1줄
@@ -2446,7 +2446,7 @@ def run_morning_brief(force_exhibition: bool = False):
     )
     print(f"[OK] morning_briefings upserted for {today_str} (model={used_model})")
     send_web_push(
-        title="[모닝 브리핑] 07:00 발행",
+        title="[데일리 통합 브리핑] 07:00 발행",
         body=result.get("headline", "오늘의 모닝 브리핑이 발행되었습니다."),
         url="/#report-morning",
         tag="bc7800-morning",
@@ -2621,9 +2621,5 @@ if __name__ == "__main__":
     elif args.mode == "stock":
         _require_live_env(need_gemini=True, need_supabase=True)
         run_stock_report(requested_slot=args.slot)
-    elif args.mode == "review":
-        _require_live_env(need_gemini=True, need_supabase=True)
-        run_daily_review()
-    elif args.mode == "worklog":
-        _require_live_env(need_gemini=True, need_supabase=True)
-        run_work_log()
+    elif args.mode in ("review", "worklog"):
+        print(f"[SKIP] '{args.mode}' 모드는 07:00 데일리 통합 브리핑(morning)으로 통합되어 실행을 건너뜁니다.")
