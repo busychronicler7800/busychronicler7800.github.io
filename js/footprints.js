@@ -1553,30 +1553,30 @@ async function saveFootprintPlaceModal() {
 // PUBLIC KOREA DOT-MATRIX MAP (3-LEVEL DRILLDOWN, LV 1-10, INSPECTOR)
 // =========================================================
 const FP_LV10_MONO = [
-  "#1A1A1A", // 0 unvisited
-  "#38383E", // 1
-  "#4E4E56", // 2
-  "#65656E", // 3
-  "#7D7D87", // 4
-  "#9696A0", // 5
-  "#AFAFB8", // 6
-  "#C8C8D0", // 7
-  "#DFDFE6", // 8
-  "#F2F2F6", // 9
+  "#36363C", // 0 unvisited (brightened for clear coastline & region readability)
+  "#7E7E86", // 1
+  "#8D8D95", // 2
+  "#9C9CA4", // 3
+  "#ABABB2", // 4
+  "#BABAC0", // 5
+  "#C9C9CE", // 6
+  "#D8D8DC", // 7
+  "#E6E6EA", // 8
+  "#F3F3F6", // 9
   "#FFFFFF"  // 10
 ];
 
 const FP_LV10_ACCENT = [
-  "#1A1A1A", // 0
-  "#2D3B4A", // 1
-  "#394B5E", // 2
-  "#465C73", // 3
-  "#546E8A", // 4
-  "#6482A1", // 5
-  "#7999B8", // 6
-  "#93B2CE", // 7
-  "#B1CAE0", // 8
-  "#D4E3F0", // 9
+  "#36363C", // 0
+  "#5C7691", // 1
+  "#6C87A3", // 2
+  "#7C99B5", // 3
+  "#8EAAC6", // 4
+  "#A1BBD4", // 5
+  "#B4CBE0", // 6
+  "#C7D9EB", // 7
+  "#DAE6F3", // 8
+  "#ECF2F9", // 9
   "#FFFFFF"  // 10
 ];
 
@@ -1596,7 +1596,7 @@ let fpNominatimInFlight = new Set();
 
 function fpActiveDotPalette(lv, isArchive) {
   const idx = Math.min(10, Math.max(0, Math.round(Number(lv) || 0)));
-  if (idx === 0) return "#1A1A1A";
+  if (idx === 0) return "#36363C";
   if (fpDotAccent && isArchive && idx >= 3) return "#f5e6c8";
   return fpDotAccent ? FP_LV10_ACCENT[idx] : FP_LV10_MONO[idx];
 }
@@ -1818,6 +1818,9 @@ async function syncPublicFootprintDotsFromAdmin(visits, activities, archives) {
   mergeAdminTimelineIntoDotState(visits, activities, archives);
 
   const grid = window.KOREA_DOT_GRID;
+  if (grid.ensureSidoGeometry) {
+    await grid.ensureSidoGeometry();
+  }
   const nowIso = new Date().toISOString();
   const rows = [];
   const pushGrid = (gran, gObj, sc, sgc) => {
@@ -1954,6 +1957,16 @@ async function loadPublicFootprintsDotMap(forceReload = false) {
   renderFootprintBreadcrumb();
   updateFootprintDotSummary();
   renderFootprintDotMap();
+
+  // Prefetch real KOSTAT 2018 Sigungu boundaries in the background for crisp Level 2 drill-down
+  if (grid.ensureSidoGeometry) {
+    grid.ensureSidoGeometry().then((loaded) => {
+      if (loaded && fpDrill.level === "sido") {
+        updateFootprintDotSummary();
+        renderFootprintDotMap();
+      }
+    });
+  }
 }
 
 // =========================================================
@@ -2023,26 +2036,20 @@ function setFootprintDrillLevel(level) {
   }
   if (level === "sido") {
     const sc = fpDrill.sidoCode || "46"; // Default to Jeonnam if none chosen yet
-    fpDrill.level = "sido";
-    fpDrill.sidoCode = sc;
-    fpDrill.sigunguCode = "";
-  } else if (level === "sigungu") {
+    onFootprintSidoSelect(sc);
+    return;
+  }
+  if (level === "sigungu") {
     const sc = fpDrill.sidoCode || "46";
     const list = grid.sigungus[sc] || [];
     const sgc = fpDrill.sigunguCode || (list[0] && list[0][0]) || "";
-    fpDrill.level = "sigungu";
     fpDrill.sidoCode = sc;
-    fpDrill.sigunguCode = sgc;
+    onFootprintSigunguSelect(sgc);
   }
-  fpDrill.hoveredGroupKey = "";
-  resetFootprintDotMap();
-  populateFootprintRegionSelectors();
-  renderFootprintBreadcrumb();
-  updateFootprintDotSummary();
-  renderFootprintDotMap();
 }
 
-function onFootprintSidoSelect(sidoCode) {
+async function onFootprintSidoSelect(sidoCode) {
+  const grid = window.KOREA_DOT_GRID;
   if (!sidoCode) {
     resetFootprintDrill();
     return;
@@ -2056,9 +2063,18 @@ function onFootprintSidoSelect(sidoCode) {
   renderFootprintBreadcrumb();
   updateFootprintDotSummary();
   renderFootprintDotMap();
+
+  if (grid && grid.ensureSidoGeometry && !grid.isSidoGeometryLoaded()) {
+    await grid.ensureSidoGeometry();
+    if (fpDrill.level === "sido" && fpDrill.sidoCode === sidoCode) {
+      updateFootprintDotSummary();
+      renderFootprintDotMap();
+    }
+  }
 }
 
-function onFootprintSigunguSelect(sigunguCode) {
+async function onFootprintSigunguSelect(sigunguCode) {
+  const grid = window.KOREA_DOT_GRID;
   if (!sigunguCode) {
     if (fpDrill.sidoCode) {
       onFootprintSidoSelect(fpDrill.sidoCode);
@@ -2067,7 +2083,10 @@ function onFootprintSigunguSelect(sigunguCode) {
     }
     return;
   }
+  const sgInfo = grid && grid.sigunguMap ? grid.sigunguMap.get(sigunguCode) : null;
+  const sc = (sgInfo && sgInfo.sidoCode) || fpDrill.sidoCode;
   fpDrill.level = "sigungu";
+  fpDrill.sidoCode = sc;
   fpDrill.sigunguCode = sigunguCode;
   fpDrill.hoveredGroupKey = "";
   resetFootprintDotMap();
@@ -2075,6 +2094,21 @@ function onFootprintSigunguSelect(sigunguCode) {
   renderFootprintBreadcrumb();
   updateFootprintDotSummary();
   renderFootprintDotMap();
+
+  if (grid) {
+    const needSido = grid.ensureSidoGeometry && !grid.isSidoGeometryLoaded();
+    const needEmd = grid.ensureEmdGeometry && sc && !grid.isEmdGeometryLoaded(sc);
+    if (needSido || needEmd) {
+      await Promise.all([
+        needSido ? grid.ensureSidoGeometry() : Promise.resolve(),
+        needEmd ? grid.ensureEmdGeometry(sc) : Promise.resolve()
+      ]);
+      if (fpDrill.level === "sigungu" && fpDrill.sigunguCode === sigunguCode) {
+        updateFootprintDotSummary();
+        renderFootprintDotMap();
+      }
+    }
+  }
 }
 
 function stepFootprintDrillUp() {
@@ -2187,10 +2221,10 @@ function renderFootprintDotMap() {
     ];
   };
 
-  // Hairline administrative boundary lines between regions
+  // Hairline administrative boundary lines between regions (rebalanced for brighter dots)
   if (Array.isArray(gridObj.borders) && gridObj.borders.length > 0) {
-    ctx.strokeStyle = fpDrill.level === "nation" ? "#1E1E1E" : (fpDrill.level === "sido" ? "#26262C" : "#212127");
-    ctx.lineWidth = fpDrill.level === "nation" ? 0.9 : 1.05;
+    ctx.strokeStyle = fpDrill.level === "nation" ? "#26262C" : (fpDrill.level === "sido" ? "#2E2E36" : "#2A2A32");
+    ctx.lineWidth = fpDrill.level === "nation" ? 0.95 : 1.1;
     ctx.beginPath();
     for (let i = 0; i < gridObj.borders.length; i++) {
       const [r1, c1, r2, c2] = gridObj.borders[i];
@@ -2207,28 +2241,28 @@ function renderFootprintDotMap() {
   fpDotState.archiveCells = archiveCells;
 
   const baseR = fpDrill.level === "nation"
-    ? Math.max(1.5, Math.min(4.8, effScale * 0.28))
-    : Math.max(2.0, Math.min(5.6, effScale * 0.29));
+    ? Math.max(1.6, Math.min(4.8, effScale * 0.28))
+    : Math.max(2.1, Math.min(5.6, effScale * 0.29));
   const hoveredKey = fpDrill.hoveredGroupKey;
   const selectedId = fpDrill.selectedDot ? fpDrill.selectedDot.id : "";
   const pulsePhase = fpDotState.highlightCells.size > 0
     ? ((performance.now() - fpDotPulseStart) % 1800) / 1800
     : 0;
 
-  // Pass 1: Unvisited dots (subtle highlight when hovering its group)
+  // Pass 1: Unvisited dots (brightened #36363C base, subtle hover lift to #585862)
   for (let i = 0; i < gridObj.dots.length; i++) {
     const dot = gridObj.dots[i];
     if (levels.has(dot.id)) continue;
     const [sx, sy] = toScreen(dot.r, dot.c);
     if (sx < -8 || sx > w + 8 || sy < -8 || sy > h + 8) continue;
     const isHoverGroup = hoveredKey && dot.groupKey === hoveredKey;
-    ctx.fillStyle = isHoverGroup ? "#34343C" : "#1A1A1A";
+    ctx.fillStyle = isHoverGroup ? "#585862" : "#36363C";
     ctx.beginPath();
-    ctx.arc(sx, sy, isHoverGroup ? baseR * 1.12 : baseR, 0, Math.PI * 2);
+    ctx.arc(sx, sy, isHoverGroup ? baseR * 1.14 : baseR, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Pass 2: Visited dots (Lv.1 ~ Lv.10 luminance + glow on Lv.8-10)
+  // Pass 2: Visited dots (Lv.1 ~ Lv.10 luminance + soft glow on Lv.6-10)
   for (let i = 0; i < gridObj.dots.length; i++) {
     const dot = gridObj.dots[i];
     const lv = levels.get(dot.id) || 0;
@@ -2241,9 +2275,11 @@ function renderFootprintDotMap() {
     const r = baseR * (1.06 + (lv / 10) * 0.24 + (isHoverGroup ? 0.14 : 0));
 
     ctx.save();
-    if (lv >= 8 || isHi) {
-      ctx.shadowColor = "rgba(255, 255, 255, " + (lv === 10 || isHi ? "0.75" : lv === 9 ? "0.55" : "0.35") + ")";
-      ctx.shadowBlur = lv === 10 || isHi ? 12 : (lv === 9 ? 8 : 5);
+    if (lv >= 6 || isHi) {
+      const glowAlpha = (lv === 10 || isHi) ? "0.88" : (lv === 9 ? "0.70" : (lv === 8 ? "0.50" : "0.28"));
+      const glowBlur = (lv === 10 || isHi) ? 14 : (lv === 9 ? 10 : (lv === 8 ? 7 : 4));
+      ctx.shadowColor = "rgba(255, 255, 255, " + glowAlpha + ")";
+      ctx.shadowBlur = glowBlur;
     }
     ctx.fillStyle = fpActiveDotPalette(lv, isArch);
     ctx.beginPath();
@@ -2728,7 +2764,7 @@ window.renderArchiveMiniDotMap = function (canvasEl, locations) {
   }
 };
 
-window.focusArchiveOnFootprints = function (archiveItem) {
+window.focusArchiveOnFootprints = async function (archiveItem) {
   const grid = window.KOREA_DOT_GRID;
   if (!grid || !archiveItem) return;
   const locs = (typeof getArchiveLocations === "function") ? getArchiveLocations(archiveItem) : [];
@@ -2737,8 +2773,10 @@ window.focusArchiveOnFootprints = function (archiveItem) {
   setFootprintViewMode("dot");
 
   if (first) {
+    if (grid.ensureSidoGeometry) await grid.ensureSidoGeometry();
     const reg = grid.coordToRegion(first.lat, first.lng);
     if (reg) {
+      if (grid.ensureEmdGeometry && reg.sidoCode) await grid.ensureEmdGeometry(reg.sidoCode);
       fpDrill.level = "sigungu";
       fpDrill.sidoCode = reg.sidoCode;
       fpDrill.sigunguCode = reg.sigunguCode;
