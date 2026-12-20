@@ -1,0 +1,715 @@
+/* =========================================================
+   08. LEDGER — SSALMUK ANALYTICS & YIELD DASHBOARD
+   Monochrome Editorial System (100% synced with styles.css)
+   Scoped with .lg-* prefix — zero impact on existing styles.
+   ========================================================= */
+
+.lg-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.lg-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lg-eyebrow {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.lg-title {
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg);
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.lg-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lg-sync-meta {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.7rem;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+  margin-right: 4px;
+}
+
+.lg-error-banner {
+  display: none;
+  border: 1px solid #52525b;
+  background: #0d0d0f;
+  padding: 12px 16px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  color: #e4e4e7;
+  white-space: pre-wrap;
+}
+
+.lg-error-banner.visible {
+  display: block;
+}
+
+/* 1. EXECUTIVE KPI STRIP (5 COLUMNS) */
+.lg-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+
+.lg-kpi-card {
+  background: var(--panel);
+  padding: 16px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 122px;
+}
+
+.lg-kpi-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  color: #8c8c96;
+  text-transform: uppercase;
+}
+
+.lg-kpi-val {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 1.32rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  margin: 10px 0 4px;
+  line-height: 1.15;
+}
+
+.lg-kpi-sub {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.69rem;
+  color: #8c8c96;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-kpi-wow {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.69rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid #1a1a1d;
+  color: #9ca3af;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+/* WEEKLY WoW SUMMARY STRIP */
+.lg-wow-bar {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 12px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.lg-wow-head {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.69rem;
+  letter-spacing: 0.09em;
+  color: #a1a1aa;
+  text-transform: uppercase;
+}
+
+.lg-wow-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lg-wow-chip {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: #d4d4d8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lg-wow-chip-label {
+  color: #8c8c96;
+  font-size: 0.66rem;
+}
+
+/* 2. 4-CHART ANALYTICS GRID */
+.lg-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.lg-panel {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lg-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #1d1d20;
+}
+
+.lg-panel-title {
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg);
+}
+
+.lg-panel-meta {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.68rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-panel-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lg-mini-btn {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  cursor: pointer;
+  text-transform: uppercase;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.lg-mini-btn:hover {
+  border-color: #52525b;
+  color: var(--fg);
+}
+
+.lg-mini-btn.active {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+  font-weight: 600;
+}
+
+.lg-chart-wrap {
+  position: relative;
+  height: 215px;
+  width: 100%;
+}
+
+.lg-source-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.71rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+
+.lg-source-table th,
+.lg-source-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #1b1b1e;
+  text-align: right;
+}
+
+.lg-source-table th:first-child,
+.lg-source-table td:first-child {
+  text-align: left;
+}
+
+.lg-source-table th {
+  color: #8c8c96;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.lg-source-table tr:last-child td {
+  border-bottom: none;
+}
+
+/* 3. AUTO STRATEGY INSIGHTS PANEL */
+.lg-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+
+.lg-insight-card {
+  background: var(--panel);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lg-insight-kicker {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  color: #8c8c96;
+  text-transform: uppercase;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.lg-insight-tag {
+  border: 1px solid #3f3f46;
+  padding: 1px 6px;
+  font-size: 0.62rem;
+  color: #e4e4e7;
+}
+
+.lg-insight-tag.is-alert {
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+.lg-insight-metric {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 1.2rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  margin: 6px 0;
+}
+
+.lg-insight-body {
+  font-size: 0.78rem;
+  color: #b4b4bc;
+  line-height: 1.55;
+}
+
+.lg-insight-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.73rem;
+  color: #d4d4d8;
+}
+
+.lg-insight-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid #18181b;
+}
+
+.lg-insight-list li:last-child {
+  border-bottom: none;
+}
+
+/* 4. SUB-TABS & INTERACTIVE TABLES */
+.lg-subtabs-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lg-subtab-btns {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.lg-subtab-btn {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.lg-subtab-btn:hover {
+  color: var(--fg);
+}
+
+.lg-subtab-btn.active {
+  color: var(--fg);
+  border-bottom-color: var(--fg);
+  font-weight: 600;
+}
+
+.lg-subview {
+  display: none;
+}
+
+.lg-subview.active {
+  display: block;
+}
+
+.lg-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.lg-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.lg-input,
+.lg-select {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  padding: 7px 10px;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.75rem;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.lg-input:focus,
+.lg-select:focus {
+  border-color: var(--fg);
+}
+
+.lg-search {
+  min-width: 220px;
+}
+
+.lg-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.lg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.lg-table th,
+.lg-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #1a1a1d;
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.lg-table th {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #8c8c96;
+  background: #050505;
+  border-bottom-color: var(--line);
+}
+
+.lg-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.lg-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.lg-num {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  text-align: right !important;
+}
+
+.lg-mono {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-title-cell {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-title-cell a {
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.lg-title-cell a:hover {
+  text-decoration: underline;
+}
+
+.lg-badge {
+  display: inline-block;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border: 1px solid #3a3a40;
+  color: #a1a1aa;
+  text-transform: uppercase;
+}
+
+.lg-badge.is-solid {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+  font-weight: 700;
+}
+
+.lg-badge.is-strong {
+  border-color: #d4d4d8;
+  color: #ffffff;
+}
+
+.lg-badge.is-dim {
+  border-color: #27272a;
+  color: #6b6b74;
+}
+
+.lg-badge.is-overdue {
+  border-color: #ffffff;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.lg-act-btn {
+  background: transparent;
+  color: #d4d4d8;
+  border: 1px solid #333338;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.67rem;
+  padding: 3px 8px;
+  cursor: pointer;
+  margin-left: 4px;
+  transition: all 0.15s;
+}
+
+.lg-act-btn:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.lg-table-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: #050505;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+/* GIFTICON ADD FORM */
+.lg-add-form {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.lg-add-form-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.lg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lg-field label {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.08em;
+  color: #8c8c96;
+  text-transform: uppercase;
+}
+
+/* SURVEY PANELS BAR CHART LIST */
+.lg-panels-split {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.lg-panel-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lg-pbar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lg-pbar-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.75rem;
+}
+
+.lg-pbar-top span:last-child {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.lg-pbar-track {
+  width: 100%;
+  height: 6px;
+  background: #17171a;
+  overflow: hidden;
+}
+
+.lg-pbar-fill {
+  height: 100%;
+  background: var(--fg);
+  transition: width 0.35s ease;
+}
+
+.lg-pbar-fill.is-mid {
+  background: #a1a1aa;
+}
+
+.lg-pbar-fill.is-low {
+  background: #52525b;
+}
+
+/* IMPORT MODAL TEXTAREA */
+.lg-import-textarea {
+  width: 100%;
+  height: 220px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.74rem;
+  padding: 12px;
+  resize: vertical;
+  margin-bottom: 12px;
+}
+
+/* RESPONSIVE */
+@media (max-width: 1040px) {
+  .lg-kpi-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .lg-insights-grid {
+    grid-template-columns: 1fr;
+  }
+  .lg-add-form-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .lg-panels-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 780px) {
+  .lg-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .lg-charts-grid {
+    grid-template-columns: 1fr;
+  }
+  .lg-search {
+    min-width: 100%;
+  }
+  .lg-add-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

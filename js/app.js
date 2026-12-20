@@ -286,6 +286,11 @@ function switchTab(tabName) {
       loadFootprintsHub();
     }
   }
+  if (tabName === "ledger") {
+    if (typeof loadLedgerDashboard === "function") {
+      loadLedgerDashboard();
+    }
+  }
 }
 
 function switchReportSubTab(subName) {
@@ -2537,7 +2542,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     switchTab("report");
   } else if (rawHash === "sculpture") {
     switchTab("anatomy");
-  } else if (["anatomy3d", "anatomy", "archive", "bio", "guestbook", "report", "footprints"].includes(rawHash)) {
+  } else if (["anatomy3d", "anatomy", "archive", "bio", "guestbook", "report", "footprints", "ledger"].includes(rawHash)) {
     switchTab(rawHash);
   }
 
