@@ -138,10 +138,15 @@
     }
   }
 
+  function isAdminUser() {
+    return typeof currentUser !== "undefined" && currentUser && typeof ADMIN_EMAIL !== "undefined" && currentUser.email === ADMIN_EMAIL;
+  }
+
   // =========================================================
-  // DATA LOADING (SUPABASE ANON / PUBLISHABLE)
+  // DATA LOADING (SUPABASE ADMIN ONLY)
   // =========================================================
   async function loadLedgerDashboard(forceRefresh = false) {
+    if (!isAdminUser()) return;
     if (state.loading) return;
     if (state.loaded && !forceRefresh) {
       renderAll();

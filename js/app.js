@@ -258,7 +258,7 @@ function ensureLeaflet() {
 // 2. NAVIGATION & REPORT SUB-TABS
 // =========================================================
 function switchTab(tabName) {
-  if (tabName === "report" && (!currentUser || currentUser.email !== ADMIN_EMAIL)) {
+  if ((tabName === "report" || tabName === "ledger") && (!currentUser || currentUser.email !== ADMIN_EMAIL)) {
     tabName = "anatomy3d";
   }
 
