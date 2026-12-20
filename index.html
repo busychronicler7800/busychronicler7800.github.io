@@ -35,7 +35,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=3c" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=13" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=14" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -81,15 +81,16 @@
               <button type="button" class="btn-outline av-top-btn" id="btn-av-mode-mesh">MESH</button>
               <span class="av-top-sep" aria-hidden="true"></span>
               <div class="av-script-controls" id="av-script-controls" role="group" aria-label="근육 표기 모드">
-                <button type="button" class="btn-outline av-top-btn av-script-btn active" id="btn-av-script-ko" data-script="ko">한글</button>
+                <button type="button" class="btn-outline av-top-btn av-script-btn active" id="btn-av-script-eng" data-script="eng">ENG</button>
+                <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-ko" data-script="ko">한글</button>
                 <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-hanja" data-script="hanja">한자어</button>
-                <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-eng" data-script="eng">ENG</button>
                 <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-ascii" data-script="ascii">ASCII</button>
                 <button type="button" class="btn-outline av-top-btn av-script-btn" id="btn-av-script-num" data-script="num">NUM</button>
               </div>
               <span class="av-top-sep" aria-hidden="true"></span>
               <button type="button" class="btn-outline av-top-btn" id="btn-av-color">COLOR</button>
               <button type="button" class="btn-outline av-top-btn" id="btn-av-invert">INVERT</button>
+              <button type="button" class="btn-outline av-top-btn" id="btn-av-flow">FLOW</button>
               <span class="av-top-sep" aria-hidden="true"></span>
               <button type="button" class="btn-outline av-top-btn" id="btn-av-panel-toggle" aria-expanded="false">INDEX</button>
             </div>
@@ -105,7 +106,7 @@
               <div class="av-meta-top">
                 <span>&lt;anatomical boy&gt; // 3D TYPOGRAPHY SCULPTURE</span>
                 <div class="av-meta-right">
-                  <span id="av-tone-badge">TYPO (한글) · MONO</span>
+                  <span id="av-tone-badge">TYPO (ENG) · MONO</span>
                   <span class="av-meta-dot">·</span>
                   <span class="av-hud-chip" id="av-model-status">INITIALIZING...</span>
                   <span class="av-meta-dot">·</span>
@@ -1199,6 +1200,6 @@
   <script src="js/footprints.js?v=4a"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=32"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=33"></script>
 </body>
 </html>

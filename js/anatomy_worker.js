@@ -42,40 +42,42 @@ function edt2d(grid, size, f, d1, v, z) {
   }
 }
 
-function gaussianBlur2d(src, dst, tmp, size, radius, sigma) {
-  const kLen = radius * 2 + 1;
-  const kernel = new Float32Array(kLen);
-  let kSum = 0;
-  const twoSig2 = 2 * sigma * sigma;
-  for (let i = -radius; i <= radius; i++) {
-    const w = Math.exp(-(i * i) / twoSig2);
-    kernel[i + radius] = w;
-    kSum += w;
+function boxBlurPass(src, dst, size, radius, horizontal) {
+  const win = radius * 2 + 1;
+  const inv = 1 / win;
+  if (horizontal) {
+    for (let y = 0; y < size; y++) {
+      const off = y * size;
+      let sum = src[off] * (radius + 1);
+      for (let x = 1; x <= radius; x++) sum += src[off + (x < size ? x : size - 1)];
+      for (let x = 0; x < size; x++) {
+        dst[off + x] = sum * inv;
+        const addIdx = x + radius + 1;
+        const remIdx = x - radius;
+        sum += src[off + (addIdx < size ? addIdx : size - 1)] - src[off + (remIdx >= 0 ? remIdx : 0)];
+      }
+    }
+  } else {
+    for (let x = 0; x < size; x++) {
+      let sum = src[x] * (radius + 1);
+      for (let y = 1; y <= radius; y++) sum += src[(y < size ? y : size - 1) * size + x];
+      for (let y = 0; y < size; y++) {
+        dst[y * size + x] = sum * inv;
+        const addY = y + radius + 1;
+        const remY = y - radius;
+        sum += src[(addY < size ? addY : size - 1) * size + x] - src[(remY >= 0 ? remY : 0) * size + x];
+      }
+    }
   }
-  for (let i = 0; i < kLen; i++) kernel[i] /= kSum;
+}
 
-  for (let y = 0; y < size; y++) {
-    const rowOff = y * size;
-    for (let x = 0; x < size; x++) {
-      let acc = 0;
-      for (let k = -radius; k <= radius; k++) {
-        const sx = x + k < 0 ? 0 : x + k >= size ? size - 1 : x + k;
-        acc += src[rowOff + sx] * kernel[k + radius];
-      }
-      tmp[rowOff + x] = acc;
-    }
-  }
-  for (let y = 0; y < size; y++) {
-    const rowOff = y * size;
-    for (let x = 0; x < size; x++) {
-      let acc = 0;
-      for (let k = -radius; k <= radius; k++) {
-        const sy = y + k < 0 ? 0 : y + k >= size ? size - 1 : y + k;
-        acc += tmp[sy * size + x] * kernel[k + radius];
-      }
-      dst[rowOff + x] = acc;
-    }
-  }
+function gaussianBlur2d(src, dst, tmp, size, radius, _sigma) {
+  // O(N) 2-pass separable sliding-window box blur approximates Gaussian ~8x faster
+  const r = Math.max(1, Math.round(radius * 0.72));
+  boxBlurPass(src, tmp, size, r, true);
+  boxBlurPass(tmp, dst, size, r, false);
+  boxBlurPass(dst, tmp, size, r, true);
+  boxBlurPass(tmp, dst, size, r, false);
 }
 
 function buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize) {
@@ -279,7 +281,7 @@ function extractMeshWorldDataRaw(rawMesh, headCenter) {
   }
 
   const uNormNext = new Float32Array(uCount * 3);
-  const normPasses = rawMesh.isHead ? 6 : 3;
+  const normPasses = rawMesh.isHead ? 5 : 2;
   for (let pass = 0; pass < normPasses; pass++) {
     for (let u = 0; u < uCount; u++) {
       const nb = adj[u];
@@ -379,13 +381,13 @@ function sampleMeshContourRowsRaw(rawMesh, surfData, mobile, globalGrid) {
   if (rawMesh.suppressGlyphs) return [];
 
   const sizeScale = rawMesh.sizeScale || 1.0;
-  const stepRow = (mobile ? 0.00255 : 0.00182) * sizeScale;
-  const stepCol = (mobile ? 0.00230 : 0.00164) * sizeScale;
+  const stepRow = (mobile ? 0.00245 : 0.00172) * sizeScale;
+  const stepCol = (mobile ? 0.00220 : 0.00156) * sizeScale;
   const normalOffset = 0.00024;
-  const minGap = stepCol * 0.84;
+  const minGap = stepCol * 0.80;
   const minGapSq = minGap * minGap;
   const effectiveGlobalGrid = rawMesh.isBone ? null : globalGrid;
-  const globalGap = stepCol * 0.34;
+  const globalGap = stepCol * 0.32;
   const globalGapSq = globalGap * globalGap;
 
   const vertColors = rawMesh.vertColorsU8;
@@ -788,6 +790,7 @@ self.onmessage = function (ev) {
     const charIdxU16 = new Uint16Array(safePts * 3);
     const meshMetaU8 = new Uint8Array(safePts * 4);
     const aoU8 = new Uint8Array(safePts);
+    const flowColU16 = new Uint16Array(safePts);
 
     const occPositions = new Float32Array(safeTris * 9);
     const occNormalsI8 = new Int8Array(safeTris * 9);
@@ -880,6 +883,7 @@ self.onmessage = function (ev) {
         charIdxU16[i3] = koArr[colIdx % koArr.length];
         charIdxU16[i3 + 1] = hanjaArr[colIdx % hanjaArr.length];
         charIdxU16[i3 + 2] = engArr[colIdx % engArr.length];
+        flowColU16[gIdx] = colIdx & 65535;
 
         const i4 = gIdx * 4;
         meshMetaU8[i4] = mIdx & 255;
@@ -897,6 +901,7 @@ self.onmessage = function (ev) {
     const finalCharIdxU16 = ptCursor === safePts ? charIdxU16 : charIdxU16.slice(0, ptCursor * 3);
     const finalMeshMetaU8 = ptCursor === safePts ? meshMetaU8 : meshMetaU8.slice(0, ptCursor * 4);
     const finalAoU8 = ptCursor === safePts ? aoU8 : aoU8.slice(0, ptCursor);
+    const finalFlowColU16 = ptCursor === safePts ? flowColU16 : flowColU16.slice(0, ptCursor);
 
     const finalOccPos = occTriCursor === safeTris ? occPositions : occPositions.slice(0, occTriCursor * 9);
     const finalOccNorm = occTriCursor === safeTris ? occNormalsI8 : occNormalsI8.slice(0, occTriCursor * 9);
@@ -923,6 +928,7 @@ self.onmessage = function (ev) {
         charIdxU16: finalCharIdxU16,
         meshMetaU8: finalMeshMetaU8,
         aoU8: finalAoU8,
+        flowColU16: finalFlowColU16,
         occPositions: finalOccPos,
         occNormalsI8: finalOccNorm,
         occMeshIdsU16: finalOccIds,
@@ -937,6 +943,7 @@ self.onmessage = function (ev) {
         finalCharIdxU16.buffer,
         finalMeshMetaU8.buffer,
         finalAoU8.buffer,
+        finalFlowColU16.buffer,
         finalOccPos.buffer,
         finalOccNorm.buffer,
         finalOccIds.buffer,

@@ -626,6 +626,29 @@
   background: var(--bg);
 }
 
+.av-name-en-hero {
+  font-size: 1.24rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: var(--fg);
+}
+
+.av-name-ko-hero {
+  font-size: 1.06rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #e4e4e7;
+  margin-top: 3px;
+}
+
+.av-name-latin {
+  font-size: 0.78rem;
+  font-style: italic;
+  color: #8b8b96;
+  margin-top: 3px;
+}
+
 .av-name-ko {
   font-size: 1.15rem;
   font-weight: 700;
@@ -967,6 +990,8 @@ body.av-body.av-invert .header-auth-btn {
 .av-layout.av-invert .av-kicker,
 .av-layout.av-invert .av-panel-title,
 .av-layout.av-invert .av-name-ko,
+.av-layout.av-invert .av-name-en-hero,
+.av-layout.av-invert .av-name-ko-hero,
 .av-layout.av-invert .av-empty-title,
 .av-layout.av-invert .av-spec-val,
 .av-layout.av-invert .av-detail-title,
@@ -974,6 +999,7 @@ body.av-body.av-invert .header-auth-btn {
   color: #111111;
 }
 
+.av-layout.av-invert .av-name-latin,
 .av-layout.av-invert .av-name-en,
 .av-layout.av-invert .av-mesh-tag,
 .av-layout.av-invert .av-detail-sub,
