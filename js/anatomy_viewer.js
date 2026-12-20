@@ -18,7 +18,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v31";
+const CACHE_SCHEMA_VERSION = "v33";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -202,11 +202,14 @@ const state = {
   wireframe: false,
   autoRotate: false,
   renderMode: "typo",    // "typo" (halftone variable-weight point-cloud sculpture) | "mesh"
-  scriptMode: "ko",      // "ko" (한글) | "hanja" (한자어) | "eng" (ENG) | "ascii" (ASCII) | "num" (NUM/IKEDA)
+  scriptMode: "eng",     // "eng" (default) | "ko" | "hanja" | "ascii" | "num"
   colorEnabled: false,   // false (default strict monochrome) | true
   invertMode: false,     // false (DARK #000000) | true (LIGHT #F6F6F6)
+  flowEnabled: false,    // false | true (Ryoji Ikeda GPU micro-text flow)
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
   atlasInfo: null,       // { tex, gridSize, charMap, digitBase, chars }
+  phraseData: null,      // Uint8Array(64 * 256 * 4)
+  phraseTex: null,       // THREE.DataTexture(64 x 256)
   mergedPoints: null,    // single draw-call THREE.Points
   mergedOccMesh: null,   // single draw-call depth occlusion mesh
   meshStateData: null,   // Uint8Array(256 * 4)
@@ -275,6 +278,7 @@ if (hostEl) {
   const scriptButtons = Array.from(document.querySelectorAll(".av-script-btn"));
   const btnColor = document.getElementById("btn-av-color");
   const btnInvert = document.getElementById("btn-av-invert");
+  const btnFlow = document.getElementById("btn-av-flow");
   const btnIsolate = document.getElementById("btn-av-isolate");
   const btnHide = document.getElementById("btn-av-hide");
   const btnReset = document.getElementById("btn-av-reset");
@@ -291,14 +295,14 @@ if (hostEl) {
   const scene = new THREE.Scene();
   scene.background = null;
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.015, 25);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.03, 35);
   camera.position.copy(state.defaultCamPos);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     alpha: true,
     powerPreference: "high-performance",
-    logarithmicDepthBuffer: true,
+    logarithmicDepthBuffer: false,
   });
   renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, (window.innerWidth <= 860 ? 1.5 : 2.0)));
@@ -312,9 +316,9 @@ if (hostEl) {
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.rotateSpeed = 0.78;
-  controls.zoomSpeed = 0.88;
+  controls.zoomSpeed = 2.8;
   controls.panSpeed = 0.82;
-  controls.minDistance = 0.14;
+  controls.minDistance = 0.16;
   controls.maxDistance = 9.0;
   controls.target.copy(state.defaultTarget);
   controls.update();
@@ -581,40 +585,41 @@ if (hostEl) {
     }
   }
 
-  function gaussianBlur2d(src, dst, tmp, size, radius, sigma) {
-    const kLen = radius * 2 + 1;
-    const kernel = new Float32Array(kLen);
-    let kSum = 0;
-    const twoSig2 = 2 * sigma * sigma;
-    for (let i = -radius; i <= radius; i++) {
-      const w = Math.exp(-(i * i) / twoSig2);
-      kernel[i + radius] = w;
-      kSum += w;
+  function boxBlurPass(src, dst, size, radius, horizontal) {
+    const win = radius * 2 + 1;
+    const inv = 1 / win;
+    if (horizontal) {
+      for (let y = 0; y < size; y++) {
+        const off = y * size;
+        let sum = src[off] * (radius + 1);
+        for (let x = 1; x <= radius; x++) sum += src[off + (x < size ? x : size - 1)];
+        for (let x = 0; x < size; x++) {
+          dst[off + x] = sum * inv;
+          const addIdx = x + radius + 1;
+          const remIdx = x - radius;
+          sum += src[off + (addIdx < size ? addIdx : size - 1)] - src[off + (remIdx >= 0 ? remIdx : 0)];
+        }
+      }
+    } else {
+      for (let x = 0; x < size; x++) {
+        let sum = src[x] * (radius + 1);
+        for (let y = 1; y <= radius; y++) sum += src[(y < size ? y : size - 1) * size + x];
+        for (let y = 0; y < size; y++) {
+          dst[y * size + x] = sum * inv;
+          const addY = y + radius + 1;
+          const remY = y - radius;
+          sum += src[(addY < size ? addY : size - 1) * size + x] - src[(remY >= 0 ? remY : 0) * size + x];
+        }
+      }
     }
-    for (let i = 0; i < kLen; i++) kernel[i] /= kSum;
+  }
 
-    for (let y = 0; y < size; y++) {
-      const rowOff = y * size;
-      for (let x = 0; x < size; x++) {
-        let acc = 0;
-        for (let k = -radius; k <= radius; k++) {
-          const sx = x + k < 0 ? 0 : x + k >= size ? size - 1 : x + k;
-          acc += src[rowOff + sx] * kernel[k + radius];
-        }
-        tmp[rowOff + x] = acc;
-      }
-    }
-    for (let y = 0; y < size; y++) {
-      const rowOff = y * size;
-      for (let x = 0; x < size; x++) {
-        let acc = 0;
-        for (let k = -radius; k <= radius; k++) {
-          const sy = y + k < 0 ? 0 : y + k >= size ? size - 1 : y + k;
-          acc += tmp[sy * size + x] * kernel[k + radius];
-        }
-        dst[rowOff + x] = acc;
-      }
-    }
+  function gaussianBlur2d(src, dst, tmp, size, radius, _sigma) {
+    const r = Math.max(1, Math.round(radius * 0.72));
+    boxBlurPass(src, tmp, size, r, true);
+    boxBlurPass(tmp, dst, size, r, false);
+    boxBlurPass(dst, tmp, size, r, true);
+    boxBlurPass(tmp, dst, size, r, false);
   }
 
   function idbOpen() {
@@ -731,7 +736,7 @@ if (hostEl) {
 
     const total = chars.length;
     const gridSize = total <= 256 ? 16 : Math.ceil(Math.sqrt(total));
-    const cellSize = _mobile ? 64 : 128;
+    const cellSize = _mobile ? 64 : 96;
     const cellPx = cellSize * cellSize;
     const atlasDim = gridSize * cellSize;
     const glyphAlphas = new Uint8Array(total * cellPx);
@@ -1185,13 +1190,13 @@ if (hostEl) {
     if (opts.suppressGlyphs) return [];
 
     const sizeScale = opts.sizeScale || 1.0;
-    const stepRow = (mobile ? 0.00255 : 0.00182) * sizeScale;
-    const stepCol = (mobile ? 0.00230 : 0.00164) * sizeScale;
+    const stepRow = (mobile ? 0.00245 : 0.00172) * sizeScale;
+    const stepCol = (mobile ? 0.00220 : 0.00156) * sizeScale;
     const normalOffset = 0.00024;
-    const minGap = stepCol * 0.84;
+    const minGap = stepCol * 0.80;
     const minGapSq = minGap * minGap;
     const globalGrid = isBone ? null : (opts.globalGrid || null);
-    const globalGap = stepCol * 0.34;
+    const globalGap = stepCol * 0.32;
     const globalGapSq = globalGap * globalGap;
 
     const getVert = (idx) => ({
@@ -1637,8 +1642,6 @@ if (hostEl) {
     occGeom.computeBoundingSphere();
 
     const occVertexShader = `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
       attribute float aMeshId;
       attribute vec3 aNormal;
       uniform sampler2D uMeshStateTex;
@@ -1649,11 +1652,10 @@ if (hostEl) {
           return;
         }
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        float viewDist = max(0.015, -mvPos.z);
+        float viewDist = max(0.03, -mvPos.z);
         vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
-        mvPos.xyz -= Vdir * (0.0022 + viewDist * 0.00045);
+        mvPos.xyz -= Vdir * (0.0032 + viewDist * 0.0006);
         gl_Position = projectionMatrix * mvPos;
-        #include <logdepthbuf_vertex>
       }
     `;
 
@@ -1661,30 +1663,24 @@ if (hostEl) {
       uniforms: { uMeshStateTex: { value: stateTex } },
       vertexShader: occVertexShader,
       fragmentShader: `
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
         void main() {
           gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-          #include <logdepthbuf_fragment>
         }
       `,
       colorWrite: false,
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 4.0,
-      polygonOffsetUnits: 4.0,
+      polygonOffsetFactor: 3.0,
+      polygonOffsetUnits: 3.0,
     });
 
     const occMatWire = new THREE.ShaderMaterial({
       uniforms: { uMeshStateTex: { value: stateTex } },
       vertexShader: occVertexShader,
       fragmentShader: `
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
         void main() {
           gl_FragColor = vec4(0.16, 0.16, 0.19, 1.0);
-          #include <logdepthbuf_fragment>
         }
       `,
       wireframe: true,
@@ -1717,7 +1713,22 @@ if (hostEl) {
     ptGeom.setAttribute("aCharIdx", new THREE.BufferAttribute(bundle.charIdxU16, 3, false));
     ptGeom.setAttribute("aMeshMeta", new THREE.BufferAttribute(bundle.meshMetaU8, 4, true));
     ptGeom.setAttribute("aAo", new THREE.BufferAttribute(bundle.aoU8, 1, true));
+    const flowArr = bundle.flowColU16 && bundle.flowColU16.length === bundle.totalPoints
+      ? bundle.flowColU16
+      : new Uint16Array(Math.max(1, bundle.totalPoints));
+    ptGeom.setAttribute("aFlowCol", new THREE.BufferAttribute(flowArr, 1, false));
     ptGeom.computeBoundingSphere();
+
+    // 4. Compact 64x256 Phrase Lookup Texture for GPU-only Ryoji Ikeda Micro-Text FLOW
+    if (!state.phraseData) {
+      state.phraseData = new Uint8Array(64 * 256 * 4);
+      state.phraseTex = new THREE.DataTexture(state.phraseData, 64, 256, THREE.RGBAFormat, THREE.UnsignedByteType);
+      state.phraseTex.minFilter = THREE.NearestFilter;
+      state.phraseTex.magFilter = THREE.NearestFilter;
+      state.phraseTex.generateMipmaps = false;
+      state.phraseTex.wrapS = THREE.ClampToEdgeWrapping;
+      state.phraseTex.wrapT = THREE.ClampToEdgeWrapping;
+    }
 
     const atlasTex = bundle.tex || makeAtlasDataTexture(bundle.atlasData, bundle.atlasDim);
     const charMap = bundle.charMap || buildCharMapFromArray(bundle.chars || []);
@@ -1733,8 +1744,9 @@ if (hostEl) {
     state.totalPointCount = bundle.totalPoints;
     state.hasMountedPointCloud = true;
     if (bundle.dbSig) state.mountedDbSig = bundle.dbSig;
+    updatePhraseTexture();
 
-    const worldSize = mobile ? 0.00195 : 0.00138;
+    const worldSize = mobile ? 0.00182 : 0.00126;
     const h = hostEl.clientHeight || 700;
     const fovRad = (camera.fov * Math.PI) / 180;
     const projScale = h / (2 * Math.tan(fovRad / 2));
@@ -1749,6 +1761,7 @@ if (hostEl) {
     const ptMat = new THREE.ShaderMaterial({
       uniforms: {
         uAtlas: { value: atlasTex },
+        uPhraseTex: { value: state.phraseTex },
         uGridSize: { value: bundle.gridSize },
         uMeshStateTex: { value: stateTex },
         uWorldSize: { value: worldSize },
@@ -1758,24 +1771,28 @@ if (hostEl) {
         uScriptMode: { value: scriptNum },
         uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
         uInvert: { value: state.invertMode ? 1.0 : 0.0 },
+        uFlow: { value: state.flowEnabled ? 1.0 : 0.0 },
+        uTime: { value: 0.0 },
         uDigitBase: { value: digitBase },
         uTick: { value: 0.0 },
         uAccumScale: { value: ACCUM_SCALE },
       },
       vertexShader: `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
         attribute vec3 aNormal;
         attribute vec3 aCharIdx;
         attribute vec3 aColor;
         attribute vec4 aMeshMeta;
         attribute float aAo;
+        attribute float aFlowCol;
 
         uniform sampler2D uMeshStateTex;
+        uniform sampler2D uPhraseTex;
         uniform float uWorldSize;
         uniform float uProjectionScale;
         uniform float uDpr;
         uniform float uMaxPointSize;
+        uniform float uFlow;
+        uniform float uTime;
         uniform float uDigitBase;
         uniform float uTick;
 
@@ -1793,6 +1810,8 @@ if (hostEl) {
         varying float vBandTone;
         varying float vRawPxCss;
         varying float vPtSizePhys;
+        varying float vFlowCharIdx;
+        varying float vFlowMod;
 
         void main() {
           float meshId = floor(aMeshMeta.x * 255.0 + 0.5);
@@ -1805,26 +1824,27 @@ if (hostEl) {
           }
 
           vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
-          vec3 liftedPos = position + Nobj * 0.0024;
+          vec3 liftedPos = position + Nobj * 0.0012;
           vec3 Nraw = normalMatrix * Nobj;
           vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
           vec3 V = length(mvPosition.xyz) > 1e-4 ? normalize(-mvPosition.xyz) : vec3(0.0, 0.0, 1.0);
           float ndotv = dot(N, V);
 
-          // Strict backface culling stops rear/side glyphs from colliding during max-zoom rotation
-          if (ndotv < 0.05) {
+          // Relaxed culling lets thin/curved/grazing meshes stay completely hole-free while Depth Pre-pass handles occlusion
+          if (ndotv < -0.25) {
             gl_PointSize = 0.0;
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
 
-          float dist = max(0.015, -mvPosition.z);
-          float viewPull = min(0.0018 + dist * 0.00028, max(0.0, dist - 0.018));
+          float dist = max(0.03, -mvPosition.z);
+          float viewPull = min(0.0032 + dist * 0.0005, max(0.0, dist - 0.036));
           mvPosition.xyz += V * viewPull;
           gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
 
+          vec3 Nf = ndotv < 0.0 ? -N : N;
+          float ndotvF = max(0.0, abs(ndotv));
           vFacing = ndotv;
           vCharIdx = aCharIdx;
           vColor = aColor;
@@ -1832,26 +1852,26 @@ if (hostEl) {
           vToneScale = aMeshMeta.z;
           float aoVal = aAo * 1.5;
 
-          // Dramatic gallery Chiaroscuro + Silver Rim
+          // Dramatic gallery Chiaroscuro + Silver Rim (two-sided lighting prevents dark edge holes)
           vec3 keyDir = normalize(vec3(-0.48, 0.58, 0.66));
           vec3 fillDir = normalize(vec3(0.68, -0.05, 0.42));
           vec3 H = normalize(keyDir + V);
 
-          float keyDot = dot(N, keyDir);
+          float keyDot = dot(Nf, keyDir);
           float halfLambert = clamp(keyDot * 0.5 + 0.5, 0.0, 1.0);
           float diff = mix(max(keyDot, 0.0), pow(halfLambert, 1.90), 0.36);
-          float fill = max(dot(N, fillDir), 0.0) * 0.16;
-          float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.26;
-          float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.4) * 0.16 * smoothstep(0.04, 0.45, diff);
+          float fill = max(dot(Nf, fillDir), 0.0) * 0.18;
+          float spec = pow(max(dot(Nf, H), 0.0), 28.0) * 0.26;
+          float rim = pow(1.0 - clamp(ndotvF, 0.0, 1.0), 3.4) * 0.16 * smoothstep(0.04, 0.45, diff);
           float hemi = mix(0.86, 1.08, smoothstep(0.05, 1.68, position.y));
 
-          float rawShade = clamp((0.04 + diff * 0.85 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
+          float rawShade = clamp((0.05 + diff * 0.84 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
           vRim = rim;
           vShade = pow(rawShade, 1.28);
 
-          // Ultra-dense micro point sizing with safe GPU max clamp
-          float angleShrink = mix(0.88, 1.0, smoothstep(0.06, 0.42, ndotv));
-          float halftoneScale = mix(0.78, 1.04, smoothstep(0.04, 0.88, vShade));
+          // Ultra-dense pointillism micro point sizing with safe GPU max clamp
+          float angleShrink = mix(0.88, 1.0, smoothstep(-0.08, 0.40, ndotv));
+          float halftoneScale = mix(0.80, 1.04, smoothstep(0.04, 0.88, vShade));
           float rawPxCss = (uWorldSize * aMeshMeta.w * halftoneScale * angleShrink * uProjectionScale) / dist;
           float rawPxPhys = rawPxCss * uDpr;
           float ptSizePhys = clamp(rawPxPhys, 1.8 * uDpr, uMaxPointSize);
@@ -1860,31 +1880,51 @@ if (hostEl) {
           vRawPxCss = rawPxCss;
           vPtSizePhys = ptSizePhys;
           float areaRatio = clamp(rawPxPhys / max(ptSizePhys, 1.0), 0.06, 1.0);
-          vEnergyAtten = pow(areaRatio, 1.60) * mix(0.78, 1.0, smoothstep(1.3, 4.5, rawPxCss));
-          vCloseBoost = mix(1.0, 1.28, smoothstep(4.0, 10.0, rawPxCss));
+          vEnergyAtten = pow(areaRatio, 1.56) * mix(0.80, 1.0, smoothstep(1.2, 4.4, rawPxCss));
+          vCloseBoost = mix(1.0, 1.28, smoothstep(3.8, 9.6, rawPxCss));
 
           // Ryoji Ikeda horizontal telemetry bands & binary/decimal numeric stream
-          float band = floor(position.y * 64.0);
+          float band = floor(position.y * 85.0);
           float colCell = floor(position.x * 260.0 + position.z * 260.0);
           float cellHash = fract(sin(dot(vec2(colCell, band), vec2(12.9898, 78.233))) * 43758.5453);
           float bandHash = fract(sin(band * 91.37) * 43758.5453);
-          float isLiveBand = step(0.84, bandHash);
+          float isLiveBand = step(0.82, bandHash);
           float isBinaryBand = step(0.52, fract(sin(band * 43.17) * 19371.13));
+          float flowTick = uFlow > 0.5 ? floor(uTime * mix(6.0, 14.0, bandHash)) : uTick;
           float rawDigit = isBinaryBand > 0.5
-            ? mod(floor(cellHash * 17.0 + isLiveBand * uTick), 2.0)
-            : mod(floor(cellHash * 97.0 + isLiveBand * uTick), 10.0);
+            ? mod(floor(cellHash * 17.0 + (isLiveBand + uFlow * 0.65) * flowTick), 2.0)
+            : mod(floor(cellHash * 97.0 + (isLiveBand + uFlow * 0.65) * flowTick), 10.0);
           vDigitIdx = uDigitBase + rawDigit;
           vBandTone = mix(0.86, 1.08, step(0.48, fract(band * 0.25)));
+
+          // GPU-only Ryoji Ikeda FLOW: smooth contour-row character shift + micro-scanline pulse
+          vFlowCharIdx = 0.0;
+          vFlowMod = 1.0;
+          if (uFlow > 0.5) {
+            float bandSpeed = mix(2.2, 7.6, fract(bandHash * 3.17));
+            float bandDir = bandHash > 0.5 ? 1.0 : -1.0;
+            float shift = floor(uTime * bandSpeed) * bandDir;
+            float rowU = (meshId + 0.5) / 256.0;
+            float pLen = floor(texture2D(uPhraseTex, vec2(0.5 / 64.0, rowU)).r * 255.0 + 0.5);
+            if (pLen >= 1.0) {
+              float idx = mod(mod(aFlowCol + shift, pLen) + pLen, pLen);
+              vec4 enc = texture2D(uPhraseTex, vec2((idx + 1.5) / 64.0, rowU));
+              vFlowCharIdx = floor(enc.r * 255.0 + 0.5) + floor(enc.g * 255.0 + 0.5) * 256.0;
+            }
+            float scanWave = 0.5 + 0.5 * cos((position.y * 56.0 - uTime * 3.4) * 6.2831853 * 0.25);
+            float colStream = 0.5 + 0.5 * cos(aFlowCol * 0.42 - uTime * bandSpeed * bandDir * 0.62);
+            float microPulse = smoothstep(0.88, 1.0, fract(sin(band * 17.3 + floor(uTime * 10.0) * 1.37) * 43758.5453));
+            vFlowMod = mix(0.76, 1.24, scanWave * 0.55 + colStream * 0.35 + microPulse * 0.28);
+          }
         }
       `,
       fragmentShader: `
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
         uniform sampler2D uAtlas;
         uniform float uGridSize;
         uniform float uScriptMode;
         uniform float uColorEnabled;
         uniform float uInvert;
+        uniform float uFlow;
         uniform float uAccumScale;
 
         varying vec3 vCharIdx;
@@ -1901,6 +1941,8 @@ if (hostEl) {
         varying float vBandTone;
         varying float vRawPxCss;
         varying float vPtSizePhys;
+        varying float vFlowCharIdx;
+        varying float vFlowMod;
 
         vec4 sampleGlyphCell(float idx, vec2 localCoord) {
           float col = mod(idx, uGridSize);
@@ -1913,27 +1955,24 @@ if (hostEl) {
         }
 
         float evalNyquistLodGlyph(vec4 texel, float shadeVal, float rawPxCss, float ptSizePhys, vec2 ptCoord) {
-          // Far & mid distance: Nyquist-prefiltered Gaussian dot (sigma >= 0.85px) kills all shimmering & moire
           vec2 centered = ptCoord - 0.5;
           float r = length(centered);
           float sigmaUv = max(0.22, 0.85 / max(ptSizePhys, 1.0));
           float softDot = exp(-0.5 * dot(centered, centered) / (sigmaUv * sigmaUv)) * smoothstep(0.50, 0.34, r);
-          float dotWeighted = softDot * mix(0.76, 1.08, clamp(texel.b * 1.25, 0.0, 1.0));
+          float dotWeighted = softDot * mix(0.78, 1.10, clamp(texel.b * 1.25, 0.0, 1.0));
 
-          // Mid-range: crisp glyph alpha; Close-up: razor-sharp SDF edges
           float weightEdge = mix(0.525, 0.455, smoothstep(0.06, 0.92, shadeVal));
           float sdfAa = clamp(0.95 / max(ptSizePhys, 1.0), 0.012, 0.16);
           float sdfGlyph = smoothstep(weightEdge - sdfAa, weightEdge + sdfAa, texel.r);
           float mipGlyph = texel.g;
-          float textGlyph = mix(mipGlyph, sdfGlyph, smoothstep(5.4, 9.6, rawPxCss));
+          float textGlyph = mix(mipGlyph, sdfGlyph, smoothstep(5.2, 9.4, rawPxCss));
 
-          float textFactor = smoothstep(3.4, 7.2, rawPxCss);
+          float textFactor = smoothstep(3.2, 7.0, rawPxCss);
           return mix(dotWeighted, textGlyph, textFactor);
         }
 
         void main() {
-          #include <logdepthbuf_fragment>
-          float ef = smoothstep(0.05, 0.38, vFacing);
+          float ef = smoothstep(-0.22, 0.18, vFacing);
           float edgeFade = ef * ef;
           if (edgeFade <= 0.0008) discard;
 
@@ -1947,7 +1986,7 @@ if (hostEl) {
             texel = sampleGlyphCell(vDigitIdx, localCoord);
             glyph = evalNyquistLodGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
           } else if (uScriptMode > 2.5) {
-            float ramp = clamp(vShade * 6.0, 0.0, 6.0);
+            float ramp = clamp((vShade * vFlowMod) * 6.0, 0.0, 6.0);
             float idx0 = 1.0 + floor(ramp);
             float idx1 = 1.0 + min(6.0, floor(ramp) + 1.0);
             float blend = smoothstep(0.22, 0.78, fract(ramp));
@@ -1958,7 +1997,8 @@ if (hostEl) {
             texel = mix(t0, t1, blend);
             glyph = mix(g0, g1, blend);
           } else {
-            float charIdx = uScriptMode > 1.5 ? vCharIdx.z : (uScriptMode > 0.5 ? vCharIdx.y : vCharIdx.x);
+            float staticIdx = uScriptMode > 1.5 ? vCharIdx.z : (uScriptMode > 0.5 ? vCharIdx.y : vCharIdx.x);
+            float charIdx = (uFlow > 0.5 && vFlowCharIdx >= 0.5) ? vFlowCharIdx : staticIdx;
             if (charIdx < 0.5) discard;
             texel = sampleGlyphCell(charIdx, localCoord);
             glyph = evalNyquistLodGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
@@ -2057,7 +2097,7 @@ if (hostEl) {
 
           float ink = glyph * edgeFade * vEnergyAtten * opacityWeight;
           if (ink < 0.0006) discard;
-          gl_FragColor = vec4(clamp(outCol, 0.0, 1.0) * ink, ink) * uAccumScale;
+          gl_FragColor = vec4(clamp(outCol * (uFlow > 0.5 ? vFlowMod : 1.0), 0.0, 1.0) * ink, ink) * uAccumScale;
         }
       `,
       transparent: true,
@@ -2151,6 +2191,7 @@ if (hostEl) {
     const charIdxU16 = new Uint16Array(safePts * 3);
     const meshMetaU8 = new Uint8Array(safePts * 4);
     const aoU8 = new Uint8Array(safePts);
+    const flowColU16 = new Uint16Array(safePts);
     const pointOffsets = new Uint32Array(meshes.length);
     const pointCounts = new Uint32Array(meshes.length);
 
@@ -2208,6 +2249,7 @@ if (hostEl) {
         meshMetaU8[i4 + 3] = sizeByte;
 
         aoU8[gIdx] = Math.round(Math.max(0, Math.min(1, (p.ao !== undefined ? p.ao : 1.0) / 1.5)) * 255);
+        flowColU16[gIdx] = colIdx & 65535;
       }
       ptCursor += pts.length;
       mesh.userData.sampledPoints = null;
@@ -2231,6 +2273,7 @@ if (hostEl) {
       charIdxU16: ptCursor === safePts ? charIdxU16 : charIdxU16.subarray(0, ptCursor * 3),
       meshMetaU8: ptCursor === safePts ? meshMetaU8 : meshMetaU8.subarray(0, ptCursor * 4),
       aoU8: ptCursor === safePts ? aoU8 : aoU8.subarray(0, ptCursor),
+      flowColU16: ptCursor === safePts ? flowColU16 : flowColU16.subarray(0, ptCursor),
       occPositions: occTriCursor === totalTris ? occPositions : occPositions.subarray(0, occTriCursor * 9),
       occNormalsI8: occTriCursor === totalTris ? occNormalsI8 : occNormalsI8.subarray(0, occTriCursor * 9),
       occMeshIdsU16: occTriCursor === totalTris ? occMeshIdsU16 : occMeshIdsU16.subarray(0, occTriCursor * 3),
@@ -2400,7 +2443,37 @@ if (hostEl) {
 
     const charIdxAttr = state.mergedPoints.geometry.attributes.aCharIdx;
     fillMergedPointCharIndices(state.meshes, charIdxAttr, state.atlasInfo);
+    updatePhraseTexture();
     state.mountedDbSig = computeDbSig();
+  }
+
+  function updatePhraseTexture() {
+    if (!state.phraseData || !state.phraseTex || !state.atlasInfo || !state.atlasInfo.charMap) return;
+    const pData = state.phraseData;
+    pData.fill(0);
+    const cmap = state.atlasInfo.charMap;
+    const key = state.scriptMode === "hanja" ? "hanja" : (state.scriptMode === "eng" ? "eng" : "ko");
+    const count = Math.min(256, state.meshes.length);
+    for (let mIdx = 0; mIdx < count; mIdx++) {
+      const mesh = state.meshes[mIdx];
+      const terms = mesh.userData.terms || getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
+      const str = String(terms[key] || terms.eng || "MUSCLE");
+      const idxs = [];
+      for (const ch of str) {
+        const ci = cmap.get(ch);
+        if (ci !== undefined) idxs.push(ci);
+        if (idxs.length >= 63) break;
+      }
+      if (idxs.length === 0) idxs.push(0);
+      const rowOff = mIdx * 64 * 4;
+      pData[rowOff] = idxs.length & 255;
+      for (let k = 0; k < idxs.length; k++) {
+        const off = rowOff + (k + 1) * 4;
+        pData[off] = idxs[k] & 255;
+        pData[off + 1] = (idxs[k] >> 8) & 255;
+      }
+    }
+    state.phraseTex.needsUpdate = true;
   }
 
   // =========================================================
@@ -2689,6 +2762,7 @@ if (hostEl) {
     const charIdxU16 = new Uint16Array(maxPreviewPts * 3);
     const meshMetaU8 = new Uint8Array(maxPreviewPts * 4);
     const aoU8 = new Uint8Array(maxPreviewPts);
+    const flowColU16 = new Uint16Array(maxPreviewPts);
 
     const occPositions = new Float32Array(Math.max(3, totalTris * 9));
     const occNormalsI8 = new Int8Array(Math.max(3, totalTris * 9));
@@ -2793,6 +2867,7 @@ if (hostEl) {
         meshMetaU8[g4 + 2] = toneByte;
         meshMetaU8[g4 + 3] = sizeByte;
         aoU8[ptCursor] = 170;
+        flowColU16[ptCursor] = meshPts & 65535;
 
         ptCursor++;
         meshPts++;
@@ -2817,6 +2892,7 @@ if (hostEl) {
       charIdxU16: charIdxU16.subarray(0, ptCursor * 3),
       meshMetaU8: meshMetaU8.subarray(0, ptCursor * 4),
       aoU8: aoU8.subarray(0, ptCursor),
+      flowColU16: flowColU16.subarray(0, ptCursor),
       occPositions: occPositions.subarray(0, occTriCursor * 9),
       occNormalsI8: occNormalsI8.subarray(0, occTriCursor * 9),
       occMeshIdsU16: occMeshIdsU16.subarray(0, occTriCursor * 3),
@@ -2899,6 +2975,7 @@ if (hostEl) {
       charIdxU16: hdBundle.charIdxU16,
       meshMetaU8: hdBundle.meshMetaU8,
       aoU8: hdBundle.aoU8,
+      flowColU16: hdBundle.flowColU16,
       occPositions: hdBundle.occPositions,
       occNormalsI8: hdBundle.occNormalsI8,
       occMeshIdsU16: hdBundle.occMeshIdsU16,
@@ -3176,7 +3253,7 @@ if (hostEl) {
     };
 
     try {
-      const worker = new Worker("js/anatomy_worker.js?v=7");
+      const worker = new Worker("js/anatomy_worker.js?v=8");
       state.activeWorker = worker;
 
       const transferables = [sheet.glyphAlphas.buffer];
@@ -3238,6 +3315,9 @@ if (hostEl) {
           return;
         }
 
+        if (msg.timings) {
+          window.__avBootTiming.worker = msg.timings;
+        }
         const hdBundle = {
           schema: CACHE_SCHEMA_VERSION,
           dbSig: workerDbSig,
@@ -3255,6 +3335,7 @@ if (hostEl) {
           charIdxU16: msg.charIdxU16,
           meshMetaU8: msg.meshMetaU8,
           aoU8: msg.aoU8,
+          flowColU16: msg.flowColU16,
           occPositions: msg.occPositions,
           occNormalsI8: msg.occNormalsI8,
           occMeshIdsU16: msg.occMeshIdsU16,
@@ -3515,6 +3596,8 @@ if (hostEl) {
       pu.uScriptMode.value = scriptNum;
       pu.uColorEnabled.value = isColor ? 1.0 : 0.0;
       if (pu.uInvert) pu.uInvert.value = isInvert ? 1.0 : 0.0;
+      if (pu.uFlow) pu.uFlow.value = state.flowEnabled ? 1.0 : 0.0;
+      updatePhraseTexture();
     }
 
     if (btnModeTypo) btnModeTypo.classList.toggle("active", isTypo);
@@ -3535,9 +3618,13 @@ if (hostEl) {
       btnInvert.classList.toggle("active", isInvert);
       btnInvert.textContent = isInvert ? "LIGHT" : "INVERT";
     }
+    if (btnFlow) {
+      btnFlow.classList.toggle("active", state.flowEnabled);
+      btnFlow.textContent = state.flowEnabled ? "FLOW : ON" : "FLOW";
+    }
     if (toneBadgeEl) {
-      const modeDesc = isTypo ? `TYPO (${SCRIPT_LABEL_MAP[state.scriptMode] || "한글"})` : "MESH";
-      toneBadgeEl.textContent = `${modeDesc} · ${isColor ? "COLOR" : "MONO"}${isInvert ? " · LIGHT" : ""}`;
+      const modeDesc = isTypo ? `TYPO (${SCRIPT_LABEL_MAP[state.scriptMode] || "ENG"})` : "MESH";
+      toneBadgeEl.textContent = `${modeDesc} · ${isColor ? "COLOR" : "MONO"}${isInvert ? " · LIGHT" : ""}${state.flowEnabled ? " · FLOW" : ""}`;
     }
     if (btnIsolate) {
       btnIsolate.disabled = !hasSel;
@@ -3688,6 +3775,7 @@ if (hostEl) {
         ];
 
     const koDisplay = rec ? (newKo && newKo !== rec.name_ko ? `${newKo} (${rec.name_ko})` : rec.name_ko) : meshName;
+    const enDisplay = rec ? rec.name_en : meshName.replace(/_/g, " ");
 
     detailBodyEl.innerHTML = `
       <div class="${animate ? "av-detail-view" : ""}">
@@ -3696,8 +3784,9 @@ if (hostEl) {
             <span class="av-region-tag">${escHtml(regionLabel)}</span>
             <button type="button" class="btn-sm" data-action="deselect">← OVERVIEW</button>
           </div>
-          <div class="av-name-ko">${escHtml(koDisplay)}</div>
-          ${rec ? `<div class="av-name-en">${escHtml(rec.name_en)}${rec.name_latin ? ` · ${escHtml(rec.name_latin)}` : ""}</div>` : ""}
+          <div class="av-name-en-hero">${escHtml(enDisplay)}</div>
+          <div class="av-name-ko-hero">${escHtml(koDisplay)}</div>
+          ${rec && rec.name_latin ? `<div class="av-name-latin">${escHtml(rec.name_latin)}</div>` : ""}
           <div class="av-mesh-tag">MESH ID : ${escHtml(meshName)}</div>
         </div>
 
@@ -3943,6 +4032,12 @@ if (hostEl) {
       applyVisualState();
     });
   }
+  if (btnFlow) {
+    btnFlow.addEventListener("click", () => {
+      state.flowEnabled = !state.flowEnabled;
+      applyVisualState();
+    });
+  }
   if (btnIsolate) btnIsolate.addEventListener("click", toggleIsolate);
   if (btnHide) btnHide.addEventListener("click", hideSelectedMesh);
   if (btnReset) btnReset.addEventListener("click", resetViewer);
@@ -4020,30 +4115,7 @@ if (hostEl) {
   let perfLastSample = performance.now();
   window.__avPerf = { fps: 0, drawCalls: 0, points: 0, meshes: 0 };
 
-  function animate() {
-    requestAnimationFrame(animate);
-    const parentSec = hostEl.closest(".section");
-    if (parentSec && !parentSec.classList.contains("active")) return;
-
-    if (state.camAnim) {
-      camera.position.lerp(state.camAnim.pos, 0.14);
-      controls.target.lerp(state.camAnim.target, 0.14);
-      if (
-        camera.position.distanceTo(state.camAnim.pos) < 0.004 &&
-        controls.target.distanceTo(state.camAnim.target) < 0.004
-      ) {
-        camera.position.copy(state.camAnim.pos);
-        controls.target.copy(state.camAnim.target);
-        state.camAnim = null;
-      }
-    }
-
-    if (state.mergedPoints && state.mergedPoints.visible && state.scriptMode === "num") {
-      state.mergedPoints.material.uniforms.uTick.value = Math.floor(performance.now() / 320) % 1000;
-    }
-
-    controls.update();
-
+  function renderFrame() {
     let totalDrawCalls = 0;
     if (state.renderMode === "typo" && state.mergedPoints) {
       renderer.setRenderTarget(accumRT);
@@ -4068,6 +4140,40 @@ if (hostEl) {
       renderer.render(scene, camera);
       totalDrawCalls = renderer.info.render.calls;
     }
+    return totalDrawCalls;
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const parentSec = hostEl.closest(".section");
+    if (parentSec && !parentSec.classList.contains("active")) return;
+
+    if (state.camAnim) {
+      camera.position.lerp(state.camAnim.pos, 0.14);
+      controls.target.lerp(state.camAnim.target, 0.14);
+      if (
+        camera.position.distanceTo(state.camAnim.pos) < 0.004 &&
+        controls.target.distanceTo(state.camAnim.target) < 0.004
+      ) {
+        camera.position.copy(state.camAnim.pos);
+        controls.target.copy(state.camAnim.target);
+        state.camAnim = null;
+      }
+    }
+
+    if (state.mergedPoints && state.mergedPoints.visible) {
+      const pu = state.mergedPoints.material.uniforms;
+      if (state.scriptMode === "num") {
+        pu.uTick.value = Math.floor(performance.now() / 320) % 1000;
+      }
+      if (state.flowEnabled && pu.uTime) {
+        pu.uTime.value = performance.now() * 0.001;
+      }
+    }
+
+    controls.update();
+
+    const totalDrawCalls = renderFrame();
 
     perfFrameCount++;
     const now = performance.now();
@@ -4087,6 +4193,179 @@ if (hostEl) {
     }
   }
   animate();
+
+  if (IS_LOCAL_HOST) {
+    const _dbgRay = new THREE.Raycaster();
+    _dbgRay.layers.enable(1);
+    window.__avDebug = {
+      camera,
+      controls,
+      renderer,
+      state,
+      renderFrame,
+      timing: window.__avBootTiming,
+      perf: window.__avPerf,
+      meshNames() {
+        return state.meshes.map((m) => ({
+          name: m.name,
+          isBone: Boolean(m.userData && m.userData.isBone),
+          mapped: Boolean(findMuscleRecord(m.name)),
+          suppress: Boolean(m.userData && m.userData.suppressGlyphs),
+        }));
+      },
+      surfacePoint(origin, dir) {
+        const o = new THREE.Vector3(...origin);
+        const d = new THREE.Vector3(...dir).normalize();
+        _dbgRay.set(o, d);
+        const targets = state.meshes.filter((m) => m.isMesh && m.visible);
+        const hits = _dbgRay.intersectObjects(targets, false);
+        if (!hits || hits.length === 0) return null;
+        return hits[0].point.toArray();
+      },
+      sweep({ target = [0, 1.32, 0], radius = 0.34, elev = 0, fromDeg = 0, toDeg = 360, stepDeg = 10 } = {}) {
+        const prevPos = camera.position.clone();
+        const prevTgt = controls.target.clone();
+        const prevDamp = controls.enableDamping;
+        controls.enableDamping = false;
+        const tgt = new THREE.Vector3(...target);
+        const gl = renderer.getContext();
+        const cw = gl.drawingBufferWidth;
+        const ch = gl.drawingBufferHeight;
+        const bx = Math.floor(cw * 0.3);
+        const by = Math.floor(ch * 0.3);
+        const bw = Math.max(1, Math.floor(cw * 0.4));
+        const bh = Math.max(1, Math.floor(ch * 0.4));
+        const buf = new Uint8Array(bw * bh * 4);
+        const elRad = (elev * Math.PI) / 180;
+        const angles = [];
+        const coverage = [];
+        for (let a = fromDeg; a <= toDeg + 1e-6; a += stepDeg) {
+          const rad = (a * Math.PI) / 180;
+          controls.target.copy(tgt);
+          camera.position.set(
+            tgt.x + radius * Math.cos(elRad) * Math.sin(rad),
+            tgt.y + radius * Math.sin(elRad),
+            tgt.z + radius * Math.cos(elRad) * Math.cos(rad)
+          );
+          controls.update();
+          renderFrame();
+          gl.readPixels(bx, by, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+          let hit = 0;
+          let tot = 0;
+          for (let y = 0; y < bh; y += 4) {
+            const row = y * bw * 4;
+            for (let x = 0; x < bw; x += 4) {
+              tot++;
+              if (buf[row + x * 4 + 3] > 10) hit++;
+            }
+          }
+          angles.push(Math.round(a));
+          coverage.push(Number((hit / Math.max(1, tot)).toFixed(4)));
+        }
+        controls.target.copy(prevTgt);
+        camera.position.copy(prevPos);
+        controls.update();
+        controls.enableDamping = prevDamp;
+        renderFrame();
+        const sorted = coverage.slice().sort((x, y) => x - y);
+        const min = sorted[0];
+        const mid = Math.floor(sorted.length / 2);
+        const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        let maxStepDrop = 0;
+        for (let i = 1; i < coverage.length; i++) {
+          const drop = coverage[i - 1] - coverage[i];
+          if (drop > maxStepDrop) maxStepDrop = drop;
+        }
+        return {
+          angles,
+          coverage,
+          min,
+          median: Number(median.toFixed(4)),
+          ratio: Number((median > 0 ? min / median : 0).toFixed(4)),
+          maxStepDrop: Number(maxStepDrop.toFixed(4)),
+        };
+      },
+      pose(name) {
+        const prevDamp = controls.enableDamping;
+        controls.enableDamping = false;
+        state.camAnim = null;
+        if (name === "front-zoom") {
+          controls.target.set(0, 1.32, 0);
+          camera.position.set(0, 1.32, 0.34);
+        } else if (name === "side-zoom") {
+          controls.target.set(0, 1.32, 0);
+          camera.position.set(0.34, 1.32, 0);
+        } else if (name === "macro-front" || name === "macro-side") {
+          const sp = this.surfacePoint([0, 1.32, 1], [0, 0, -1]) || [0, 1.32, 0.08];
+          const rad = name === "macro-side" ? (60 * Math.PI) / 180 : 0;
+          controls.target.set(sp[0], sp[1], sp[2]);
+          camera.position.set(sp[0] + 0.07 * Math.sin(rad), sp[1], sp[2] + 0.07 * Math.cos(rad));
+        } else if (name === "overview") {
+          controls.target.copy(state.defaultTarget);
+          camera.position.copy(state.defaultCamPos);
+        }
+        controls.update();
+        controls.enableDamping = prevDamp;
+        renderFrame();
+        return { pos: camera.position.toArray(), target: controls.target.toArray() };
+      },
+      measureFps(ms = 3000) {
+        return new Promise((resolve) => {
+          const samples = [];
+          const start = performance.now();
+          const iv = setInterval(() => {
+            if (window.__avPerf.fps > 0) samples.push(window.__avPerf.fps);
+            if (performance.now() - start >= ms) {
+              clearInterval(iv);
+              const avg = samples.length
+                ? Math.round(samples.reduce((a, b) => a + b, 0) / samples.length)
+                : window.__avPerf.fps;
+              resolve({ avg, samples, last: { ...window.__avPerf } });
+            }
+          }, 480);
+        });
+      },
+    };
+
+    if (new URLSearchParams(window.location.search).get("debug") === "1") {
+      const dbgBar = document.createElement("div");
+      dbgBar.id = "av-dbg-panel";
+      dbgBar.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(0,0,0,0.88);border:1px solid #3f3f46;color:#e4e4e7;font:11px/1.35 monospace;padding:6px 8px;max-width:520px;";
+      dbgBar.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px;">
+        <button type="button" id="av-dbg-reset-idb">RESET IDB</button>
+        <button type="button" id="av-dbg-sweep">SWEEP 360</button>
+        <button type="button" id="av-dbg-front">FRONT-ZOOM</button>
+        <button type="button" id="av-dbg-side">SIDE-ZOOM</button>
+        <button type="button" id="av-dbg-macro">MACRO</button>
+        <button type="button" id="av-dbg-fps">FPS</button>
+      </div><pre id="av-dbg-out" style="margin:0;white-space:pre-wrap;color:#a1a1aa;"></pre>`;
+      document.body.appendChild(dbgBar);
+      const outEl = document.getElementById("av-dbg-out");
+      const showDbg = (obj) => { if (outEl) outEl.textContent = typeof obj === "string" ? obj : JSON.stringify(obj); };
+      setInterval(() => {
+        if (!outEl || outEl.dataset.locked === "1") return;
+        const bt = window.__avBootTiming || {};
+        showDbg({ readyMs: bt.readyMs, cacheHit: bt.cacheHit, worker: bt.worker, fps: window.__avPerf.fps, pts: window.__avPerf.points });
+      }, 800);
+      document.getElementById("av-dbg-reset-idb").onclick = () => {
+        const req = indexedDB.deleteDatabase(CACHE_DB_NAME);
+        req.onsuccess = req.onerror = req.onblocked = () => { outEl.dataset.locked = "1"; showDbg("IDB_DELETED"); };
+      };
+      document.getElementById("av-dbg-sweep").onclick = () => {
+        outEl.dataset.locked = "1";
+        const s = window.__avDebug.sweep({ target: [0, 1.32, 0], radius: 0.34, elev: 0, fromDeg: 0, toDeg: 360, stepDeg: 10 });
+        showDbg({ min: s.min, median: s.median, ratio: s.ratio, maxStepDrop: s.maxStepDrop });
+      };
+      document.getElementById("av-dbg-front").onclick = () => { outEl.dataset.locked = "0"; window.__avDebug.pose("front-zoom"); };
+      document.getElementById("av-dbg-side").onclick = () => { outEl.dataset.locked = "0"; window.__avDebug.pose("side-zoom"); };
+      document.getElementById("av-dbg-macro").onclick = () => { outEl.dataset.locked = "0"; window.__avDebug.pose("macro-front"); };
+      document.getElementById("av-dbg-fps").onclick = async () => {
+        outEl.dataset.locked = "1";
+        showDbg("MEASURING_FPS...");
+        showDbg(await window.__avDebug.measureFps(2200));
+      };
+    }
+  }
 
   (() => {
     fontsReadyPromise = preloadViewerFonts();
