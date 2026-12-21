@@ -662,7 +662,7 @@ async function loadTodayIntradaySnapshots(targetDate = null) {
   try {
     const { data, error } = await sb
       .from("stock_intraday_snapshots")
-      .select("snapshot_date,snapshot_at,snapshot_hm,market_session,total_buy_krw,total_eval_krw,total_pnl_krw,total_return_pct,us_eval_krw,kr_eval_krw,usdkrw")
+      .select("snapshot_date,snapshot_at,snapshot_hm,market_session,total_buy_krw,total_eval_krw,total_pnl_krw,total_return_pct,us_eval_krw,us_return_pct,kr_eval_krw,kr_return_pct,usdkrw,holdings_json")
       .eq("snapshot_date", dateStr)
       .order("snapshot_at", { ascending: true });
     if (error || !Array.isArray(data)) {
@@ -3026,4 +3026,215 @@ async function renderMorningVisualDashboard(brief) {
       },
     });
   }
+}
+
+
+// =========================================================
+// HOURLY STOCK PULSE FEED + CONTRIBUTION + FX/US DUAL CHART
+// =========================================================
+function renderPnlContributionChart(snap) {
+  const canvas = document.getElementById("chart-contribution");
+  if (!canvas || typeof Chart === "undefined") return;
+  if (chartInstances.contribution) {
+    try { chartInstances.contribution.destroy(); } catch (_) {}
+    chartInstances.contribution = null;
+  }
+  const holdings = (snap && Array.isArray(snap.holdings)) ? snap.holdings : [];
+  if (!holdings.length) return;
+
+  const sorted = [...holdings]
+    .map(h => ({
+      label: h.ticker || h.raw_ticker || "-",
+      pnlMan: Number(((Number(h.pnl_krw || 0)) / 10000).toFixed(1)),
+    }))
+    .sort((a, b) => b.pnlMan - a.pnlMan);
+
+  chartInstances.contribution = new Chart(canvas.getContext("2d"), {
+    type: "bar",
+    data: {
+      labels: sorted.map(x => x.label),
+      datasets: [{
+        label: "누적 손익 (만원)",
+        data: sorted.map(x => x.pnlMan),
+        backgroundColor: sorted.map(x => x.pnlMan >= 0 ? "rgba(255,95,95,0.75)" : "rgba(102,166,255,0.75)"),
+        borderColor: sorted.map(x => x.pnlMan >= 0 ? "#ff6b6b" : "#6ea8ff"),
+        borderWidth: 1,
+        barPercentage: 0.6,
+      }],
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => `${ctx.parsed.x >= 0 ? "+" : ""}${ctx.parsed.x} 만원`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { color: "rgba(255,255,255,0.08)" },
+          ticks: { color: "#9a9a9a", font: { size: 11 } },
+        },
+        y: {
+          grid: { display: false },
+          ticks: { color: "#d8d8d8", font: { size: 11 } },
+        },
+      },
+    },
+  });
+}
+
+function renderFxVsUsChart(rows) {
+  const canvas = document.getElementById("chart-fx-us");
+  const emptyEl = document.getElementById("fx-us-empty-state");
+  if (!canvas || typeof Chart === "undefined") return;
+  if (chartInstances.fxUs) {
+    try { chartInstances.fxUs.destroy(); } catch (_) {}
+    chartInstances.fxUs = null;
+  }
+  const valid = (Array.isArray(rows) ? rows : []).filter(r => r && r.snapshot_hm && (r.usdkrw || r.us_return_pct !== null));
+  if (valid.length < 2) {
+    if (emptyEl) {
+      emptyEl.style.display = "flex";
+      emptyEl.innerHTML = `<div style="text-align:center; color:var(--muted); font-size:0.76rem;">오늘 장중 스냅샷이 2건 이상 누적되면<br/>환율(USD/KRW) vs 해외계좌 수익률 추이가 표시됩니다.</div>`;
+    }
+    return;
+  }
+  if (emptyEl) emptyEl.style.display = "none";
+
+  chartInstances.fxUs = new Chart(canvas.getContext("2d"), {
+    type: "line",
+    data: {
+      labels: valid.map(r => r.snapshot_hm),
+      datasets: [
+        {
+          label: "해외계좌 수익률 (%)",
+          data: valid.map(r => r.us_return_pct !== undefined && r.us_return_pct !== null ? Number(r.us_return_pct) : null),
+          borderColor: "#ffffff",
+          backgroundColor: "rgba(255,255,255,0.08)",
+          borderWidth: 2,
+          tension: 0.25,
+          yAxisID: "y",
+          pointRadius: 3,
+        },
+        {
+          label: "USD/KRW 환율",
+          data: valid.map(r => r.usdkrw ? Number(r.usdkrw) : null),
+          borderColor: "#8a8a8a",
+          borderDash: [4, 4],
+          borderWidth: 1.5,
+          tension: 0.25,
+          yAxisID: "y1",
+          pointRadius: 2,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { labels: { color: "#b5b5b5", font: { size: 11 } } },
+      },
+      scales: {
+        x: {
+          grid: { color: "rgba(255,255,255,0.05)" },
+          ticks: { color: "#9a9a9a", font: { size: 11 } },
+        },
+        y: {
+          type: "linear",
+          position: "left",
+          grid: { color: "rgba(255,255,255,0.08)" },
+          ticks: { color: "#e6e6e6", font: { size: 11 }, callback: v => `${v}%` },
+        },
+        y1: {
+          type: "linear",
+          position: "right",
+          grid: { drawOnChartArea: false },
+          ticks: { color: "#8a8a8a", font: { size: 11 }, callback: v => `${v}원` },
+        },
+      },
+    },
+  });
+}
+
+function renderStockHourlyPulsePanel(rows) {
+  const host = document.getElementById("stock-hourly-pulse-feed");
+  if (!host) return;
+  const pulses = [];
+  (Array.isArray(rows) ? rows : []).forEach(r => {
+    const arr = Array.isArray(r.holdings_json) ? r.holdings_json : [];
+    const p = arr.find(x => x && x._pulse);
+    if (p) {
+      pulses.push({
+        hm: p.hm || r.snapshot_hm || "-",
+        session: p.session || r.market_session || "",
+        headline: p.headline || "",
+        summary: p.summary || "",
+        focus: p.focus_ticker || "",
+        signal: String(p.signal || "NEUTRAL").toUpperCase(),
+        evalKrw: r.total_eval_krw,
+        retPct: r.total_return_pct,
+        deltaTxt: p.delta_txt || "",
+      });
+    }
+  });
+
+  if (!pulses.length) {
+    host.style.display = "none";
+    return;
+  }
+
+  host.style.display = "block";
+  const itemsHtml = [...pulses].reverse().map(p => {
+    const sigColor = p.signal === "BULL" ? "#ff7a7a" : (p.signal === "BEAR" ? "#7ab3ff" : "#aaaaaa");
+    return `
+      <div style="border-top:1px solid #222; padding:10px 0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(p.hm)} KST</strong>
+            <span style="font-size:0.68rem; border:1px solid var(--line); padding:1px 6px; color:${sigColor};">${escapeHtml(p.signal)}</span>
+            ${p.focus ? `<span style="font-size:0.7rem; color:var(--muted);">FOCUS: ${escapeHtml(p.focus)}</span>` : ""}
+          </div>
+          <span style="font-size:0.74rem; color:var(--muted); font-variant-numeric:tabular-nums;">
+            ${p.evalKrw ? `${Number(p.evalKrw).toLocaleString()}원 (${Number(p.retPct || 0) >= 0 ? "+" : ""}${p.retPct}%)` : ""}
+          </span>
+        </div>
+        <div style="font-size:0.84rem; font-weight:600; margin-bottom:3px;">${escapeHtml(p.headline)}</div>
+        <div style="font-size:0.78rem; color:#b8b8b8; line-height:1.5;">${escapeHtml(p.summary)}</div>
+        ${p.deltaTxt ? `<div style="font-size:0.71rem; color:var(--muted); margin-top:3px;">${escapeHtml(p.deltaTxt)}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+
+  host.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <h3 style="margin:0;">HOURLY MARKET PULSE TIMELINE (오늘 장중 실시간 피드 · ${pulses.length}건)</h3>
+    </div>
+    <div>${itemsHtml}</div>
+  `;
+}
+
+if (typeof renderPortfolioCharts === "function") {
+  const _origRenderPortfolioCharts = renderPortfolioCharts;
+  renderPortfolioCharts = function(snap, maxAbsPct = null) {
+    _origRenderPortfolioCharts(snap, maxAbsPct);
+    renderPnlContributionChart(snap);
+    renderFxVsUsChart(cachedIntradaySnapshots);
+    renderStockHourlyPulsePanel(cachedIntradaySnapshots);
+  };
+}
+
+if (typeof loadTodayIntradaySnapshots === "function") {
+  const _origLoadTodayIntradaySnapshots = loadTodayIntradaySnapshots;
+  loadTodayIntradaySnapshots = async function(targetDate = null) {
+    const rows = await _origLoadTodayIntradaySnapshots(targetDate);
+    renderFxVsUsChart(rows);
+    renderStockHourlyPulsePanel(rows);
+    return rows;
+  };
 }

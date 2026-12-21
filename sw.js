@@ -28,7 +28,8 @@ self.addEventListener("push", event => {
       badge: "/og-image.png",
       data: { url: payload.url || "/#report-stocks" },
       tag: payload.tag || "bc7800-report",
-      renotify: true
+      silent: Boolean(payload.silent),
+      renotify: payload.silent ? false : true
     })
   );
 });

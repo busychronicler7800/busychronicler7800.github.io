@@ -1,0 +1,62 @@
+name: Stock Hourly Live Pulse (KR + US)
+
+on:
+  schedule:
+    # 평일 한국장 09:00~15:00 KST (UTC 00:00~06:00 Mon-Fri)
+    - cron: "0 0-6 * * 1-5"
+    # 평일 미국장 23:00~익일 06:00 KST (UTC 14:00~21:00 Mon-Fri)
+    - cron: "0 14-21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "장외 시간에도 강제 실행"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: stock-hourly-pulse
+  cancel-in-progress: true
+
+jobs:
+  hourly-pulse:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Collect Kiwoom intraday snapshot
+        continue-on-error: true
+        env:
+          KIWOOM_ISA_APP_KEY: ${{ secrets.KIWOOM_ISA_APP_KEY }}
+          KIWOOM_ISA_SECRET_KEY: ${{ secrets.KIWOOM_ISA_SECRET_KEY }}
+          KIWOOM_US_APP_KEY: ${{ secrets.KIWOOM_US_APP_KEY }}
+          KIWOOM_US_SECRET_KEY: ${{ secrets.KIWOOM_US_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          FORCE_FLAG=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          python3 scripts/sync_kiwoom.py --intraday $FORCE_FLAG
+
+      - name: Ensure persistent Python venv on Oracle runner
+        run: |
+          VENV_DIR="$HOME/.venvs/bc_report"
+          if [ ! -f "$VENV_DIR/bin/python" ]; then
+            python3 -m venv "$VENV_DIR"
+            "$VENV_DIR/bin/pip" install --upgrade pip
+            "$VENV_DIR/bin/pip" install requests yfinance google-genai pywebpush
+          fi
+
+      - name: Generate Hourly AI Pulse & Silent Push
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+        run: |
+          "$HOME/.venvs/bc_report/bin/python" scripts/auto_report.py --mode stock_pulse

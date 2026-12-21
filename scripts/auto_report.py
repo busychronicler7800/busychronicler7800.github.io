@@ -353,7 +353,7 @@ def sb_upsert(table: str, conflict_col: str, payload: dict) -> None:
         raise RuntimeError(f"Supabase UPSERT failed [{table}] ({r.status_code}): {r.text}")
 
 
-def send_web_push(title: str, body: str, url: str = "/#report-stocks", tag: str = "bc7800-report") -> None:
+def send_web_push(title: str, body: str, url: str = "/#report-stocks", tag: str = "bc7800-report", silent: bool = False) -> None:
     if webpush is None:
         print("[INFO] pywebpush not installed; skipping push.")
         return
@@ -384,7 +384,7 @@ def send_web_push(title: str, body: str, url: str = "/#report-stocks", tag: str 
         else:
             key_arg = raw_priv
 
-        payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag}, ensure_ascii=False)
+        payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag, "silent": bool(silent)}, ensure_ascii=False)
         sent = 0
         for s in subs:
             sub_info = {
@@ -2689,9 +2689,189 @@ def run_work_log():
     )
 
 
+
+STOCK_PULSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "headline": {"type": "STRING"},
+        "summary": {"type": "STRING"},
+        "focus_ticker": {"type": "STRING"},
+        "signal": {"type": "STRING"},
+    },
+    "required": ["headline", "summary", "focus_ticker", "signal"],
+}
+
+
+def run_stock_pulse():
+    """매시간 장중 실시간 스냅샷 기반 1-Call 초경량 시황 펄스 생성 및 무음 푸시 발송."""
+    now_kst = datetime.now(KST)
+    today_str = now_kst.strftime("%Y-%m-%d")
+    hm_str = now_kst.strftime("%H:%M")
+
+    try:
+        snaps = sb_select(
+            "stock_intraday_snapshots",
+            {
+                "select": "*",
+                "snapshot_date": f"eq.{today_str}",
+                "order": "snapshot_at.asc",
+            },
+        )
+    except Exception as e:
+        print(f"[WARN] stock_intraday_snapshots fetch failed: {e}")
+        snaps = []
+
+    latest = snaps[-1] if snaps else None
+    prev = snaps[-2] if len(snaps) >= 2 else None
+
+    need_fallback = True
+    if latest and latest.get("snapshot_at"):
+        try:
+            last_dt = datetime.fromisoformat(str(latest["snapshot_at"]).replace("Z", "+00:00"))
+            if (datetime.now(timezone.utc) - last_dt).total_seconds() <= 900:
+                need_fallback = False
+        except Exception:
+            pass
+
+    fx_q = fetch_quote("KRW=X")
+    nasdaq_q = fetch_quote("^IXIC")
+    sp500_q = fetch_quote("^GSPC")
+    kospi_q = fetch_quote("^KS11")
+    usdkrw = float(fx_q["price"]) if fx_q.get("price") else float((latest or {}).get("usdkrw") or 1400.0)
+
+    if need_fallback:
+        holdings_rows = sb_select("portfolio_holdings", {"select": "*"})
+        vals = []
+        us_buy = us_eval = kr_buy = kr_eval = 0
+        for row in holdings_rows:
+            qty = float(row.get("quantity") or 0)
+            if qty <= 0:
+                continue
+            is_us = row.get("account_type") == "US" or row.get("currency") == "USD"
+            q = fetch_quote(row["ticker"], prepost=is_us)
+            buy_krw = int(round(float(row.get("total_buy_krw") or 0)))
+            if q.get("price"):
+                unit_krw = int(round(float(q["price"]) * (usdkrw if is_us else 1.0)))
+                eval_krw = int(round(unit_krw * qty))
+            else:
+                eval_krw = buy_krw
+                unit_krw = int(round(buy_krw / qty)) if qty > 0 else 0
+            pnl_krw = eval_krw - buy_krw
+            ret_pct = round((pnl_krw / buy_krw) * 100.0, 2) if buy_krw > 0 else 0.0
+            if is_us:
+                us_buy += buy_krw
+                us_eval += eval_krw
+            else:
+                kr_buy += buy_krw
+                kr_eval += eval_krw
+            vals.append({
+                "ticker": row.get("display_name") or row["ticker"],
+                "raw_ticker": row["ticker"],
+                "account_type": row.get("account_type") or ("US" if is_us else "KR_ISA"),
+                "quantity": qty,
+                "unit_price_krw": unit_krw,
+                "avg_price_krw": int(round(buy_krw / qty)) if qty > 0 else 0,
+                "buy_krw": buy_krw,
+                "eval_krw": eval_krw,
+                "pnl_krw": pnl_krw,
+                "return_pct": ret_pct,
+            })
+        total_buy = us_buy + kr_buy
+        total_eval = us_eval + kr_eval
+        total_pnl = total_eval - total_buy
+        hr = now_kst.hour
+        session = "KR_REGULAR" if 9 <= hr <= 15 else ("US_REGULAR" if (hr >= 22 or hr <= 6) else "EXTENDED")
+        prev = latest
+        latest = {
+            "snapshot_date": today_str,
+            "snapshot_at": now_kst.astimezone(timezone.utc).isoformat(),
+            "snapshot_hm": hm_str,
+            "market_session": session,
+            "total_buy_krw": int(total_buy),
+            "total_eval_krw": int(total_eval),
+            "total_pnl_krw": int(total_pnl),
+            "total_return_pct": round((total_pnl / total_buy) * 100.0, 2) if total_buy > 0 else 0.0,
+            "us_buy_krw": int(us_buy),
+            "us_eval_krw": int(us_eval),
+            "us_return_pct": round(((us_eval - us_buy) / us_buy) * 100.0, 2) if us_buy > 0 else 0.0,
+            "kr_buy_krw": int(kr_buy),
+            "kr_eval_krw": int(kr_eval),
+            "kr_return_pct": round(((kr_eval - kr_buy) / kr_buy) * 100.0, 2) if kr_buy > 0 else 0.0,
+            "usdkrw": round(usdkrw, 2),
+            "holdings_json": vals,
+            "source": "yfinance_hourly_pulse",
+        }
+        sb_upsert("stock_intraday_snapshots", "snapshot_date,snapshot_hm", latest)
+
+    if not latest:
+        print("[WARN] No snapshot available for stock_pulse.")
+        return
+
+    cur_eval = int(latest.get("total_eval_krw") or 0)
+    cur_ret = float(latest.get("total_return_pct") or 0.0)
+    cur_pnl = int(latest.get("total_pnl_krw") or 0)
+    delta_txt = "직전 스냅샷 없음(오늘 첫 집계)"
+    if prev and prev.get("total_eval_krw") is not None:
+        d_eval = cur_eval - int(prev.get("total_eval_krw") or 0)
+        d_ret = cur_ret - float(prev.get("total_return_pct") or 0.0)
+        delta_txt = f"직전({prev.get('snapshot_hm')}) 대비 {d_eval:+,}원 ({d_ret:+.2f}%p)"
+
+    raw_holdings = latest.get("holdings_json") if isinstance(latest.get("holdings_json"), list) else []
+    clean_holdings = [h for h in raw_holdings if isinstance(h, dict) and not h.get("_pulse")]
+    holdings_brief = "\n".join(
+        f"- {h.get('ticker')}({h.get('account_type')}): 평가 {int(h.get('eval_krw') or 0):,}원 / 수익 {float(h.get('return_pct') or 0):+.2f}% ({int(h.get('pnl_krw') or 0):+,}원)"
+        for h in clean_holdings[:10]
+    )
+
+    macro_line = " | ".join([
+        format_macro_item("NASDAQ", nasdaq_q),
+        format_macro_item("S&P500", sp500_q),
+        format_macro_item("KOSPI", kospi_q),
+        format_macro_item("USD/KRW", fx_q, "원"),
+    ])
+
+    prompt = f"""너는 개인 투자자 전용 실시간 주식 펄스 어시스턴트다. 마크다운 기호(**, ##) 금지.
+기준 시각: {today_str} {latest.get('snapshot_hm') or hm_str} KST ({latest.get('market_session')})
+[계좌 현황] 총평가 {cur_eval:,}원 / 누적손익 {cur_pnl:+,}원 ({cur_ret:+.2f}%) / {delta_txt}
+[거시 지수] {macro_line}
+[보유 종목]
+{holdings_brief or "(없음)"}
+
+[출력 규칙]
+1. headline: 45자 이내 핵심 한 줄 요약 (푸시 알림 본문으로 사용됨).
+2. summary: 2~3문장으로 현재 장세·환율·주요 종목 변동 핵심만 간결히 정리.
+3. focus_ticker: 현재 가장 주목할 보유 종목 티커/이름 1개.
+4. signal: BULL, BEAR, NEUTRAL 중 하나만 출력.
+"""
+
+    res, used_model = call_gemini_json(prompt, response_schema=STOCK_PULSE_SCHEMA)
+    pulse_entry = {
+        "_pulse": True,
+        "hm": latest.get("snapshot_hm") or hm_str,
+        "session": latest.get("market_session") or "",
+        "headline": str(res.get("headline") or "").strip(),
+        "summary": str(res.get("summary") or "").strip(),
+        "focus_ticker": str(res.get("focus_ticker") or "").strip(),
+        "signal": str(res.get("signal") or "NEUTRAL").strip().upper(),
+        "delta_txt": delta_txt,
+        "model": used_model,
+    }
+    latest["holdings_json"] = clean_holdings + [pulse_entry]
+    sb_upsert("stock_intraday_snapshots", "snapshot_date,snapshot_hm", latest)
+    print(f"[OK] stock_pulse saved for {today_str} {pulse_entry['hm']} (model={used_model})")
+
+    send_web_push(
+        title=f"[실시간 펄스 {pulse_entry['hm']}] {cur_eval/10000:,.0f}만 ({cur_ret:+.2f}%)",
+        body=pulse_entry["headline"] or delta_txt,
+        url="/#report-stocks",
+        tag="bc7800-stock-pulse",
+        silent=True,
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", required=True, choices=["morning", "stock", "review", "worklog"])
+    parser.add_argument("--mode", required=True, choices=["morning", "stock", "stock_pulse", "review", "worklog"])
     parser.add_argument("--slot", default="AUTO", help="주식 리포트 세션 슬롯 (AUTO/KR_CLOSE/OPEN/MID/LATE/CLOSE/WEEKEND)")
     parser.add_argument("--force-exhibition", action="store_true", help="월요일이 아니어도 전시 추천 강제 갱신")
     parser.add_argument("--dry-run-stock", action="store_true", help="오프라인으로 주식 분할 생성 토큰 절감 및 429 재시도 로직 검증")
@@ -2705,5 +2885,8 @@ if __name__ == "__main__":
     elif args.mode == "stock":
         _require_live_env(need_gemini=True, need_supabase=True)
         run_stock_report(requested_slot=args.slot)
+    elif args.mode == "stock_pulse":
+        _require_live_env(need_gemini=True, need_supabase=True)
+        run_stock_pulse()
     elif args.mode in ("review", "worklog"):
         print(f"[SKIP] '{args.mode}' 모드는 07:00 데일리 통합 브리핑(morning)으로 통합되어 실행을 건너뜁니다.")

@@ -746,7 +746,22 @@
                 <canvas id="chart-returns"></canvas>
               </div>
             </div>
+            <div class="chart-box">
+              <h3>PNL CONTRIBUTION BY TICKER (종목별 누적 손익 기여 · 만원)</h3>
+              <div class="chart-canvas-wrap">
+                <canvas id="chart-contribution"></canvas>
+              </div>
+            </div>
+            <div class="chart-box">
+              <h3>INTRADAY FX VS US RETURN (환율 VS 해외계좌 수익률)</h3>
+              <div class="chart-canvas-wrap" style="position:relative;">
+                <canvas id="chart-fx-us"></canvas>
+                <div id="fx-us-empty-state" class="traj-empty-state" style="display:none;"></div>
+              </div>
+            </div>
           </div>
+
+          <div id="stock-hourly-pulse-feed" class="brief-card" style="margin-bottom:20px; display:none;"></div>
 
           <div class="brief-stack" id="stock-sections-grid"></div>
         </div>
