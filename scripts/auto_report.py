@@ -2856,8 +2856,9 @@ def run_stock_pulse():
         "delta_txt": delta_txt,
         "model": used_model,
     }
-    latest["holdings_json"] = clean_holdings + [pulse_entry]
-    sb_upsert("stock_intraday_snapshots", "snapshot_date,snapshot_hm", latest)
+    upsert_payload = {k: v for k, v in latest.items() if k not in ("id", "created_at")}
+    upsert_payload["holdings_json"] = clean_holdings + [pulse_entry]
+    sb_upsert("stock_intraday_snapshots", "snapshot_date,snapshot_hm", upsert_payload)
     print(f"[OK] stock_pulse saved for {today_str} {pulse_entry['hm']} (model={used_model})")
 
     send_web_push(
