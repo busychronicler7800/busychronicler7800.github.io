@@ -1343,6 +1343,21 @@ function renderDailyPicksCard(snap) {
     const market = escapeHtml(item.market || "");
     const tag = escapeHtml(item[tagField] || "");
     const reason = escapeHtml(item.reason || "");
+
+    let quoteHtml = "";
+    const hasPrice = item.last_price !== undefined && item.last_price !== null && Number.isFinite(Number(item.last_price));
+    const hasPrev = item.prev_close !== undefined && item.prev_close !== null && Number.isFinite(Number(item.prev_close));
+    const hasChg = item.change_pct !== undefined && item.change_pct !== null && Number.isFinite(Number(item.change_pct));
+    if (hasPrice || hasPrev) {
+      const isKr = item.currency === "KRW" || market === "KR";
+      const fmtP = v => isKr ? `${Math.round(Number(v)).toLocaleString()}원` : `$${Number(v).toFixed(2)}`;
+      const baseVal = hasPrev ? fmtP(item.prev_close) : fmtP(item.last_price);
+      const chgNum = hasChg ? Number(item.change_pct) : null;
+      const chgColor = chgNum === null ? "#aaa" : (chgNum > 0 ? "#ff7a7a" : (chgNum < 0 ? "#7ab3ff" : "#aaa"));
+      const chgStr = chgNum !== null ? ` (${chgNum > 0 ? "+" : ""}${chgNum.toFixed(2)}%)` : "";
+      quoteHtml = `<div style="font-size:0.73rem; color:var(--muted); margin:4px 0 6px; font-variant-numeric:tabular-nums;">전일 종가 <strong style="color:#e5e5e5;">${escapeHtml(baseVal)}</strong><span style="color:${chgColor}; font-weight:600;">${escapeHtml(chgStr)}</span></div>`;
+    }
+
     return `
       <div class="pick-item">
         <div class="pick-item-head">
@@ -1355,6 +1370,7 @@ function renderDailyPicksCard(snap) {
             ${tag ? `<span class="pick-tag">${tag}</span>` : ""}
           </div>
         </div>
+        ${quoteHtml}
         ${reason ? `<p class="pick-reason">${reason}</p>` : ""}
       </div>
     `;
@@ -3123,7 +3139,7 @@ function renderFxVsUsChart(rows) {
         },
         {
           label: "USD/KRW 환율",
-          data: valid.map(r => r.usdkrw ? Number(r.usdkrw) : null),
+          data: valid.map(r => (r.usdkrw && Number(r.usdkrw) > 500) ? Number(r.usdkrw) : null),
           borderColor: "#8a8a8a",
           borderDash: [4, 4],
           borderWidth: 1.5,
@@ -3236,5 +3252,350 @@ if (typeof loadTodayIntradaySnapshots === "function") {
     renderFxVsUsChart(rows);
     renderStockHourlyPulsePanel(rows);
     return rows;
+  };
+}
+
+
+// =========================================================
+// DEDICATED 02. LIVE PULSE FULL-PAGE VIEW
+// =========================================================
+renderStockHourlyPulsePanel = function(rows) {
+  const host = document.getElementById("stock-hourly-pulse-feed");
+  if (!host) return;
+  const pulses = [];
+  (Array.isArray(rows) ? rows : []).forEach(r => {
+    const arr = Array.isArray(r.holdings_json) ? r.holdings_json : [];
+    const p = arr.find(x => x && x._pulse);
+    if (p) pulses.push({ ...p, hm: p.hm || r.snapshot_hm });
+  });
+  if (!pulses.length) {
+    host.style.display = "none";
+    return;
+  }
+  const last = pulses[pulses.length - 1];
+  host.style.display = "block";
+  host.innerHTML = `
+    <div style="border:1px solid var(--line); background:#0a0a0a; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <div style="font-size:0.82rem;">
+        <span style="display:inline-block; background:#fff; color:#000; font-size:0.66rem; font-weight:700; padding:1px 6px; margin-right:8px;">LIVE ${escapeHtml(last.hm || "")}</span>
+        <strong>${escapeHtml(last.headline || "최신 실시간 분석 도착")}</strong>
+      </div>
+      <button type="button" class="btn-outline" onclick="switchReportSubTab('livepulse')">실시간 분석 풀페이지 열기 →</button>
+    </div>
+  `;
+};
+
+async function loadLivePulseView(dateOverride = null) {
+  if (!currentUser || currentUser.email !== ADMIN_EMAIL || typeof sb === "undefined" || !sb) return;
+  const picker = document.getElementById("livepulse-date-picker");
+  let targetDate = dateOverride || (picker && picker.value) || getTodayKST();
+  if (picker && !picker.value) picker.value = targetDate;
+
+  const headEl = document.getElementById("livepulse-headline");
+  if (headEl) headEl.textContent = "실시간 장중 데이터 불러오는 중...";
+
+  let rows = [];
+  try {
+    const { data } = await sb
+      .from("stock_intraday_snapshots")
+      .select("snapshot_date,snapshot_at,snapshot_hm,market_session,total_buy_krw,total_eval_krw,total_pnl_krw,total_return_pct,us_eval_krw,us_return_pct,kr_eval_krw,kr_return_pct,usdkrw,holdings_json")
+      .eq("snapshot_date", targetDate)
+      .order("snapshot_at", { ascending: true });
+    rows = Array.isArray(data) ? data : [];
+
+    // 선택한 날짜(기본 오늘)에 아직 데이터가 없으면 가장 최근 스냅샷 날짜로 자동 폴백
+    if (!rows.length && !dateOverride) {
+      const { data: latestRow } = await sb
+        .from("stock_intraday_snapshots")
+        .select("snapshot_date")
+        .order("snapshot_date", { ascending: false })
+        .limit(1);
+      if (latestRow && latestRow[0] && latestRow[0].snapshot_date) {
+        targetDate = latestRow[0].snapshot_date;
+        if (picker) picker.value = targetDate;
+        const { data: fbData } = await sb
+          .from("stock_intraday_snapshots")
+          .select("snapshot_date,snapshot_at,snapshot_hm,market_session,total_buy_krw,total_eval_krw,total_pnl_krw,total_return_pct,us_eval_krw,us_return_pct,kr_eval_krw,kr_return_pct,usdkrw,holdings_json")
+          .eq("snapshot_date", targetDate)
+          .order("snapshot_at", { ascending: true });
+        rows = Array.isArray(fbData) ? fbData : [];
+      }
+    }
+  } catch (e) {
+    console.warn("loadLivePulseView failed:", e);
+  }
+
+  await renderLivePulseDashboard(rows, targetDate);
+}
+
+async function renderLivePulseDashboard(rows, targetDate) {
+  const headEl = document.getElementById("livepulse-headline");
+  const metaEl = document.getElementById("livepulse-meta");
+  const kpiEl = document.getElementById("livepulse-kpi-grid");
+  const deepEl = document.getElementById("livepulse-deep-analysis");
+  const listEl = document.getElementById("livepulse-timeline-list");
+
+  if (!rows.length) {
+    if (headEl) headEl.textContent = `${targetDate} 실시간 분석 기록 없음`;
+    if (metaEl) metaEl.textContent = "한국장(09~15시) · 미국장(23~06시) 매시 정각 자동 수집됩니다.";
+    if (kpiEl) kpiEl.innerHTML = "";
+    if (deepEl) deepEl.innerHTML = `<div class="brief-card"><div class="brief-text">선택한 날짜에 저장된 실시간 펄스 데이터가 없습니다.</div></div>`;
+    if (listEl) listEl.innerHTML = `<div style="font-size:0.8rem; color:var(--muted);">기록 없음</div>`;
+    return;
+  }
+
+  const latest = rows[rows.length - 1];
+  const prev = rows.length >= 2 ? rows[rows.length - 2] : null;
+  const pulses = [];
+  rows.forEach(r => {
+    const arr = Array.isArray(r.holdings_json) ? r.holdings_json : [];
+    const p = arr.find(x => x && x._pulse);
+    if (p) pulses.push({ row: r, p });
+  });
+  const latestPulseWrap = pulses.length ? pulses[pulses.length - 1] : null;
+  const lp = latestPulseWrap ? latestPulseWrap.p : null;
+
+  const sig = String((lp && lp.signal) || "NEUTRAL").toUpperCase();
+  const sigColor = sig === "BULL" ? "#ff7a7a" : (sig === "BEAR" ? "#7ab3ff" : "#aaaaaa");
+  const modelTag = (lp && lp.model)
+    ? `<span class="tool-chip" style="margin-left:8px; font-weight:400;">MODEL : ${escapeHtml(String(lp.model).toUpperCase())}</span>`
+    : "";
+
+  if (headEl) {
+    headEl.innerHTML = `<span style="display:inline-block; border:1px solid ${sigColor}; color:${sigColor}; font-size:0.7rem; padding:1px 6px; margin-right:8px; vertical-align:middle;">${escapeHtml(sig)}</span>${escapeHtml((lp && lp.headline) || `${targetDate} ${latest.snapshot_hm} 실시간 스냅샷`)}${modelTag}`;
+  }
+  if (metaEl) {
+    metaEl.textContent = `DATE : ${targetDate} · LATEST : ${latest.snapshot_hm} KST [${latest.market_session || "-"}] · 누적 스냅샷 ${rows.length}건 / AI 펄스 ${pulses.length}건`;
+  }
+
+  // KPI 4종
+  const evalKrw = Number(latest.total_eval_krw || 0);
+  const pnlKrw = Number(latest.total_pnl_krw || 0);
+  const retPct = Number(latest.total_return_pct || 0);
+  const dEval = prev ? evalKrw - Number(prev.total_eval_krw || 0) : 0;
+  const dRet = prev ? retPct - Number(prev.total_return_pct || 0) : 0;
+  const fxVal = (latest.usdkrw && Number(latest.usdkrw) > 500) ? `${Number(latest.usdkrw).toLocaleString()}원` : "-";
+  const pnlColor = pnlKrw >= 0 ? "#ff7a7a" : "#7ab3ff";
+  const dColor = dEval >= 0 ? "#ff7a7a" : "#7ab3ff";
+
+  if (kpiEl) {
+    kpiEl.innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">LIVE TOTAL VALUE</div>
+        <div class="kpi-value">${evalKrw.toLocaleString()}원</div>
+        <div class="kpi-sub">매입원금 ${Number(latest.total_buy_krw || 0).toLocaleString()}원</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">1H DELTA (직전 대비)</div>
+        <div class="kpi-value" style="color:${dColor};">${prev ? `${dEval >= 0 ? "+" : ""}${dEval.toLocaleString()}원` : "-"}</div>
+        <div class="kpi-sub">${prev ? `${prev.snapshot_hm} 대비 ${dRet >= 0 ? "+" : ""}${dRet.toFixed(2)}%p` : "오늘 첫 스냅샷"}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">TOTAL PNL &amp; RETURN</div>
+        <div class="kpi-value" style="color:${pnlColor};">${pnlKrw >= 0 ? "+" : ""}${pnlKrw.toLocaleString()}원</div>
+        <div class="kpi-sub">누적 수익률 ${retPct >= 0 ? "+" : ""}${retPct.toFixed(2)}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">LIVE USD / KRW</div>
+        <div class="kpi-value">${escapeHtml(fxVal)}</div>
+        <div class="kpi-sub">US ${Number(latest.us_return_pct || 0) >= 0 ? "+" : ""}${Number(latest.us_return_pct || 0).toFixed(2)}% · KR ${Number(latest.kr_return_pct || 0) >= 0 ? "+" : ""}${Number(latest.kr_return_pct || 0).toFixed(2)}%</div>
+      </div>
+    `;
+  }
+
+  // 심층 3단 분석 카드
+  if (deepEl) {
+    if (lp) {
+      const flowTxt = lp.market_flow || lp.summary || "데이터 없음";
+      const impactTxt = lp.holdings_impact || "다음 매시간 펄스부터 보유 종목별 심층 영향 분석이 표시됩니다.";
+      const checkTxt = lp.next_checkpoint || "다음 매시간 펄스부터 향후 1~2시간 핵심 체크포인트가 표시됩니다.";
+      deepEl.innerHTML = `
+        <div class="brief-card">
+          <h3>01. MARKET &amp; FX FLOW (현재 장세 · 환율 흐름) ${lp.focus_ticker ? `<span class="tool-chip" style="margin-left:8px;">FOCUS : ${escapeHtml(lp.focus_ticker)}</span>` : ""}</h3>
+          ${lp.macro_line ? `<div style="font-size:0.75rem; color:var(--muted); margin-bottom:10px; border-bottom:1px solid #1f1f1f; padding-bottom:8px;">${escapeHtml(lp.macro_line)}</div>` : ""}
+          <div class="brief-text">${formatReportText(flowTxt)}</div>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px;">
+          <div class="brief-card" style="margin:0;">
+            <h3>02. PORTFOLIO IMPACT (보유 종목 실시간 영향)</h3>
+            <div class="brief-text">${formatReportText(impactTxt)}</div>
+          </div>
+          <div class="brief-card" style="margin:0;">
+            <h3>03. NEXT 1~2H CHECKPOINT (단기 대응 가이드)</h3>
+            <div class="brief-text">${formatReportText(checkTxt)}</div>
+          </div>
+        </div>
+      `;
+    } else {
+      deepEl.innerHTML = `<div class="brief-card"><h3>LIVE SNAPSHOT ONLY</h3><div class="brief-text">시세 스냅샷만 수집된 상태입니다. 매시 정각 AI 펄스가 실행되면 3단 심층 분석이 표시됩니다.</div></div>`;
+    }
+  }
+
+  // 차트 3종 렌더링
+  if (typeof ensureChartJs === "function") {
+    try { await ensureChartJs(); } catch (_) {}
+  }
+  if (typeof Chart !== "undefined") {
+    // 1) 장중 평가 추이
+    ["livepulseEval", "livepulseFx", "livepulseContrib"].forEach(k => {
+      if (chartInstances[k]) { try { chartInstances[k].destroy(); } catch (_) {} chartInstances[k] = null; }
+    });
+
+    const evalCanvas = document.getElementById("chart-livepulse-eval");
+    const evalEmpty = document.getElementById("livepulse-eval-empty");
+    if (evalCanvas) {
+      if (rows.length < 2) {
+        if (evalEmpty) { evalEmpty.style.display = "flex"; evalEmpty.innerHTML = `<div style="color:var(--muted); font-size:0.78rem;">스냅샷 2건 이상 누적 시 장중 평가 곡선이 표시됩니다.</div>`; }
+      } else {
+        if (evalEmpty) evalEmpty.style.display = "none";
+        chartInstances.livepulseEval = new Chart(evalCanvas.getContext("2d"), {
+          type: "line",
+          data: {
+            labels: rows.map(r => r.snapshot_hm),
+            datasets: [{
+              label: "총 평가금액 (만원)",
+              data: rows.map(r => Number((Number(r.total_eval_krw || 0) / 10000).toFixed(1))),
+              borderColor: "#ffffff",
+              backgroundColor: "rgba(255,255,255,0.08)",
+              fill: true,
+              borderWidth: 2,
+              tension: 0.25,
+              pointRadius: 3,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { grid: { color: "rgba(255,255,255,0.05)" }, ticks: { color: "#9a9a9a" } },
+              y: { grid: { color: "rgba(255,255,255,0.08)" }, ticks: { color: "#d8d8d8", callback: v => `${v}만` } },
+            },
+          },
+        });
+      }
+    }
+
+    // 2) 실시간 환율 vs 해외수익률 (500원 이상 유효 환율만 사용)
+    const fxCanvas = document.getElementById("chart-livepulse-fx");
+    const fxEmpty = document.getElementById("livepulse-fx-empty");
+    const fxValid = rows.filter(r => r.snapshot_hm && (Number(r.usdkrw || 0) > 500 || r.us_return_pct !== null));
+    if (fxCanvas) {
+      if (fxValid.length < 2) {
+        if (fxEmpty) { fxEmpty.style.display = "flex"; fxEmpty.innerHTML = `<div style="color:var(--muted); font-size:0.78rem;">스냅샷 2건 이상 누적 시 표시됩니다.</div>`; }
+      } else {
+        if (fxEmpty) fxEmpty.style.display = "none";
+        chartInstances.livepulseFx = new Chart(fxCanvas.getContext("2d"), {
+          type: "line",
+          data: {
+            labels: fxValid.map(r => r.snapshot_hm),
+            datasets: [
+              {
+                label: "해외계좌 수익률 (%)",
+                data: fxValid.map(r => r.us_return_pct !== null && r.us_return_pct !== undefined ? Number(r.us_return_pct) : null),
+                borderColor: "#ffffff",
+                borderWidth: 2,
+                tension: 0.25,
+                yAxisID: "y",
+                pointRadius: 3,
+              },
+              {
+                label: "USD/KRW 환율",
+                data: fxValid.map(r => Number(r.usdkrw || 0) > 500 ? Number(r.usdkrw) : null),
+                borderColor: "#9a9a9a",
+                borderDash: [4, 4],
+                borderWidth: 1.5,
+                tension: 0.25,
+                yAxisID: "y1",
+                pointRadius: 2,
+                spanGaps: true,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: { legend: { labels: { color: "#b5b5b5", font: { size: 11 } } } },
+            scales: {
+              x: { grid: { color: "rgba(255,255,255,0.05)" }, ticks: { color: "#9a9a9a" } },
+              y: { type: "linear", position: "left", grid: { color: "rgba(255,255,255,0.08)" }, ticks: { color: "#e6e6e6", callback: v => `${v}%` } },
+              y1: { type: "linear", position: "right", grid: { drawOnChartArea: false }, ticks: { color: "#8a8a8a", callback: v => `${v}원` } },
+            },
+          },
+        });
+      }
+    }
+
+    // 3) 종목별 실시간 손익 기여
+    const cCanvas = document.getElementById("chart-livepulse-contrib");
+    const cleanH = (Array.isArray(latest.holdings_json) ? latest.holdings_json : []).filter(x => x && !x._pulse);
+    if (cCanvas && cleanH.length) {
+      const sorted = [...cleanH]
+        .map(h => ({ label: h.ticker || h.raw_ticker || "-", pnlMan: Number((Number(h.pnl_krw || 0) / 10000).toFixed(1)) }))
+        .sort((a, b) => b.pnlMan - a.pnlMan);
+      chartInstances.livepulseContrib = new Chart(cCanvas.getContext("2d"), {
+        type: "bar",
+        data: {
+          labels: sorted.map(x => x.label),
+          datasets: [{
+            label: "누적 손익 (만원)",
+            data: sorted.map(x => x.pnlMan),
+            backgroundColor: sorted.map(x => x.pnlMan >= 0 ? "rgba(255,95,95,0.75)" : "rgba(102,166,255,0.75)"),
+            borderColor: sorted.map(x => x.pnlMan >= 0 ? "#ff6b6b" : "#6ea8ff"),
+            borderWidth: 1,
+            barPercentage: 0.6,
+          }],
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { grid: { color: "rgba(255,255,255,0.08)" }, ticks: { color: "#9a9a9a" } },
+            y: { grid: { display: false }, ticks: { color: "#d8d8d8" } },
+          },
+        },
+      });
+    }
+  }
+
+  // 전체 타임라인 로그
+  if (listEl) {
+    if (!pulses.length) {
+      listEl.innerHTML = `<div style="font-size:0.8rem; color:var(--muted);">아직 생성된 AI 펄스 타임라인이 없습니다.</div>`;
+    } else {
+      listEl.innerHTML = [...pulses].reverse().map(({ row, p }) => {
+        const s = String(p.signal || "NEUTRAL").toUpperCase();
+        const sc = s === "BULL" ? "#ff7a7a" : (s === "BEAR" ? "#7ab3ff" : "#aaa");
+        return `
+          <div style="border-top:1px solid #222; padding:12px 0;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(p.hm || row.snapshot_hm)} KST</strong>
+                <span style="font-size:0.68rem; border:1px solid ${sc}; color:${sc}; padding:1px 6px;">${escapeHtml(s)}</span>
+                ${p.focus_ticker ? `<span style="font-size:0.72rem; color:var(--muted);">FOCUS: ${escapeHtml(p.focus_ticker)}</span>` : ""}
+              </div>
+              <span style="font-size:0.75rem; color:var(--muted); font-variant-numeric:tabular-nums;">${Number(row.total_eval_krw || 0).toLocaleString()}원 (${Number(row.total_return_pct || 0) >= 0 ? "+" : ""}${row.total_return_pct}%)</span>
+            </div>
+            <div style="font-size:0.86rem; font-weight:700; margin-bottom:4px;">${escapeHtml(p.headline || "")}</div>
+            <div style="font-size:0.8rem; color:#c8c8c8; line-height:1.55;">${escapeHtml(p.market_flow || p.summary || "")}</div>
+            ${p.holdings_impact ? `<div style="font-size:0.78rem; color:#a8a8a8; margin-top:4px; line-height:1.5;">• 종목 영향: ${escapeHtml(p.holdings_impact)}</div>` : ""}
+            ${p.next_checkpoint ? `<div style="font-size:0.78rem; color:#9a9a9a; margin-top:3px; line-height:1.5;">→ 체크포인트: ${escapeHtml(p.next_checkpoint)}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+  }
+}
+
+if (typeof switchReportSubTab === "function") {
+  const _origSwitchReportSubTab = switchReportSubTab;
+  switchReportSubTab = function(subName) {
+    _origSwitchReportSubTab(subName);
+    if (subName === "livepulse") {
+      loadLivePulseView();
+    }
   };
 }

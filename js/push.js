@@ -7,7 +7,8 @@ const HASH_REPORT_MAP = {
   "#report-morning": "morningbrief",
   "#report-review": "dailyreview",
   "#report-worklog": "worklog",
-  "#report-stocks": "stocks"
+  "#report-stocks": "stocks",
+  "#report-livepulse": "livepulse"
 };
 
 function urlBase64ToUint8Array(base64String) {

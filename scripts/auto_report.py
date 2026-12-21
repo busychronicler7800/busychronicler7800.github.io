@@ -1646,6 +1646,43 @@ def compute_holding_valuation(
     }
 
 
+def _enrich_pick_quote(item: dict) -> dict:
+    """추천 종목의 전일 종가 및 일간 변동률을 yfinance로 조회해 덧붙인다."""
+    raw_ticker = str(item.get("ticker") or "").strip().upper()
+    market = str(item.get("market") or "US").strip().upper()
+    if not raw_ticker:
+        return item
+
+    candidates = []
+    if market == "KR" or re.fullmatch(r"\d{6}", raw_ticker):
+        code = re.sub(r"\.(KS|KQ)$", "", raw_ticker)
+        candidates = [f"{code}.KS", f"{code}.KQ"]
+        currency = "KRW"
+    else:
+        candidates = [raw_ticker]
+        currency = "USD"
+
+    quote = None
+    for sym in candidates:
+        q = fetch_quote(sym, prepost=False)
+        if q and q.get("price") is not None:
+            quote = q
+            break
+
+    if quote:
+        price = float(quote["price"])
+        chg = quote.get("change_pct")
+        chg_f = round(float(chg), 2) if chg is not None else None
+        prev_c = quote.get("prev_close")
+        if prev_c is None and chg_f is not None and (100.0 + chg_f) != 0:
+            prev_c = price / (1.0 + chg_f / 100.0)
+        item["last_price"] = round(price, 0 if currency == "KRW" else 2)
+        item["prev_close"] = round(float(prev_c), 0 if currency == "KRW" else 2) if prev_c is not None else item["last_price"]
+        item["change_pct"] = chg_f
+        item["currency"] = currency
+    return item
+
+
 def normalize_daily_picks(result: dict) -> dict:
     """당일 특이점 기반 추천 단일주 5종 및 ETF 3종 응답을 정규화한다."""
     catalyst = normalize_comment_line(str(result.get("daily_catalyst") or ""))
@@ -1687,8 +1724,8 @@ def normalize_daily_picks(result: dict) -> dict:
 
     return {
         "daily_catalyst": catalyst,
-        "recommended_stocks": stocks_out,
-        "recommended_etfs": etfs_out,
+        "recommended_stocks": [_enrich_pick_quote(x) for x in stocks_out],
+        "recommended_etfs": [_enrich_pick_quote(x) for x in etfs_out],
     }
 
 
@@ -2694,11 +2731,13 @@ STOCK_PULSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
         "headline": {"type": "STRING"},
-        "summary": {"type": "STRING"},
+        "market_flow": {"type": "STRING"},
+        "holdings_impact": {"type": "STRING"},
+        "next_checkpoint": {"type": "STRING"},
         "focus_ticker": {"type": "STRING"},
         "signal": {"type": "STRING"},
     },
-    "required": ["headline", "summary", "focus_ticker", "signal"],
+    "required": ["headline", "market_flow", "holdings_impact", "next_checkpoint", "focus_ticker", "signal"],
 }
 
 
@@ -2837,34 +2876,45 @@ def run_stock_pulse():
 [보유 종목]
 {holdings_brief or "(없음)"}
 
-[출력 규칙]
-1. headline: 45자 이내 핵심 한 줄 요약 (푸시 알림 본문으로 사용됨).
-2. summary: 2~3문장으로 현재 장세·환율·주요 종목 변동 핵심만 간결히 정리.
-3. focus_ticker: 현재 가장 주목할 보유 종목 티커/이름 1개.
-4. signal: BULL, BEAR, NEUTRAL 중 하나만 출력.
+[출력 규칙 — 심층 실시간 리포트]
+1. headline: 45자 이내 핵심 한 줄 요약 (푸시 알림 본문).
+2. market_flow: 3~4문장으로 현재 한국장·미국장 지수 흐름, 원/달러 환율 방향성, 매크로 분위기를 구체적 수치와 함께 분석.
+3. holdings_impact: 3~4문장으로 내 계좌 평가액·직전 대비 변동 원인 및 핵심 보유 종목(수익·손실 기여 상위)의 실시간 움직임 진단.
+4. next_checkpoint: 2~3문장으로 향후 1~2시간 동안 주시해야 할 가격대·환율·리스크 요인과 대응 가이드 제시.
+5. focus_ticker: 현재 가장 주목할 보유 종목 티커/이름 1개.
+6. signal: BULL, BEAR, NEUTRAL 중 하나만 출력.
 """
 
     res, used_model = call_gemini_json(prompt, response_schema=STOCK_PULSE_SCHEMA)
+    market_flow = str(res.get("market_flow") or "").strip()
+    holdings_impact = str(res.get("holdings_impact") or "").strip()
+    next_checkpoint = str(res.get("next_checkpoint") or "").strip()
     pulse_entry = {
         "_pulse": True,
         "hm": latest.get("snapshot_hm") or hm_str,
         "session": latest.get("market_session") or "",
         "headline": str(res.get("headline") or "").strip(),
-        "summary": str(res.get("summary") or "").strip(),
+        "summary": market_flow,
+        "market_flow": market_flow,
+        "holdings_impact": holdings_impact,
+        "next_checkpoint": next_checkpoint,
         "focus_ticker": str(res.get("focus_ticker") or "").strip(),
         "signal": str(res.get("signal") or "NEUTRAL").strip().upper(),
         "delta_txt": delta_txt,
+        "macro_line": macro_line,
         "model": used_model,
     }
     upsert_payload = {k: v for k, v in latest.items() if k not in ("id", "created_at")}
+    if not upsert_payload.get("usdkrw") or float(upsert_payload.get("usdkrw") or 0) < 500:
+        upsert_payload["usdkrw"] = round(usdkrw, 2)
     upsert_payload["holdings_json"] = clean_holdings + [pulse_entry]
     sb_upsert("stock_intraday_snapshots", "snapshot_date,snapshot_hm", upsert_payload)
     print(f"[OK] stock_pulse saved for {today_str} {pulse_entry['hm']} (model={used_model})")
 
     send_web_push(
-        title=f"[실시간 펄스 {pulse_entry['hm']}] {cur_eval/10000:,.0f}만 ({cur_ret:+.2f}%)",
+        title=f"[실시간 분석 {pulse_entry['hm']}] {cur_eval/10000:,.0f}만 ({cur_ret:+.2f}%)",
         body=pulse_entry["headline"] or delta_txt,
-        url="/#report-stocks",
+        url="/#report-livepulse",
         tag="bc7800-stock-pulse",
         silent=True,
     )

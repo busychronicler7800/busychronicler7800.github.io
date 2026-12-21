@@ -2540,6 +2540,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   if (rawHash === "report-stocks") {
     currentReportSubTab = "stocks";
     switchTab("report");
+  } else if (rawHash === "report-livepulse") {
+    currentReportSubTab = "livepulse";
+    switchTab("report");
   } else if (rawHash === "sculpture") {
     switchTab("anatomy");
   } else if (["anatomy3d", "anatomy", "archive", "bio", "guestbook", "report", "footprints", "ledger"].includes(rawHash)) {
