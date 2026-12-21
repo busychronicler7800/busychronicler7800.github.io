@@ -130,6 +130,11 @@ async function togglePushSubscription() {
 // =========================================================
 function applyHashRoute() {
   const hash = window.location.hash;
+  if (hash === "#guestbook") {
+    if (typeof switchTab === "function") switchTab("guestbook");
+    if (typeof loadGuestbook === "function") loadGuestbook();
+    return true;
+  }
   const targetSub = HASH_REPORT_MAP[hash];
   if (!targetSub) return false;
 

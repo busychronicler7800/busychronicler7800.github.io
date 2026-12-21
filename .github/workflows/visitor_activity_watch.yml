@@ -1,0 +1,56 @@
+name: Visitor Activity Push Watcher
+
+on:
+  schedule:
+    # 10분마다 새 방명록 및 신규 가입 확인 (Oracle self-hosted runner)
+    - cron: "*/10 * * * *"
+  repository_dispatch:
+    types: [visitor_activity]
+  workflow_dispatch:
+    inputs:
+      test_push:
+        description: "테스트 푸시 알림 즉시 발송"
+        required: false
+        default: false
+        type: boolean
+      include_admin:
+        description: "관리자 본인 글도 알림 포함"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: visitor-activity-watch
+  cancel-in-progress: false
+
+jobs:
+  watch-visitor:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure persistent Python venv on Oracle runner
+        run: |
+          VENV_DIR="$HOME/.venvs/bc_report"
+          if [ ! -f "$VENV_DIR/bin/python" ]; then
+            python3 -m venv "$VENV_DIR"
+            "$VENV_DIR/bin/pip" install --upgrade pip
+            "$VENV_DIR/bin/pip" install requests pywebpush
+          fi
+
+      - name: Check visitor activity & send Web Push
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+        run: |
+          FLAGS=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.test_push }}" = "true" ]; then
+            FLAGS="$FLAGS --test"
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.include_admin }}" = "true" ]; then
+            FLAGS="$FLAGS --include-admin"
+          fi
+          "$HOME/.venvs/bc_report/bin/python" scripts/notify_visitor_activity.py $FLAGS
