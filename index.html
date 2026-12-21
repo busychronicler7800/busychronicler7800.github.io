@@ -191,13 +191,12 @@
             <button class="btn-outline" id="btn-flow" onclick="toggleFlow()">FLOW : OFF</button>
             <button class="btn-outline" id="btn-invert" onclick="toggleInvertMode()">INVERT : OFF</button>
             <button class="btn-outline" onclick="resetAnatomyView()">RESET VIEW</button>
-            <button class="btn-outline" id="btn-anatomy-index" onclick="toggleAnatomyPanel()">ANATOMY INDEX</button>
           </div>
           <div class="stage-hint">DRAG / TOUCH : ROTATE · SHIFT+DRAG : PAN · SCROLL / PINCH : ZOOM</div>
         </div>
 
         <!-- ANATOMY DETAIL PANEL (PC SLIDE-IN / MOBILE BOTTOM SHEET) -->
-        <aside id="anatomy-panel" class="anatomy-panel" aria-label="해부학 근육 상세 정보">
+        <aside id="anatomy-panel" class="anatomy-panel" aria-label="해부학 근육 상세 정보" style="display:none !important;" aria-hidden="true">
           <div class="ap-header">
             <span class="ap-kicker">ANATOMY ARCHIVE // MUSCLE SPEC</span>
             <div class="ap-head-actions">
@@ -1504,7 +1503,7 @@
         </div>
         <div id="edit-arc-file-hint" style="margin-top:4px; font-size:0.72rem; color:var(--muted);"></div>
       </div>
-      <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <div class="modal-sticky-actions">
         <button class="btn-outline" onclick="closeArchiveEditModal()">CANCEL</button>
         <button class="btn" id="btn-submit-arc-edit" onclick="submitArchiveEdit()">SAVE CHANGES</button>
       </div>

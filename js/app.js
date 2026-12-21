@@ -2752,3 +2752,102 @@ async function runArchiveExifBackfillUI() {
     }, 150);
   });
 })();
+
+
+// =========================================================
+// BATCH 1: ARCHIVE PHOTO UPLOAD -> AUTO EXIF DATE SYNC
+// =========================================================
+function _formatLocalYmd(dateObj) {
+  if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return null;
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  if (y < 1990 || y > 2100) return null;
+  return `${y}-${m}-${d}`;
+}
+
+function _parseExifDateToYmd(rawVal) {
+  if (!rawVal) return null;
+  if (rawVal instanceof Date) return _formatLocalYmd(rawVal);
+  const s = String(rawVal).trim();
+  const m = s.match(/^(\d{4})[:\-/.](\d{2})[:\-/.](\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  const d = new Date(s);
+  return _formatLocalYmd(d);
+}
+
+async function syncArchiveDatesFromSelectedFiles(files, hintId) {
+  if (!files || !files.length) return;
+  const exifDates = [];
+  const fallbackDates = [];
+
+  let exifr = null;
+  if (typeof ensureExifr === "function") {
+    try { exifr = await ensureExifr(); } catch (_) {}
+  }
+
+  for (const file of Array.from(files)) {
+    let foundExif = null;
+    if (exifr && typeof exifr.parse === "function" && file.type && file.type.startsWith("image/")) {
+      try {
+        const meta = await exifr.parse(file, { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate"] });
+        if (meta) {
+          foundExif = _parseExifDateToYmd(meta.DateTimeOriginal || meta.CreateDate || meta.ModifyDate);
+        }
+      } catch (_) {}
+    }
+    if (foundExif) {
+      exifDates.push(foundExif);
+    } else if (file.lastModified) {
+      const fb = _formatLocalYmd(new Date(file.lastModified));
+      if (fb) fallbackDates.push(fb);
+    }
+  }
+
+  const picked = exifDates.length > 0 ? exifDates : fallbackDates;
+  const uniqueSorted = [...new Set(picked)].sort();
+  if (!uniqueSorted.length) return;
+
+  const dateInput = document.getElementById("arc-date") || document.querySelector("#sec-archive input[type='date']");
+  if (dateInput) {
+    dateInput.value = uniqueSorted[0];
+  }
+
+  if (typeof arcPublishDates !== "undefined" && Array.isArray(arcPublishDates)) {
+    arcPublishDates.length = 0;
+    uniqueSorted.forEach(d => arcPublishDates.push(d));
+    const chipsHost = document.getElementById("arc-dates-chips");
+    if (chipsHost && typeof renderArchiveDateChips === "function") {
+      renderArchiveDateChips("arc");
+    }
+  }
+
+  const hintEl = hintId ? document.getElementById(hintId) : null;
+  if (hintEl) {
+    const srcLabel = exifDates.length > 0 ? "EXIF 촬영일" : "파일 수정일";
+    const dateLabel = uniqueSorted.length === 1 ? uniqueSorted[0] : `${uniqueSorted[0]} 외 ${uniqueSorted.length - 1}일`;
+    const tag = ` · 📅 ${srcLabel} 자동 동기화 (${dateLabel})`;
+    if (!hintEl.innerText.includes("자동 동기화")) {
+      hintEl.innerText = (hintEl.innerText || "").trim() + tag;
+    }
+  }
+}
+
+if (typeof updateArchiveFileHint === "function" && !updateArchiveFileHint.__exifDateWrapped) {
+  const _origUpdateArchiveFileHint = updateArchiveFileHint;
+  updateArchiveFileHint = function(inputId, hintId, isSingle = false) {
+    const res = _origUpdateArchiveFileHint(inputId, hintId, isSingle);
+    try {
+      const idStr = String(inputId || "");
+      // 신규 아카이브 메인 미디어 업로드 시에만 날짜 자동 동기화 (수정 모달·썸네일 교체는 기존 날짜 보존)
+      if (!idStr.startsWith("edit-") && !idStr.includes("thumb")) {
+        const inp = document.getElementById(idStr);
+        if (inp && inp.files && inp.files.length > 0) {
+          syncArchiveDatesFromSelectedFiles(inp.files, hintId);
+        }
+      }
+    } catch (_) {}
+    return res;
+  };
+  updateArchiveFileHint.__exifDateWrapped = true;
+}

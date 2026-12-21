@@ -3915,3 +3915,50 @@ html, body {
     justify-content: center;
   }
 }
+
+
+/* ===== BATCH 1: MOBILE MODAL SCROLL & STICKY ACTIONS FIX ===== */
+.modal-backdrop {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px 12px;
+}
+.modal-box {
+  max-height: 88dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  margin: auto;
+}
+.modal-sticky-actions {
+  position: sticky;
+  bottom: -24px;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  background: var(--panel);
+  padding: 14px 0 18px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  z-index: 20;
+}
+@media (max-width: 640px) {
+  .modal-backdrop {
+    padding: 10px 8px;
+    align-items: flex-start;
+  }
+  .modal-box {
+    max-height: 92dvh;
+    padding: 16px 14px 0;
+  }
+  .modal-sticky-actions {
+    bottom: 0;
+    padding: 12px 0 calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .modal-sticky-actions .btn,
+  .modal-sticky-actions .btn-outline {
+    flex: 1;
+    text-align: center;
+    padding: 11px 12px;
+  }
+}
