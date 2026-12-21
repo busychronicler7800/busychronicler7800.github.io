@@ -18,7 +18,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v34";
+const CACHE_SCHEMA_VERSION = "v35";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -1722,7 +1722,7 @@ if (hostEl) {
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         float viewDist = max(0.005, -mvPos.z);
         vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
-        mvPos.xyz -= Vdir * (0.0032 + viewDist * 0.0006);
+        mvPos.xyz -= Vdir * (0.0010 + viewDist * 0.00025);
         gl_Position = projectionMatrix * mvPos;
       }
     `;
@@ -1739,8 +1739,8 @@ if (hostEl) {
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 3.0,
-      polygonOffsetUnits: 3.0,
+      polygonOffsetFactor: 1.5,
+      polygonOffsetUnits: 1.5,
     });
 
     const occMatWire = new THREE.ShaderMaterial({
@@ -1879,6 +1879,8 @@ if (hostEl) {
         varying float vRawPxCss;
         varying float vPtSizePhys;
         varying float vFlowCharIdx;
+        varying float vFlowCharNext;
+        varying float vFlowBlend;
         varying float vFlowMod;
 
         void main() {
@@ -1892,22 +1894,26 @@ if (hostEl) {
           }
 
           vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
-          vec3 liftedPos = position + Nobj * 0.0012;
+          float flowWaveA = 0.5 + 0.5 * sin(position.y * 7.5 - uTime * 2.1 + position.x * 2.4);
+          float flowWaveB = 0.5 + 0.5 * sin(position.y * 14.0 - uTime * 3.3 - position.z * 3.0);
+          float smoothWave = flowWaveA * 0.65 + flowWaveB * 0.35;
+          float waveLift = uFlow > 0.5 ? (smoothWave - 0.5) * 0.00085 : 0.0;
+          vec3 liftedPos = position + Nobj * (0.00035 + waveLift);
           vec3 Nraw = normalMatrix * Nobj;
           vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
           vec3 V = length(mvPosition.xyz) > 1e-4 ? normalize(-mvPosition.xyz) : vec3(0.0, 0.0, 1.0);
           float ndotv = dot(N, V);
 
-          // Relaxed culling lets thin/curved/grazing meshes stay completely hole-free while Depth Pre-pass handles occlusion
-          if (ndotv < -0.25) {
+          // Tightened grazing culling prevents thin finger back-face jitter while keeping silhouettes full
+          if (ndotv < -0.10) {
             gl_PointSize = 0.0;
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
 
-          float dist = max(0.03, -mvPosition.z);
-          float viewPull = min(0.0032 + dist * 0.0005, max(0.0, dist - 0.036));
+          float dist = max(0.008, -mvPosition.z);
+          float viewPull = min(0.0008 + dist * 0.0002, max(0.0, dist - 0.010));
           mvPosition.xyz += V * viewPull;
           gl_Position = projectionMatrix * mvPosition;
 
@@ -1965,24 +1971,28 @@ if (hostEl) {
           vDigitIdx = uDigitBase + rawDigit;
           vBandTone = mix(0.86, 1.08, step(0.48, fract(band * 0.25)));
 
-          // GPU-only Ryoji Ikeda FLOW: smooth contour-row character shift + micro-scanline pulse
+          // Continuous smooth anatomical wave FLOW with dual-glyph crossfade
           vFlowCharIdx = 0.0;
+          vFlowCharNext = 0.0;
+          vFlowBlend = 0.0;
           vFlowMod = 1.0;
           if (uFlow > 0.5) {
-            float bandSpeed = mix(2.2, 7.6, fract(bandHash * 3.17));
-            float bandDir = bandHash > 0.5 ? 1.0 : -1.0;
-            float shift = floor(uTime * bandSpeed) * bandDir;
             float rowU = (meshId + 0.5) / 256.0;
             float pLen = floor(texture2D(uPhraseTex, vec2(0.5 / 64.0, rowU)).r * 255.0 + 0.5);
             if (pLen >= 1.0) {
-              float idx = mod(mod(aFlowCol + shift, pLen) + pLen, pLen);
-              vec4 enc = texture2D(uPhraseTex, vec2((idx + 1.5) / 64.0, rowU));
-              vFlowCharIdx = floor(enc.r * 255.0 + 0.5) + floor(enc.g * 255.0 + 0.5) * 256.0;
+              float phase = aFlowCol - uTime * 1.65 + position.y * 5.0;
+              float idxBase = floor(phase);
+              vFlowBlend = smoothstep(0.18, 0.82, fract(phase));
+              float idx0 = mod(mod(idxBase, pLen) + pLen, pLen);
+              float idx1 = mod(mod(idxBase + 1.0, pLen) + pLen, pLen);
+              vec4 enc0 = texture2D(uPhraseTex, vec2((idx0 + 1.5) / 64.0, rowU));
+              vec4 enc1 = texture2D(uPhraseTex, vec2((idx1 + 1.5) / 64.0, rowU));
+              vFlowCharIdx = floor(enc0.r * 255.0 + 0.5) + floor(enc0.g * 255.0 + 0.5) * 256.0;
+              vFlowCharNext = floor(enc1.r * 255.0 + 0.5) + floor(enc1.g * 255.0 + 0.5) * 256.0;
             }
-            float scanWave = 0.5 + 0.5 * cos((position.y * 56.0 - uTime * 3.4) * 6.2831853 * 0.25);
-            float colStream = 0.5 + 0.5 * cos(aFlowCol * 0.42 - uTime * bandSpeed * bandDir * 0.62);
-            float microPulse = smoothstep(0.88, 1.0, fract(sin(band * 17.3 + floor(uTime * 10.0) * 1.37) * 43758.5453));
-            vFlowMod = mix(0.76, 1.24, scanWave * 0.55 + colStream * 0.35 + microPulse * 0.28);
+            float contourRipple = 0.5 + 0.5 * sin(aFlowCol * 0.38 - uTime * 2.4 + position.y * 4.0);
+            float combinedWave = smoothWave * 0.72 + contourRipple * 0.28;
+            vFlowMod = mix(0.72, 1.26, smoothstep(0.08, 0.92, combinedWave));
           }
         }
       `,
@@ -2010,6 +2020,8 @@ if (hostEl) {
         varying float vRawPxCss;
         varying float vPtSizePhys;
         varying float vFlowCharIdx;
+        varying float vFlowCharNext;
+        varying float vFlowBlend;
         varying float vFlowMod;
 
         vec4 sampleGlyphCell(float idx, vec2 localCoord) {
@@ -2040,7 +2052,7 @@ if (hostEl) {
         }
 
         void main() {
-          float ef = smoothstep(-0.22, 0.18, vFacing);
+          float ef = smoothstep(-0.08, 0.24, vFacing);
           float edgeFade = ef * ef;
           if (edgeFade <= 0.0008) discard;
 
@@ -2066,10 +2078,19 @@ if (hostEl) {
             glyph = mix(g0, g1, blend);
           } else {
             float staticIdx = uScriptMode > 1.5 ? vCharIdx.z : (uScriptMode > 0.5 ? vCharIdx.y : vCharIdx.x);
-            float charIdx = (uFlow > 0.5 && vFlowCharIdx >= 0.5) ? vFlowCharIdx : staticIdx;
-            if (charIdx < 0.5) discard;
-            texel = sampleGlyphCell(charIdx, localCoord);
-            glyph = evalNyquistLodGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
+            if (uFlow > 0.5 && vFlowCharIdx >= 0.5 && vFlowCharNext >= 0.5) {
+              vec4 t0 = sampleGlyphCell(vFlowCharIdx, localCoord);
+              vec4 t1 = sampleGlyphCell(vFlowCharNext, localCoord);
+              float g0 = evalNyquistLodGlyph(t0, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
+              float g1 = evalNyquistLodGlyph(t1, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
+              texel = mix(t0, t1, vFlowBlend);
+              glyph = mix(g0, g1, vFlowBlend);
+            } else {
+              float charIdx = (uFlow > 0.5 && vFlowCharIdx >= 0.5) ? vFlowCharIdx : staticIdx;
+              if (charIdx < 0.5) discard;
+              texel = sampleGlyphCell(charIdx, localCoord);
+              glyph = evalNyquistLodGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
+            }
           }
 
           float isSelected = step(0.5, vMeshState.g);
@@ -2661,7 +2682,8 @@ if (hostEl) {
       child.userData.isFacialMuscle = isFacialMuscle;
       child.userData.suppressGlyphs = suppressGlyphs;
       child.userData.toneScale = toneScale;
-      child.userData.sizeScale = isHead ? (mobile ? 0.80 : 0.76) : 1.0;
+      const isExtremity = /(phalan|carpal|metacarp|tarsal|metatars|pollicis|hallucis|digiti|digitorum|lumbrical|inteross|hand|finger|toe|abductor_digiti|opponens)/i.test(child.name);
+      child.userData.sizeScale = isHead ? (mobile ? 0.80 : 0.76) : (isExtremity ? (mobile ? 0.70 : 0.66) : 1.0);
       child.userData.origMat = origMat;
       child.userData.meshViewMat = createSolidMeshViewMaterial(child, origMat);
       child.material = child.userData.meshViewMat;
