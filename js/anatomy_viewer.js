@@ -1722,7 +1722,7 @@ if (hostEl) {
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         float viewDist = max(0.005, -mvPos.z);
         vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
-        mvPos.xyz -= Vdir * (0.0010 + viewDist * 0.00025);
+        mvPos.xyz -= Vdir * (0.0014 + viewDist * 0.0003);
         gl_Position = projectionMatrix * mvPos;
       }
     `;
@@ -1894,11 +1894,7 @@ if (hostEl) {
           }
 
           vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
-          float flowWaveA = 0.5 + 0.5 * sin(position.y * 7.5 - uTime * 2.1 + position.x * 2.4);
-          float flowWaveB = 0.5 + 0.5 * sin(position.y * 14.0 - uTime * 3.3 - position.z * 3.0);
-          float smoothWave = flowWaveA * 0.65 + flowWaveB * 0.35;
-          float waveLift = uFlow > 0.5 ? (smoothWave - 0.5) * 0.00085 : 0.0;
-          vec3 liftedPos = position + Nobj * (0.00035 + waveLift);
+          vec3 liftedPos = position + Nobj * 0.00045;
           vec3 Nraw = normalMatrix * Nobj;
           vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
@@ -1964,14 +1960,14 @@ if (hostEl) {
           float bandHash = fract(sin(band * 91.37) * 43758.5453);
           float isLiveBand = step(0.82, bandHash);
           float isBinaryBand = step(0.52, fract(sin(band * 43.17) * 19371.13));
-          float flowTick = uFlow > 0.5 ? floor(uTime * mix(6.0, 14.0, bandHash)) : uTick;
+          float flowTick = uFlow > 0.5 ? floor(uTime * mix(2.2, 4.8, bandHash)) : uTick;
           float rawDigit = isBinaryBand > 0.5
             ? mod(floor(cellHash * 17.0 + (isLiveBand + uFlow * 0.65) * flowTick), 2.0)
             : mod(floor(cellHash * 97.0 + (isLiveBand + uFlow * 0.65) * flowTick), 10.0);
           vDigitIdx = uDigitBase + rawDigit;
           vBandTone = mix(0.86, 1.08, step(0.48, fract(band * 0.25)));
 
-          // Continuous smooth anatomical wave FLOW with dual-glyph crossfade
+          // Smooth, flicker-free marquee FLOW along muscle contours
           vFlowCharIdx = 0.0;
           vFlowCharNext = 0.0;
           vFlowBlend = 0.0;
@@ -1980,9 +1976,9 @@ if (hostEl) {
             float rowU = (meshId + 0.5) / 256.0;
             float pLen = floor(texture2D(uPhraseTex, vec2(0.5 / 64.0, rowU)).r * 255.0 + 0.5);
             if (pLen >= 1.0) {
-              float phase = aFlowCol - uTime * 1.65 + position.y * 5.0;
+              float phase = aFlowCol - uTime * 3.4;
               float idxBase = floor(phase);
-              vFlowBlend = smoothstep(0.18, 0.82, fract(phase));
+              vFlowBlend = smoothstep(0.84, 1.0, fract(phase));
               float idx0 = mod(mod(idxBase, pLen) + pLen, pLen);
               float idx1 = mod(mod(idxBase + 1.0, pLen) + pLen, pLen);
               vec4 enc0 = texture2D(uPhraseTex, vec2((idx0 + 1.5) / 64.0, rowU));
@@ -1990,9 +1986,8 @@ if (hostEl) {
               vFlowCharIdx = floor(enc0.r * 255.0 + 0.5) + floor(enc0.g * 255.0 + 0.5) * 256.0;
               vFlowCharNext = floor(enc1.r * 255.0 + 0.5) + floor(enc1.g * 255.0 + 0.5) * 256.0;
             }
-            float contourRipple = 0.5 + 0.5 * sin(aFlowCol * 0.38 - uTime * 2.4 + position.y * 4.0);
-            float combinedWave = smoothWave * 0.72 + contourRipple * 0.28;
-            vFlowMod = mix(0.72, 1.26, smoothstep(0.08, 0.92, combinedWave));
+            float gentleWave = 0.5 + 0.5 * sin(position.y * 6.0 - uTime * 1.6);
+            vFlowMod = mix(0.88, 1.12, gentleWave);
           }
         }
       `,
