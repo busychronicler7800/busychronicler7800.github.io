@@ -18,7 +18,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v33";
+const CACHE_SCHEMA_VERSION = "v34";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -112,6 +112,42 @@ const MUSCLE_TERMS_MAP = {
   platysma: { ko: "넓은목근", hanja: "광경근", en: "PLATYSMA" },
   splenius_capitis: { ko: "머리널판근", hanja: "두판상근", en: "SPLENIUS CAPITIS" },
   rhomboid_minor: { ko: "작은마름근", hanja: "소능형근", en: "RHOMBOID MINOR" },
+  sternohyoid: { ko: "복장목뿔근", hanja: "흉골설골근", en: "STERNOHYOID" },
+  omohyoid: { ko: "어깨목뿔근", hanja: "견갑설골근", en: "OMOHYOID" },
+  thyrohyoid: { ko: "방패목뿔근", hanja: "갑상설골근", en: "THYROHYOID" },
+  sternothyroid: { ko: "복장방패근", hanja: "흉골갑상근", en: "STERNOTHYROID" },
+  scalene: { ko: "목갈비근", hanja: "사각근", en: "SCALENE" },
+  abductor_pollicis_longus: { ko: "긴엄지벌림근", hanja: "장무지외전근", en: "ABDUCTOR POLLICIS LONGUS" },
+  abductor_pollicis_brevis: { ko: "짧은엄지벌림근", hanja: "단무지외전근", en: "ABDUCTOR POLLICIS BREVIS" },
+  extensor_pollicis_longus: { ko: "긴엄지폄근", hanja: "장무지신근", en: "EXTENSOR POLLICIS LONGUS" },
+  extensor_pollicis_brevis: { ko: "짧은엄지폄근", hanja: "단무지신근", en: "EXTENSOR POLLICIS BREVIS" },
+  flexor_pollicis_longus: { ko: "긴엄지굽힘근", hanja: "장무지굴근", en: "FLEXOR POLLICIS LONGUS" },
+  flexor_digitorum: { ko: "손가락굽힘근", hanja: "지굴근", en: "FLEXOR DIGITORUM" },
+  extensor_carpi_ulnaris: { ko: "자쪽손목폄근", hanja: "척측수근신근", en: "EXTENSOR CARPI ULNARIS" },
+  palmaris_longus: { ko: "긴손바닥근", hanja: "장장근", en: "PALMARIS LONGUS" },
+  anconeus: { ko: "팔꿈치근", hanja: "주근", en: "ANCONEUS" },
+  supinator: { ko: "손뒤침근", hanja: "회외근", en: "SUPINATOR" },
+  pronator_quadratus: { ko: "네모엎침근", hanja: "방형회내근", en: "PRONATOR QUADRATUS" },
+  adductor_brevis: { ko: "짧은모음근", hanja: "단내전근", en: "ADDUCTOR BREVIS" },
+  vastus_intermedius: { ko: "중간넓은근", hanja: "중간광근", en: "VASTUS INTERMEDIUS" },
+  tibialis_posterior: { ko: "뒤정강근", hanja: "후경골근", en: "TIBIALIS POSTERIOR" },
+  fibularis_brevis: { ko: "짧은종아리근", hanja: "단비골근", en: "FIBULARIS BREVIS" },
+  peroneus_brevis: { ko: "짧은종아리근", hanja: "단비골근", en: "PERONEUS BREVIS" },
+  popliteus: { ko: "오금근", hanja: "슬와근", en: "POPLITEUS" },
+  flexor_hallucis: { ko: "엄지발가락굽힘근", hanja: "무지굴근", en: "FLEXOR HALLUCIS" },
+  extensor_hallucis: { ko: "엄지발가락폄근", hanja: "무지신근", en: "EXTENSOR HALLUCIS" },
+  quadratus_lumborum: { ko: "허리네모근", hanja: "요방형근", en: "QUADRATUS LUMBORUM" },
+  quadratus_femoris: { ko: "넙다리네모근", hanja: "대퇴방형근", en: "QUADRATUS FEMORIS" },
+  iliacus: { ko: "엉덩근", hanja: "장골근", en: "ILIACUS" },
+  psoas: { ko: "허리근", hanja: "요근", en: "PSOAS" },
+  gluteus_minimus: { ko: "작은볼기근", hanja: "소둔근", en: "GLUTEUS MINIMUS" },
+  obturator: { ko: "폐쇄근", hanja: "폐쇄근", en: "OBTURATOR" },
+  intercostal: { ko: "갈비사이근", hanja: "늑간근", en: "INTERCOSTAL" },
+  transversus_abdominis: { ko: "배가로근", hanja: "복횡근", en: "TRANSVERSUS ABDOMINIS" },
+  interossei: { ko: "뼈사이근", hanja: "골간근", en: "INTEROSSEI" },
+  lumbrical: { ko: "벌레근", hanja: "충양근", en: "LUMBRICAL" },
+  abductor_digiti_minimi: { ko: "새끼벌림근", hanja: "소지외전근", en: "ABDUCTOR DIGITI MINIMI" },
+  opponens_pollicis: { ko: "엄지맞섬근", hanja: "무지대립근", en: "OPPONENS POLLICIS" },
 };
 
 const BONE_TERMS_MAP = {
@@ -295,7 +331,7 @@ if (hostEl) {
   const scene = new THREE.Scene();
   scene.background = null;
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.03, 35);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.005, 35);
   camera.position.copy(state.defaultCamPos);
 
   const renderer = new THREE.WebGLRenderer({
@@ -318,7 +354,7 @@ if (hostEl) {
   controls.rotateSpeed = 0.78;
   controls.zoomSpeed = 2.8;
   controls.panSpeed = 0.82;
-  controls.minDistance = 0.16;
+  controls.minDistance = 0.035;
   controls.maxDistance = 9.0;
   controls.target.copy(state.defaultTarget);
   controls.update();
@@ -535,9 +571,41 @@ if (hostEl) {
       .trim()
       .toUpperCase();
     const engPhrase = formatGlyphPhrase(cleanedEn || (isBone ? "BONE" : "MUSCLE"), true);
+    const tokDict = [
+      ["longus", "긴", "장"], ["brevis", "짧은", "단"], ["major", "큰", "대"], ["minor", "작은", "소"],
+      ["maximus", "큰", "대"], ["medius", "중간", "중"], ["minimus", "작은", "소"],
+      ["anterior", "앞", "전"], ["posterior", "뒤", "후"], ["lateralis", "가쪽", "외측"], ["medialis", "안쪽", "내측"],
+      ["superior", "위", "상"], ["inferior", "아래", "하"], ["superficial", "얕은", "천"], ["profundus", "깊은", "심"],
+      ["pollicis", "엄지", "무지"], ["hallucis", "엄지발가락", "무지"], ["digitorum", "손가락", "지"], ["digiti", "손가락", "지"],
+      ["carpi", "손목", "수근"], ["radialis", "노쪽", "요측"], ["ulnaris", "자쪽", "척측"],
+      ["femoris", "넙다리", "대퇴"], ["tibialis", "정강", "경골"], ["fibularis", "종아리", "비골"], ["peroneus", "종아리", "비골"],
+      ["brachii", "위팔", "상완"], ["capitis", "머리", "두"], ["cervicis", "목", "경"], ["thoracis", "등", "흉"], ["lumborum", "허리", "요"],
+      ["sterno", "복장", "흉골"], ["hyoid", "목뿔", "설골"], ["thyroid", "방패", "갑상"], ["omo", "어깨", "견갑"],
+      ["flexor", "굽힘근", "굴근"], ["extensor", "폄근", "신근"], ["abductor", "벌림근", "외전근"], ["adductor", "모음근", "내전근"],
+      ["levator", "올림근", "거근"], ["depressor", "내림근", "하제근"], ["pronator", "엎침근", "회내근"], ["supinator", "뒤침근", "회외근"],
+      ["rotator", "돌림근", "회선근"], ["sphincter", "조임근", "괄약근"], ["tensor", "긴장근", "장근"], ["opponens", "맞섬근", "대립근"],
+      ["quadratus", "네모", "방형"], ["oblique", "빗", "사"], ["rectus", "곧은", "직"], ["transvers", "가로", "횡"],
+      ["intercost", "갈비사이", "늑간"], ["inteross", "뼈사이", "골간"], ["metacarp", "손허리뼈", "중수골"], ["metatars", "발허리뼈", "중족골"],
+      ["phalan", "손발가락뼈", "지골"], ["carpal", "손목뼈", "수근골"], ["tarsal", "발목뼈", "족근골"], ["vertebr", "척추뼈", "추골"],
+    ];
+    const lowerRaw = cleanedEn.toLowerCase();
+    const koParts = [];
+    const hjParts = [];
+    for (const [root, kWord, hWord] of tokDict) {
+      if (lowerRaw.includes(root)) {
+        if (!koParts.includes(kWord)) koParts.push(kWord);
+        if (!hjParts.includes(hWord)) hjParts.push(hWord);
+      }
+    }
+    const buildTranslated = (parts, fallbackWord) => {
+      if (!parts.length) return fallbackWord;
+      let joined = parts.slice(0, 3).join("");
+      if (!isBone && !joined.endsWith("근")) joined += "근";
+      return formatGlyphPhrase(joined, false);
+    };
     return {
-      ko: isBone ? "뼈대골격" : engPhrase,
-      hanja: isBone ? "골격계통" : engPhrase,
+      ko: buildTranslated(koParts, isBone ? "뼈대골격" : "근육조직"),
+      hanja: buildTranslated(hjParts, isBone ? "골격계통" : "근육조직"),
       eng: engPhrase,
     };
   }
@@ -1652,7 +1720,7 @@ if (hostEl) {
           return;
         }
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        float viewDist = max(0.03, -mvPos.z);
+        float viewDist = max(0.005, -mvPos.z);
         vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
         mvPos.xyz -= Vdir * (0.0032 + viewDist * 0.0006);
         gl_Position = projectionMatrix * mvPos;
@@ -4060,6 +4128,27 @@ if (hostEl) {
   }
   if (panelEl) {
     panelEl.addEventListener("transitionend", resizeRenderer);
+    const sheetHandleEl = panelEl.querySelector(".av-sheet-handle");
+    if (sheetHandleEl) {
+      sheetHandleEl.addEventListener("click", () => {
+        panelEl.classList.toggle("av-sheet-expanded");
+        setTimeout(resizeRenderer, 60);
+        setTimeout(resizeRenderer, 300);
+      });
+    }
+  }
+  if (layoutEl && typeof MutationObserver !== "undefined") {
+    let lastPanelOpen = layoutEl.classList.contains("panel-open");
+    const mo = new MutationObserver(() => {
+      const nowOpen = layoutEl.classList.contains("panel-open");
+      if (nowOpen !== lastPanelOpen) {
+        lastPanelOpen = nowOpen;
+        if (!nowOpen && panelEl) panelEl.classList.remove("av-sheet-expanded");
+        setTimeout(resizeRenderer, 40);
+        setTimeout(resizeRenderer, 320);
+      }
+    });
+    mo.observe(layoutEl, { attributes: true, attributeFilter: ["class"] });
   }
   window.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && state.panelOpen) {

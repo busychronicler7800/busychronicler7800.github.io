@@ -1105,3 +1105,47 @@ body.av-body.av-invert .header-auth-btn {
 .av-layout.av-invert .av-lock-desc {
   color: #3f3f46;
 }
+
+
+/* ===== BATCH 2: MOBILE SPLIT VIEW (MODEL ON TOP, COMPACT SHEET BELOW) ===== */
+@media (max-width: 860px) {
+  .av-layout.panel-open .av-sheet-backdrop {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  .av-stage-shell {
+    transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .av-layout.panel-open .av-stage-shell {
+    height: 46dvh !important;
+    min-height: 220px !important;
+  }
+
+  .av-panel {
+    max-height: 40dvh !important;
+    transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), max-height 0.25s ease, opacity 0.25s ease !important;
+  }
+
+  .av-panel.av-sheet-expanded {
+    max-height: 68dvh !important;
+  }
+
+  .av-sheet-handle {
+    cursor: pointer;
+    padding: 10px 0 6px !important;
+  }
+
+  .av-sheet-handle span {
+    width: 44px;
+    height: 4px;
+    border-radius: 2px;
+    background: #52525b;
+  }
+
+  .av-layout.panel-open .av-hud-bottom {
+    bottom: 8px;
+    opacity: 0.72;
+  }
+}
