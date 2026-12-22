@@ -3953,7 +3953,17 @@ if (hostEl) {
     const hiddenCount = state.hiddenMeshes.size;
     if (hiddenBadgeEl) hiddenBadgeEl.textContent = `HIDDEN ${hiddenCount}`;
     if (telemetryEl) {
-      telemetryEl.textContent = `SELECTED : ${state.selectedMesh ? state.selectedMesh.name : "NONE"} · ISOLATE : ${state.isIsolated ? "ON" : "OFF"} · HIDDEN : ${hiddenCount}`;
+      if (state.selectedMesh) {
+        const terms = state.selectedMesh.userData && state.selectedMesh.userData.terms;
+        const koName = terms && typeof terms.ko === "string" ? terms.ko.trim() : "";
+        const enName = (terms && typeof terms.eng === "string" && terms.eng.trim()) || state.selectedMesh.name.replace(/_/g, " ");
+        const label = koName && koName.toLowerCase() !== enName.toLowerCase() ? `${koName} · ${enName}` : enName;
+        telemetryEl.textContent = state.isIsolated ? `${label} · ISOLATED` : label;
+        telemetryEl.hidden = false;
+      } else {
+        telemetryEl.textContent = "";
+        telemetryEl.hidden = true;
+      }
     }
   }
 

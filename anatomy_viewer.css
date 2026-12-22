@@ -1316,3 +1316,33 @@ body.av-body.av-invert .header-auth-btn {
 .av-layout.av-invert .av-loader-track {
   background: #e4e4e7;
 }
+
+/* MINIMAL TOP-LEFT SELECTION PILL */
+.av-hud-top {
+  align-items: flex-start;
+}
+
+.av-telemetry {
+  display: inline-block;
+  max-width: min(340px, calc(100% - 16px));
+  padding: 4px 9px;
+  border: 1px solid #26262b;
+  background: rgba(0, 0, 0, 0.72);
+  color: #e4e4e7;
+  font-size: 0.65rem;
+  letter-spacing: 0.06em;
+  text-transform: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.av-telemetry[hidden] {
+  display: none;
+}
+
+.av-layout.av-invert .av-telemetry {
+  background: rgba(246, 246, 246, 0.86);
+  border-color: #d4d4d8;
+  color: #111111;
+}
