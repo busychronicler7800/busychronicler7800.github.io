@@ -1,0 +1,128 @@
+name: Setup Oracle Cron Dispatcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "작업 선택 (install / status / uninstall)"
+        required: true
+        default: "install"
+        type: choice
+        options:
+          - install
+          - status
+          - uninstall
+      run_test:
+        description: "install 직후 stock_hourly_pulse.yml 테스트 발송"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  manage-oracle-cron:
+    runs-on: self-hosted
+    timeout-minutes: 3
+    steps:
+      - name: Manage Oracle VM crontab & dispatcher
+        env:
+          ACTION: ${{ inputs.action }}
+          RUN_TEST: ${{ inputs.run_test }}
+          ORACLE_CRON_PAT: ${{ secrets.ORACLE_CRON_PAT }}
+        run: |
+          set -euo pipefail
+
+          if [ "$ACTION" = "status" ]; then
+            echo "=== Current crontab ==="
+            crontab -l 2>/dev/null || echo "(empty)"
+            echo ""
+            echo "=== Recent dispatch log (last 20) ==="
+            tail -n 20 "$HOME/logs/gh_dispatch.log" 2>/dev/null || echo "(no log yet)"
+            exit 0
+          fi
+
+          if [ "$ACTION" = "uninstall" ]; then
+            (crontab -l 2>/dev/null | grep -v "dispatch_gh_workflow.sh" || true) | crontab -
+            rm -f "$HOME/.config/bc_cron/env"
+            echo "[OK] Oracle cron 항목 및 토큰 파일 제거 완료"
+            exit 0
+          fi
+
+          # install
+          if [ -z "${ORACLE_CRON_PAT:-}" ]; then
+            echo "[ERR] GitHub Secret 'ORACLE_CRON_PAT'가 설정되지 않았습니다."
+            exit 1
+          fi
+
+          if ! command -v crontab >/dev/null 2>&1; then
+            echo "[ERR] Oracle VM에 crontab 명령이 없습니다."
+            exit 1
+          fi
+
+          mkdir -p "$HOME/.config/bc_cron" "$HOME/bin" "$HOME/logs"
+          chmod 700 "$HOME/.config/bc_cron"
+
+          printf 'GH_OWNER="busychronicler7800"\nGH_REPO="busychronicler7800.github.io"\nGH_BRANCH="main"\nGH_PAT="%s"\n' "$ORACLE_CRON_PAT" > "$HOME/.config/bc_cron/env"
+          chmod 600 "$HOME/.config/bc_cron/env"
+
+          cat <<'DISPATCHEOF' > "$HOME/bin/dispatch_gh_workflow.sh"
+          #!/usr/bin/env bash
+          set -euo pipefail
+          
+          source "$HOME/.config/bc_cron/env"
+          WORKFLOW="${1:?workflow filename required}"
+          MODE="${2:-always}"  # always | market_hours | force_pulse
+          LOG_FILE="$HOME/logs/gh_dispatch.log"
+          NOW_KST=$(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M:%S KST')
+          
+          PAYLOAD="{\"ref\":\"${GH_BRANCH}\"}"
+          if [ "$MODE" = "market_hours" ]; then
+            # UTC 기준 판별 (VM 타임존 무관)
+            # - 한국장: 월~금 00:05~06:05 UTC (09:05~15:05 KST)
+            # - 미국장: 월~금 13:05~21:05 UTC (22:05~익일 06:05 KST, 토요일 새벽 포함)
+            UTC_DOW=$(date -u +%u)
+            UTC_HR=$((10#$(date -u +%H)))
+            if [ "$UTC_DOW" -gt 5 ]; then exit 0; fi
+            if ! { [ "$UTC_HR" -ge 0 ] && [ "$UTC_HR" -le 6 ]; } && ! { [ "$UTC_HR" -ge 13 ] && [ "$UTC_HR" -le 21 ]; }; then
+              exit 0
+            fi
+            PAYLOAD="{\"ref\":\"${GH_BRANCH}\",\"inputs\":{\"force\":\"false\"}}"
+          elif [ "$MODE" = "force_pulse" ]; then
+            PAYLOAD="{\"ref\":\"${GH_BRANCH}\",\"inputs\":{\"force\":\"true\"}}"
+          fi
+          
+          API_URL="https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/actions/workflows/${WORKFLOW}/dispatches"
+          for attempt in 1 2; do
+            HTTP_CODE=$(curl -sS --max-time 15 -o /tmp/gh_disp_resp.txt -w "%{http_code}" -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_PAT}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$API_URL" -d "$PAYLOAD" || echo "000")
+            if [ "$HTTP_CODE" = "204" ]; then
+              echo "[$NOW_KST] OK ${WORKFLOW} (${MODE}, HTTP 204)" >> "$LOG_FILE"
+              exit 0
+            fi
+            sleep 5
+          done
+          
+          ERR=$(tr '\n' ' ' < /tmp/gh_disp_resp.txt 2>/dev/null || true)
+          echo "[$NOW_KST] FAIL ${WORKFLOW} (${MODE}, HTTP ${HTTP_CODE}): ${ERR}" >> "$LOG_FILE"
+          exit 1
+          DISPATCHEOF
+          chmod +x "$HOME/bin/dispatch_gh_workflow.sh"
+
+          # 기존 항목 정리 후 2개 등록 (주식 펄스 매시 05분 + 방명록 감시 10분마다)
+          (
+            crontab -l 2>/dev/null | grep -v "dispatch_gh_workflow.sh" || true
+            echo "5 * * * * $HOME/bin/dispatch_gh_workflow.sh stock_hourly_pulse.yml market_hours"
+            echo "*/10 * * * * $HOME/bin/dispatch_gh_workflow.sh visitor_activity_watch.yml always"
+          ) | crontab -
+
+          echo "=== Installed crontab ==="
+          crontab -l | grep "dispatch_gh_workflow.sh"
+
+          if [ "$RUN_TEST" = "true" ]; then
+            echo ""
+            echo "=== Sending test dispatch (stock_hourly_pulse.yml) ==="
+            "$HOME/bin/dispatch_gh_workflow.sh" stock_hourly_pulse.yml force_pulse
+            tail -n 3 "$HOME/logs/gh_dispatch.log"
+          fi
