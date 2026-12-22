@@ -21,7 +21,7 @@ concurrency:
 jobs:
   hourly-pulse:
     runs-on: self-hosted
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Generate Hourly AI Pulse & Silent Push
-        timeout-minutes: 5
+        timeout-minutes: 7
         env:
           PYTHONUNBUFFERED: "1"
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

@@ -1049,13 +1049,16 @@ def call_gemini_json_with_meta(
     allow_fallback: bool = True,
     client_override=None,
     sleep_fn=time.sleep,
+    primary_max_attempts: int = 5,
+    primary_backoffs: list = None,
+    request_timeout_ms: int = 120_000,
 ) -> tuple:
     if client_override is not None:
         client = client_override
     else:
         _require_live_env(need_gemini=True, need_supabase=False)
         try:
-            client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=120_000))
+            client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=request_timeout_ms))
         except Exception:
             client = genai.Client(api_key=GEMINI_API_KEY)
 
@@ -1069,9 +1072,9 @@ def call_gemini_json_with_meta(
     last_err = None
     for idx, model_name in enumerate(candidates):
         if idx == 0:
-            # 1순위(Gemini 4 Hydrogen) 고정 + 일시적 제한(429 등) 시 지수 백오프 재시도 4회 (총 5회)
-            max_attempts = 5
-            base_backoffs = [4, 8, 16, 32]
+            # 1순위(Gemini 4 Hydrogen) 고정 + 일시적 제한(429 등) 시 지수 백오프 재시도 (호출부 오버라이드 가능)
+            max_attempts = max(1, int(primary_max_attempts))
+            base_backoffs = list(primary_backoffs) if primary_backoffs is not None else [4, 8, 16, 32]
         else:
             max_attempts = 1 if model_name == "gemini-3.5-flash-lite" else 2
             base_backoffs = [5] if max_attempts == 2 else []
@@ -1128,12 +1131,18 @@ def call_gemini_json(
     response_schema: dict = None,
     section_name: str = "DEFAULT",
     max_output_tokens: int = 12288,
+    primary_max_attempts: int = 5,
+    primary_backoffs: list = None,
+    request_timeout_ms: int = 120_000,
 ) -> tuple:
     parsed, meta = call_gemini_json_with_meta(
         prompt=prompt,
         response_schema=response_schema,
         section_name=section_name,
         max_output_tokens=max_output_tokens,
+        primary_max_attempts=primary_max_attempts,
+        primary_backoffs=primary_backoffs,
+        request_timeout_ms=request_timeout_ms,
     )
     return parsed, meta["model"]
 
@@ -2894,7 +2903,15 @@ def run_stock_pulse():
 6. signal: BULL, BEAR, NEUTRAL 중 하나만 출력.
 """
 
-    res, used_model = call_gemini_json(prompt, response_schema=STOCK_PULSE_SCHEMA)
+    res, used_model = call_gemini_json(
+        prompt,
+        response_schema=STOCK_PULSE_SCHEMA,
+        section_name="STOCK_PULSE",
+        max_output_tokens=4096,
+        primary_max_attempts=2,
+        primary_backoffs=[3],
+        request_timeout_ms=45_000,
+    )
     market_flow = str(res.get("market_flow") or "").strip()
     holdings_impact = str(res.get("holdings_impact") or "").strip()
     next_checkpoint = str(res.get("next_checkpoint") or "").strip()
