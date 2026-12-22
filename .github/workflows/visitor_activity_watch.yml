@@ -1,9 +1,7 @@
 name: Visitor Activity Push Watcher
 
 on:
-  schedule:
-    # 10분마다 새 방명록 및 신규 가입 확인 (Oracle self-hosted runner)
-    - cron: "*/10 * * * *"
+  # Oracle Cloud VM crontab(dispatch_gh_workflow.sh)이 10분마다 workflow_dispatch로 정시 호출
   repository_dispatch:
     types: [visitor_activity]
   workflow_dispatch:
