@@ -469,7 +469,7 @@ if (hostEl) {
   const scene = new THREE.Scene();
   scene.background = null;
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.005, 35);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.012, 20);
   camera.position.copy(state.defaultCamPos);
 
   const renderer = new THREE.WebGLRenderer({
@@ -541,7 +541,7 @@ if (hostEl) {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     depthBuffer: true,
-    stencilBuffer: false,
+    stencilBuffer: true,
   });
 
   const compositeScene = new THREE.Scene();
@@ -1861,7 +1861,7 @@ if (hostEl) {
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         float viewDist = max(0.005, -mvPos.z);
         vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
-        mvPos.xyz -= Vdir * (0.0042 + viewDist * 0.0018);
+        mvPos.xyz -= Vdir * (0.0012 + viewDist * 0.00035);
         gl_Position = projectionMatrix * mvPos;
       }
     `;
@@ -1878,8 +1878,8 @@ if (hostEl) {
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 3.5,
-      polygonOffsetUnits: 4.0,
+      polygonOffsetFactor: 1.2,
+      polygonOffsetUnits: 2.0,
     });
 
     const occMatWire = new THREE.ShaderMaterial({
@@ -2033,23 +2033,23 @@ if (hostEl) {
           }
 
           vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
-          vec3 liftedPos = position + Nobj * 0.0009;
+          vec3 liftedPos = position + Nobj * 0.00035;
           vec3 Nraw = normalMatrix * Nobj;
           vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
           vec3 V = length(mvPosition.xyz) > 1e-4 ? normalize(-mvPosition.xyz) : vec3(0.0, 0.0, 1.0);
           float ndotv = dot(N, V);
 
-          // Grazing culling softened so curved chest/shoulder glyphs never flicker into voids
-          if (ndotv < -0.18) {
+          // 24-bit depth buffer allows tight clearance: blocks underlying muscle bleed-through with zero flicker
+          if (ndotv < -0.10) {
             gl_PointSize = 0.0;
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
 
-          float dist = max(0.008, -mvPosition.z);
-          float grazingComp = (1.0 - clamp(abs(ndotv), 0.0, 1.0)) * 0.0026;
-          float viewPull = min(0.0024 + dist * 0.0008 + grazingComp, max(0.0, dist - 0.012));
+          float dist = max(0.014, -mvPosition.z);
+          float grazingComp = (1.0 - clamp(abs(ndotv), 0.0, 1.0)) * 0.0007;
+          float viewPull = min(0.0009 + dist * 0.00025 + grazingComp, max(0.0, dist - 0.016));
           mvPosition.xyz += V * viewPull;
           gl_Position = projectionMatrix * mvPosition;
 
@@ -2187,7 +2187,7 @@ if (hostEl) {
         }
 
         void main() {
-          float edgeFade = smoothstep(-0.14, 0.18, vFacing);
+          float edgeFade = smoothstep(-0.08, 0.20, vFacing);
           if (edgeFade <= 0.0008) discard;
 
           float isIkedaNum = step(3.5, uScriptMode);
@@ -3365,11 +3365,11 @@ if (hostEl) {
     const endYOffset = endOffset.y;
     const endAzimuth = Math.atan2(endOffset.x, endOffset.z);
 
-    // 1번 안: 대흉근/쇄골 표면 초근접 활자 클로즈업에서 시작 -> 부드럽게 회전하며 상반신 기본 뷰로 줌아웃
-    const startTarget = new THREE.Vector3(center.x, box.min.y + h * 0.74, center.z + 0.06);
-    const startRadius = 0.24;
-    const startAzimuth = endAzimuth - Math.PI * 0.18;
-    const startYOffset = 0.02;
+    // 1번 안 강화: 대흉근 정면 초근접 활자 클로즈업(1.35초 체류) -> 느리고 우아하게 회전하며 상반신 기본 뷰로 줌아웃(3.2초)
+    const startTarget = new THREE.Vector3(center.x, box.min.y + h * 0.75, center.z + 0.11);
+    const startRadius = 0.135;
+    const startAzimuth = endAzimuth - Math.PI * 0.16;
+    const startYOffset = 0.01;
 
     controls.target.copy(startTarget);
     camera.position.set(
@@ -3380,9 +3380,9 @@ if (hostEl) {
     controls.update();
 
     state.introAnim = {
-      startTs: performance.now() + 120,
-      holdMs: 480,
-      duration: 1900,
+      startTs: performance.now() + 140,
+      holdMs: 1350,
+      duration: 3200,
       startRadius,
       endRadius,
       startAzimuth,
@@ -4467,7 +4467,7 @@ if (hostEl) {
     if (state.renderMode === "typo" && state.mergedPoints) {
       renderer.setRenderTarget(accumRT);
       renderer.setClearColor(0x000000, 0);
-      renderer.clear(true, true, false);
+      renderer.clear(true, true, true);
       renderer.render(pointsScene, camera);
       totalDrawCalls += renderer.info.render.calls;
 
@@ -4501,22 +4501,25 @@ if (hostEl) {
       if (elapsed >= 0) {
         const holdMs = ia.holdMs || 0;
         if (elapsed < holdMs) {
-          // 초근접 활자 상태에서 미세하게 가로지르며 텍스트 질감 각인
+          // 1.35초간 초근접 활자 위를 천천히 미끄러지며 텍스트 질감 각인
           const hT = elapsed / Math.max(1, holdMs);
-          const driftAz = ia.startAzimuth + 0.045 * hT;
+          const hEase = hT * hT * (3 - 2 * hT);
+          const driftAz = ia.startAzimuth + 0.09 * hEase;
+          const driftRadius = ia.startRadius + 0.02 * hEase;
           controls.target.copy(ia.startTarget);
           camera.position.set(
-            ia.startTarget.x + Math.sin(driftAz) * ia.startRadius,
+            ia.startTarget.x + Math.sin(driftAz) * driftRadius,
             ia.startTarget.y + ia.startYOffset,
-            ia.startTarget.z + Math.cos(driftAz) * ia.startRadius
+            ia.startTarget.z + Math.cos(driftAz) * driftRadius
           );
         } else {
           const rawT = Math.min(1, (elapsed - holdMs) / ia.duration);
           const ease = rawT < 0.5
             ? 4 * rawT * rawT * rawT
             : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
-          const zoomStartAz = ia.startAzimuth + 0.045;
-          const curRadius = ia.startRadius * Math.pow(ia.endRadius / ia.startRadius, ease);
+          const zoomStartAz = ia.startAzimuth + 0.09;
+          const zoomStartR = ia.startRadius + 0.02;
+          const curRadius = zoomStartR * Math.pow(ia.endRadius / zoomStartR, ease);
           const curAzimuth = zoomStartAz + (ia.endAzimuth - zoomStartAz) * ease;
           const curYOff = ia.startYOffset + (ia.endYOffset - ia.startYOffset) * ease;
           controls.target.lerpVectors(ia.startTarget, ia.endTarget, ease);
