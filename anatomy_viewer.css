@@ -1346,3 +1346,21 @@ body.av-body.av-invert .header-auth-btn {
   border-color: #d4d4d8;
   color: #111111;
 }
+
+/* PANEL ORDER: DETAIL FIRST, SEARCH FOOTER SECOND */
+.av-panel .av-picker {
+  border-bottom: none;
+  border-top: 1px solid #1d1d22;
+  padding: 12px 14px;
+  flex-shrink: 0;
+}
+
+.av-panel .av-chips[hidden],
+.av-panel .av-chips:empty {
+  display: none;
+  margin-top: 0;
+}
+
+.av-layout.av-invert .av-panel .av-picker {
+  border-top-color: #d4d4d8;
+}

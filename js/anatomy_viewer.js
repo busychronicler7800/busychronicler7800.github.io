@@ -4040,8 +4040,13 @@ if (hostEl) {
   function renderMeshChips(filterText = "") {
     if (!chipsEl) return;
     const q = (filterText || "").trim().toLowerCase();
+    if (!q) {
+      chipsEl.innerHTML = "";
+      chipsEl.hidden = true;
+      return;
+    }
+    chipsEl.hidden = false;
     const items = state.meshes.filter((mesh) => {
-      if (!q) return true;
       const rec = findMuscleRecord(mesh.name);
       return (
         mesh.name.toLowerCase().includes(q) ||
