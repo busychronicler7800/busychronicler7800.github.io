@@ -1861,7 +1861,7 @@ if (hostEl) {
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         float viewDist = max(0.005, -mvPos.z);
         vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
-        mvPos.xyz -= Vdir * (0.0014 + viewDist * 0.0003);
+        mvPos.xyz -= Vdir * (0.0042 + viewDist * 0.0018);
         gl_Position = projectionMatrix * mvPos;
       }
     `;
@@ -1878,8 +1878,8 @@ if (hostEl) {
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 1.5,
-      polygonOffsetUnits: 1.5,
+      polygonOffsetFactor: 3.5,
+      polygonOffsetUnits: 4.0,
     });
 
     const occMatWire = new THREE.ShaderMaterial({
@@ -2033,22 +2033,23 @@ if (hostEl) {
           }
 
           vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
-          vec3 liftedPos = position + Nobj * 0.00045;
+          vec3 liftedPos = position + Nobj * 0.0009;
           vec3 Nraw = normalMatrix * Nobj;
           vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
           vec3 V = length(mvPosition.xyz) > 1e-4 ? normalize(-mvPosition.xyz) : vec3(0.0, 0.0, 1.0);
           float ndotv = dot(N, V);
 
-          // Tightened grazing culling prevents thin finger back-face jitter while keeping silhouettes full
-          if (ndotv < -0.10) {
+          // Grazing culling softened so curved chest/shoulder glyphs never flicker into voids
+          if (ndotv < -0.18) {
             gl_PointSize = 0.0;
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
 
           float dist = max(0.008, -mvPosition.z);
-          float viewPull = min(0.0008 + dist * 0.0002, max(0.0, dist - 0.010));
+          float grazingComp = (1.0 - clamp(abs(ndotv), 0.0, 1.0)) * 0.0026;
+          float viewPull = min(0.0024 + dist * 0.0008 + grazingComp, max(0.0, dist - 0.012));
           mvPosition.xyz += V * viewPull;
           gl_Position = projectionMatrix * mvPosition;
 
@@ -2186,8 +2187,7 @@ if (hostEl) {
         }
 
         void main() {
-          float ef = smoothstep(-0.08, 0.24, vFacing);
-          float edgeFade = ef * ef;
+          float edgeFade = smoothstep(-0.14, 0.18, vFacing);
           if (edgeFade <= 0.0008) discard;
 
           float isIkedaNum = step(3.5, uScriptMode);
@@ -3351,6 +3351,13 @@ if (hostEl) {
     state.hasPlayedIntro = true;
     state.camAnim = null;
 
+    const box = computeModelBounds();
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    const h = Math.max(size.y, 1.5);
+
     const endTarget = state.defaultTarget.clone();
     const endPos = state.defaultCamPos.clone();
     const endOffset = endPos.clone().sub(endTarget);
@@ -3358,13 +3365,12 @@ if (hostEl) {
     const endYOffset = endOffset.y;
     const endAzimuth = Math.atan2(endOffset.x, endOffset.z);
 
-    const startRadius = endRadius * 2.15;
-    const startAzimuth = endAzimuth - Math.PI * 0.72;
-    const startYOffset = endYOffset + 0.30;
-    const startTarget = endTarget.clone();
-    startTarget.y -= 0.16;
+    // 1번 안: 대흉근/쇄골 표면 초근접 활자 클로즈업에서 시작 -> 부드럽게 회전하며 상반신 기본 뷰로 줌아웃
+    const startTarget = new THREE.Vector3(center.x, box.min.y + h * 0.74, center.z + 0.06);
+    const startRadius = 0.24;
+    const startAzimuth = endAzimuth - Math.PI * 0.18;
+    const startYOffset = 0.02;
 
-    // 1프레임 튐 방지를 위해 시작 포즈 즉시 세팅
     controls.target.copy(startTarget);
     camera.position.set(
       startTarget.x + Math.sin(startAzimuth) * startRadius,
@@ -3374,8 +3380,9 @@ if (hostEl) {
     controls.update();
 
     state.introAnim = {
-      startTs: performance.now() + 90,
-      duration: 1550,
+      startTs: performance.now() + 120,
+      holdMs: 480,
+      duration: 1900,
       startRadius,
       endRadius,
       startAzimuth,
@@ -4492,21 +4499,37 @@ if (hostEl) {
       const ia = state.introAnim;
       const elapsed = performance.now() - ia.startTs;
       if (elapsed >= 0) {
-        const rawT = Math.min(1, elapsed / ia.duration);
-        const ease = 1 - Math.pow(1 - rawT, 3.5);
-        const curRadius = ia.startRadius + (ia.endRadius - ia.startRadius) * ease;
-        const curAzimuth = ia.startAzimuth + (ia.endAzimuth - ia.startAzimuth) * ease;
-        const curYOff = ia.startYOffset + (ia.endYOffset - ia.startYOffset) * ease;
-        controls.target.lerpVectors(ia.startTarget, ia.endTarget, ease);
-        camera.position.set(
-          controls.target.x + Math.sin(curAzimuth) * curRadius,
-          controls.target.y + curYOff,
-          controls.target.z + Math.cos(curAzimuth) * curRadius
-        );
-        if (rawT >= 1) {
-          camera.position.copy(state.defaultCamPos);
-          controls.target.copy(state.defaultTarget);
-          state.introAnim = null;
+        const holdMs = ia.holdMs || 0;
+        if (elapsed < holdMs) {
+          // 초근접 활자 상태에서 미세하게 가로지르며 텍스트 질감 각인
+          const hT = elapsed / Math.max(1, holdMs);
+          const driftAz = ia.startAzimuth + 0.045 * hT;
+          controls.target.copy(ia.startTarget);
+          camera.position.set(
+            ia.startTarget.x + Math.sin(driftAz) * ia.startRadius,
+            ia.startTarget.y + ia.startYOffset,
+            ia.startTarget.z + Math.cos(driftAz) * ia.startRadius
+          );
+        } else {
+          const rawT = Math.min(1, (elapsed - holdMs) / ia.duration);
+          const ease = rawT < 0.5
+            ? 4 * rawT * rawT * rawT
+            : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+          const zoomStartAz = ia.startAzimuth + 0.045;
+          const curRadius = ia.startRadius * Math.pow(ia.endRadius / ia.startRadius, ease);
+          const curAzimuth = zoomStartAz + (ia.endAzimuth - zoomStartAz) * ease;
+          const curYOff = ia.startYOffset + (ia.endYOffset - ia.startYOffset) * ease;
+          controls.target.lerpVectors(ia.startTarget, ia.endTarget, ease);
+          camera.position.set(
+            controls.target.x + Math.sin(curAzimuth) * curRadius,
+            controls.target.y + curYOff,
+            controls.target.z + Math.cos(curAzimuth) * curRadius
+          );
+          if (rawT >= 1) {
+            camera.position.copy(state.defaultCamPos);
+            controls.target.copy(state.defaultTarget);
+            state.introAnim = null;
+          }
         }
       }
     } else if (state.camAnim) {
