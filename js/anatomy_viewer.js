@@ -259,8 +259,10 @@ const state = {
   activeWorker: null,
   activeWorkerJobId: 0,
   camAnim: null,
-  defaultCamPos: new THREE.Vector3(0, 1.35, 3.2),
-  defaultTarget: new THREE.Vector3(0, 1.05, 0),
+  introAnim: null,
+  hasPlayedIntro: false,
+  defaultCamPos: new THREE.Vector3(0, 1.26, 1.70),
+  defaultTarget: new THREE.Vector3(0, 1.21, 0),
 };
 
 const fallbackWhiteTex = (() => {
@@ -282,6 +284,142 @@ if (hostEl) {
 
   const layoutEl = hostEl.closest(".av-layout");
   const modelStatusEl = document.getElementById("av-model-status");
+
+  // --- MONOCHROME BOOT LOADING GRAPH OVERLAY ---
+  const LOADER_BAR_COUNT = 24;
+  const LOADER_BAR_PROFILE = Array.from({ length: LOADER_BAR_COUNT }, (_, i) => {
+    const t = i / (LOADER_BAR_COUNT - 1);
+    const wave = 0.32 + 0.56 * Math.sin(t * Math.PI * 0.85 + 0.25) + 0.12 * Math.sin(i * 1.9);
+    return Math.max(0.22, Math.min(1.0, wave));
+  });
+
+  let bootLoaderEl = null;
+  let loaderPctEl = null;
+  let loaderFillEl = null;
+  let loaderStageEl = null;
+  let loaderBarEls = [];
+  let loaderStepEls = [];
+  const bootLoaderState = {
+    targetPct: 6,
+    displayPct: 0,
+    done: false,
+    rafId: 0,
+    pendingFinish: false,
+  };
+
+  function ensureBootLoader() {
+    if (bootLoaderEl) return bootLoaderEl;
+    const stageShell = hostEl.parentElement;
+    if (!stageShell) return null;
+    hostEl.classList.add("av-canvas-booting");
+    const el = document.createElement("div");
+    el.id = "av-boot-loader";
+    el.className = "av-boot-loader";
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    el.innerHTML = `
+      <div class="av-loader-card">
+        <div class="av-loader-head">
+          <span class="av-loader-title">LOADING 3D SCULPTURE // 모델 로딩</span>
+          <span class="av-loader-pct" id="av-loader-pct">000%</span>
+        </div>
+        <div class="av-loader-graph" id="av-loader-graph" aria-hidden="true">
+          ${Array.from({ length: LOADER_BAR_COUNT }, () => '<span class="av-loader-bar"></span>').join("")}
+        </div>
+        <div class="av-loader-track"><div class="av-loader-fill" id="av-loader-fill"></div></div>
+        <div class="av-loader-steps" id="av-loader-steps">
+          <span data-step="0" class="is-active">01 CACHE</span>
+          <span data-step="1">02 FETCH</span>
+          <span data-step="2">03 BUILD</span>
+          <span data-step="3">04 MOUNT</span>
+        </div>
+        <div class="av-loader-foot">
+          <span id="av-loader-stage">초기화 중 · INITIALIZING</span>
+          <span>&lt;anatomical boy&gt;</span>
+        </div>
+      </div>
+    `;
+    stageShell.appendChild(el);
+    bootLoaderEl = el;
+    loaderPctEl = el.querySelector("#av-loader-pct");
+    loaderFillEl = el.querySelector("#av-loader-fill");
+    loaderStageEl = el.querySelector("#av-loader-stage");
+    loaderBarEls = Array.from(el.querySelectorAll(".av-loader-bar"));
+    loaderStepEls = Array.from(el.querySelectorAll("#av-loader-steps span"));
+    tickBootLoader();
+    return el;
+  }
+
+  function renderBootLoaderVisual(pct) {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const rounded = Math.round(clamped);
+    if (loaderPctEl) loaderPctEl.textContent = `${String(rounded).padStart(3, "0")}%`;
+    if (loaderFillEl) loaderFillEl.style.width = `${clamped.toFixed(1)}%`;
+    const activeBars = Math.round((clamped / 100) * LOADER_BAR_COUNT);
+    for (let i = 0; i < loaderBarEls.length; i++) {
+      const bar = loaderBarEls[i];
+      const filled = i < activeBars;
+      const isHead = i === activeBars && rounded < 100;
+      bar.classList.toggle("is-filled", filled);
+      bar.classList.toggle("is-head", isHead);
+      const scale = filled ? LOADER_BAR_PROFILE[i] : isHead ? LOADER_BAR_PROFILE[i] * 0.55 : 0.16;
+      bar.style.transform = `scaleY(${scale.toFixed(3)})`;
+    }
+    const stepIdx = clamped >= 95 ? 3 : clamped >= 74 ? 2 : clamped >= 22 ? 1 : 0;
+    for (let i = 0; i < loaderStepEls.length; i++) {
+      loaderStepEls[i].classList.toggle("is-active", i <= stepIdx);
+    }
+  }
+
+  function tickBootLoader() {
+    if (bootLoaderState.done) return;
+    const diff = bootLoaderState.targetPct - bootLoaderState.displayPct;
+    const speed = bootLoaderState.pendingFinish ? 0.24 : 0.14;
+    if (Math.abs(diff) < 0.35) {
+      bootLoaderState.displayPct = bootLoaderState.targetPct;
+    } else {
+      bootLoaderState.displayPct += diff * speed;
+    }
+    renderBootLoaderVisual(bootLoaderState.displayPct);
+
+    if (bootLoaderState.pendingFinish && bootLoaderState.displayPct >= 99.4) {
+      bootLoaderState.displayPct = 100;
+      renderBootLoaderVisual(100);
+      bootLoaderState.done = true;
+      if (bootLoaderEl) bootLoaderEl.classList.add("is-done");
+      hostEl.classList.remove("av-canvas-booting");
+      return;
+    }
+    bootLoaderState.rafId = requestAnimationFrame(tickBootLoader);
+  }
+
+  function setBootProgress(pct, stageText) {
+    if (bootLoaderState.done) return;
+    ensureBootLoader();
+    if (typeof pct === "number" && pct > bootLoaderState.targetPct) {
+      bootLoaderState.targetPct = Math.min(99, pct);
+    }
+    if (stageText && loaderStageEl) {
+      loaderStageEl.textContent = stageText;
+    }
+  }
+
+  function finishBootLoader() {
+    if (bootLoaderState.done) return;
+    ensureBootLoader();
+    bootLoaderState.targetPct = 100;
+    bootLoaderState.pendingFinish = true;
+    if (loaderStageEl) loaderStageEl.textContent = "렌더 준비 완료 · READY";
+  }
+
+  function hideBootLoaderImmediate() {
+    bootLoaderState.done = true;
+    if (bootLoaderState.rafId) cancelAnimationFrame(bootLoaderState.rafId);
+    if (bootLoaderEl) bootLoaderEl.classList.add("is-done");
+    hostEl.classList.remove("av-canvas-booting");
+  }
+
+  ensureBootLoader();
   const dbStatusEl = document.getElementById("av-db-status");
   const meshCounterEl = document.getElementById("av-mesh-counter");
   const toneBadgeEl = document.getElementById("av-tone-badge");
@@ -361,6 +499,7 @@ if (hostEl) {
 
   controls.addEventListener("start", () => {
     state.camAnim = null;
+    state.introAnim = null;
   });
 
   const gridHelper = new THREE.GridHelper(3.8, 16, 0x15151a, 0x0b0b0e);
@@ -2202,17 +2341,13 @@ if (hostEl) {
 
     resizeRenderer();
     if (!preserveCamera) {
-      if (modelRoot.children.length > 0) {
-        fitCameraToModel(false);
-      } else if (bundle.defaultCamPos && bundle.defaultTarget) {
-        state.defaultCamPos.fromArray(bundle.defaultCamPos);
-        state.defaultTarget.fromArray(bundle.defaultTarget);
-        camera.position.copy(state.defaultCamPos);
-        controls.target.copy(state.defaultTarget);
-        controls.update();
-      }
+      fitCameraToModel(false);
     }
     applyVisualState();
+    if (!state.hasPlayedIntro) {
+      triggerIntroOrbit();
+      finishBootLoader();
+    }
   }
 
   function buildFullBundleSync(meshes, totalTris, totalPoints, atlas, mobile) {
@@ -3159,15 +3294,45 @@ if (hostEl) {
     return true;
   }
 
+  function computeModelBounds() {
+    const box = new THREE.Box3();
+    if (modelRoot.children.length > 0) {
+      box.setFromObject(modelRoot);
+    }
+    if (box.isEmpty() && state.meshes.length > 0) {
+      for (let i = 0; i < state.meshes.length; i++) {
+        const cb = state.meshes[i].userData && state.meshes[i].userData.cachedBox;
+        if (cb && !cb.isEmpty()) box.union(cb);
+      }
+    }
+    if (box.isEmpty()) {
+      box.set(new THREE.Vector3(-0.31, 0, -0.18), new THREE.Vector3(0.31, 1.8, 0.18));
+    }
+    return box;
+  }
+
   function fitCameraToModel(smooth = false) {
-    const box = new THREE.Box3().setFromObject(modelRoot);
+    const box = computeModelBounds();
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
     box.getCenter(center);
     box.getSize(size);
-    const maxDim = Math.max(size.x, size.y, size.z, 1.5);
-    state.defaultTarget.set(center.x, center.y - maxDim * 0.02, center.z);
-    state.defaultCamPos.set(center.x, center.y + maxDim * 0.06, center.z + maxDim * 2.25);
+    const h = Math.max(size.y, 1.5);
+    const w = Math.max(size.x, 0.55);
+
+    // 머리 꼭대기(1.00H, 상단 HUD 여백 포함) ~ 허벅지 중간(~0.33H)이 한 화면에 들어오도록 프레이밍
+    const targetY = box.min.y + h * 0.67;
+    const desiredVisibleH = h * 0.72;
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad((camera.fov || 42) * 0.5));
+    const aspect = Math.max(camera.aspect || (hostEl.clientWidth / Math.max(1, hostEl.clientHeight)) || 1, 0.45);
+    const distV = (desiredVisibleH * 0.5) / tanHalfFov;
+    const distH = (w * 1.25 * 0.5) / (tanHalfFov * aspect);
+    const dist = Math.max(distV, distH);
+
+    state.defaultTarget.set(center.x, targetY, center.z);
+    state.defaultCamPos.set(center.x, targetY + h * 0.03, center.z + dist);
+    state.introAnim = null;
+
     if (smooth) {
       state.camAnim = {
         pos: state.defaultCamPos.clone(),
@@ -3179,6 +3344,47 @@ if (hostEl) {
       controls.target.copy(state.defaultTarget);
       controls.update();
     }
+  }
+
+  function triggerIntroOrbit() {
+    if (state.hasPlayedIntro) return;
+    state.hasPlayedIntro = true;
+    state.camAnim = null;
+
+    const endTarget = state.defaultTarget.clone();
+    const endPos = state.defaultCamPos.clone();
+    const endOffset = endPos.clone().sub(endTarget);
+    const endRadius = Math.hypot(endOffset.x, endOffset.z) || 1.7;
+    const endYOffset = endOffset.y;
+    const endAzimuth = Math.atan2(endOffset.x, endOffset.z);
+
+    const startRadius = endRadius * 2.15;
+    const startAzimuth = endAzimuth - Math.PI * 0.72;
+    const startYOffset = endYOffset + 0.30;
+    const startTarget = endTarget.clone();
+    startTarget.y -= 0.16;
+
+    // 1프레임 튐 방지를 위해 시작 포즈 즉시 세팅
+    controls.target.copy(startTarget);
+    camera.position.set(
+      startTarget.x + Math.sin(startAzimuth) * startRadius,
+      startTarget.y + startYOffset,
+      startTarget.z + Math.cos(startAzimuth) * startRadius
+    );
+    controls.update();
+
+    state.introAnim = {
+      startTs: performance.now() + 90,
+      duration: 1550,
+      startRadius,
+      endRadius,
+      startAzimuth,
+      endAzimuth,
+      startYOffset,
+      endYOffset,
+      startTarget,
+      endTarget,
+    };
   }
 
   function focusCameraOnMesh(mesh) {
@@ -3209,6 +3415,7 @@ if (hostEl) {
   }
 
   function showLockOverlay(title, desc, showSignIn = true) {
+    hideBootLoaderImmediate();
     if (!lockOverlayEl) {
       registerLoadedObject(buildDummyAnatomyRig(), "MODEL: DUMMY RIG", false);
       return;
@@ -3492,12 +3699,26 @@ if (hostEl) {
   function loadGlbFromUrl(url, statusLabel, allowLocalFallback = true) {
     hideLockOverlay();
     if (modelStatusEl && !state.mountedFromCache) modelStatusEl.textContent = "LOADING 3D...";
+    setBootProgress(26, "모델 다운로드 중 · FETCHING GLB");
     gltfLoader.load(
       url,
       (gltf) => {
+        setBootProgress(86, "포인트클라우드 생성 중 · BUILDING SCULPTURE");
         finalizeLoadedScene(gltf.scene, statusLabel, true);
       },
-      undefined,
+      (xhr) => {
+        if (!xhr || state.mountedFromCache) return;
+        if (xhr.lengthComputable && xhr.total > 0) {
+          const ratio = Math.min(1, xhr.loaded / xhr.total);
+          const mbDone = (xhr.loaded / (1024 * 1024)).toFixed(1);
+          const mbTot = (xhr.total / (1024 * 1024)).toFixed(1);
+          setBootProgress(26 + ratio * 54, `모델 다운로드 중 · ${mbDone} / ${mbTot} MB`);
+        } else if (xhr.loaded > 0) {
+          const mbDone = (xhr.loaded / (1024 * 1024)).toFixed(1);
+          const approx = 26 + Math.min(50, (xhr.loaded / (8 * 1024 * 1024)) * 50);
+          setBootProgress(approx, `모델 다운로드 중 · ${mbDone} MB`);
+        }
+      },
       (err) => {
         console.warn("[ANATOMY 3D] GLB load failed:", err);
         if (allowLocalFallback && IS_LOCAL_HOST) {
@@ -3550,8 +3771,10 @@ if (hostEl) {
       : null;
 
     if (state.activeCacheKey && !forceReload) {
+      setBootProgress(12, "캐시 확인 중 · CHECKING CACHE");
       idbGetBundle(state.activeCacheKey).then((cached) => {
         if (cached && state.loadedSourceKey === sourceKey) {
+          setBootProgress(88, "캐시 마운트 중 · MOUNTING CACHE");
           tryMountCachedBundle(cached);
         }
       });
@@ -3566,6 +3789,7 @@ if (hostEl) {
       try {
         if (modelStatusEl && !state.mountedFromCache) {
           modelStatusEl.textContent = "CONNECTING 3D ASSET...";
+          setBootProgress(20, "3D 에셋 연결 중 · SIGNING URL");
         }
         const { data, error } = await sb.storage
           .from(STORAGE_BUCKET)
@@ -4254,7 +4478,28 @@ if (hostEl) {
     const parentSec = hostEl.closest(".section");
     if (parentSec && !parentSec.classList.contains("active")) return;
 
-    if (state.camAnim) {
+    if (state.introAnim) {
+      const ia = state.introAnim;
+      const elapsed = performance.now() - ia.startTs;
+      if (elapsed >= 0) {
+        const rawT = Math.min(1, elapsed / ia.duration);
+        const ease = 1 - Math.pow(1 - rawT, 3.5);
+        const curRadius = ia.startRadius + (ia.endRadius - ia.startRadius) * ease;
+        const curAzimuth = ia.startAzimuth + (ia.endAzimuth - ia.startAzimuth) * ease;
+        const curYOff = ia.startYOffset + (ia.endYOffset - ia.startYOffset) * ease;
+        controls.target.lerpVectors(ia.startTarget, ia.endTarget, ease);
+        camera.position.set(
+          controls.target.x + Math.sin(curAzimuth) * curRadius,
+          controls.target.y + curYOff,
+          controls.target.z + Math.cos(curAzimuth) * curRadius
+        );
+        if (rawT >= 1) {
+          camera.position.copy(state.defaultCamPos);
+          controls.target.copy(state.defaultTarget);
+          state.introAnim = null;
+        }
+      }
+    } else if (state.camAnim) {
       camera.position.lerp(state.camAnim.pos, 0.14);
       controls.target.lerp(state.camAnim.target, 0.14);
       if (
