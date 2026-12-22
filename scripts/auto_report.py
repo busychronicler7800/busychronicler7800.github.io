@@ -2772,10 +2772,19 @@ def run_stock_pulse():
         except Exception:
             pass
 
-    fx_q = fetch_quote("KRW=X")
-    nasdaq_q = fetch_quote("^IXIC")
-    sp500_q = fetch_quote("^GSPC")
-    kospi_q = fetch_quote("^KS11")
+    print(f"[INFO] stock_pulse start: {today_str} {hm_str} KST, snaps={len(snaps)}, need_fallback={need_fallback}")
+
+    def _safe_fetch_quote(sym, **kw):
+        try:
+            return fetch_quote(sym, **kw) or {}
+        except Exception as _fq_err:
+            print(f"[WARN] fetch_quote failed for {sym}: {_fq_err}")
+            return {}
+
+    fx_q = _safe_fetch_quote("KRW=X")
+    nasdaq_q = _safe_fetch_quote("^IXIC")
+    sp500_q = _safe_fetch_quote("^GSPC")
+    kospi_q = _safe_fetch_quote("^KS11")
     usdkrw = float(fx_q["price"]) if fx_q.get("price") else float((latest or {}).get("usdkrw") or 1400.0)
 
     if need_fallback:
@@ -2787,7 +2796,7 @@ def run_stock_pulse():
             if qty <= 0:
                 continue
             is_us = row.get("account_type") == "US" or row.get("currency") == "USD"
-            q = fetch_quote(row["ticker"], prepost=is_us)
+            q = _safe_fetch_quote(row["ticker"], prepost=is_us)
             buy_krw = int(round(float(row.get("total_buy_krw") or 0)))
             if q.get("price"):
                 unit_krw = int(round(float(q["price"]) * (usdkrw if is_us else 1.0)))

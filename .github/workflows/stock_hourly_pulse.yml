@@ -2,10 +2,10 @@ name: Stock Hourly Live Pulse (KR + US)
 
 on:
   schedule:
-    # 평일 한국장 09:00~15:00 KST (UTC 00:00~06:00 Mon-Fri)
-    - cron: "0 0-6 * * 1-5"
-    # 평일 미국장 23:00~익일 06:00 KST (UTC 14:00~21:00 Mon-Fri)
-    - cron: "0 14-21 * * 1-5"
+    # 평일 한국장 09:17~15:17 KST (UTC 00:17~06:17 Mon-Fri, 정각 :00 혼잡 회피)
+    - cron: "17 0-6 * * 1-5"
+    # 평일 미국장 22:23~익일 06:23 KST (UTC 13:23~21:23 Mon-Fri, EST/EDT·프리마켓 포괄, 정각 회피)
+    - cron: "23 13-21 * * 1-5"
   workflow_dispatch:
     inputs:
       force:
@@ -16,16 +16,25 @@ on:
 
 concurrency:
   group: stock-hourly-pulse
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   hourly-pulse:
     runs-on: self-hosted
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Log trigger context
+        run: |
+          echo "event=${{ github.event_name }}"
+          echo "schedule=${{ github.event.schedule }}"
+          echo "utc_now=$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "kst_now=$(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M:%S KST')"
+
       - name: Collect Kiwoom intraday snapshot
+        timeout-minutes: 3
         continue-on-error: true
         env:
           KIWOOM_ISA_APP_KEY: ${{ secrets.KIWOOM_ISA_APP_KEY }}
@@ -34,14 +43,16 @@ jobs:
           KIWOOM_US_SECRET_KEY: ${{ secrets.KIWOOM_US_SECRET_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          INPUT_FORCE: ${{ inputs.force }}
         run: |
           FORCE_FLAG=""
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$INPUT_FORCE" = "true" ]; then
             FORCE_FLAG="--force"
           fi
           python3 scripts/sync_kiwoom.py --intraday $FORCE_FLAG
 
       - name: Ensure persistent Python venv on Oracle runner
+        timeout-minutes: 3
         run: |
           VENV_DIR="$HOME/.venvs/bc_report"
           if [ ! -f "$VENV_DIR/bin/python" ]; then
@@ -51,7 +62,9 @@ jobs:
           fi
 
       - name: Generate Hourly AI Pulse & Silent Push
+        timeout-minutes: 5
         env:
+          PYTHONUNBUFFERED: "1"
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
