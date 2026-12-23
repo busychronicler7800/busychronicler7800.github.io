@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { createAnatomyAudioEngine } from "./anatomy_audio.js?v=1";
 
 // =========================================================
 // CONFIG & STORAGE CONSTANTS
@@ -242,6 +243,7 @@ const state = {
   colorEnabled: false,   // false (default strict monochrome) | true
   invertMode: false,     // false (DARK #000000) | true (LIGHT #F6F6F6)
   flowEnabled: false,    // false | true (Ryoji Ikeda GPU micro-text flow)
+  audioEnabled: false,   // false | true (Ryoji Ikeda Web Audio procedural synth)
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
   atlasInfo: null,       // { tex, gridSize, charMap, digitBase, chars }
   phraseData: null,      // Uint8Array(64 * 256 * 4)
@@ -453,6 +455,26 @@ if (hostEl) {
   const btnColor = document.getElementById("btn-av-color");
   const btnInvert = document.getElementById("btn-av-invert");
   const btnFlow = document.getElementById("btn-av-flow");
+  const btnAudio = document.getElementById("btn-av-audio");
+  const audioEngine = createAnatomyAudioEngine();
+  let prevCamAzimuth = null;
+  let prevCamPolar = null;
+  let prevAudioFrameTs = performance.now();
+
+  function getMeshAudioSpatial(mesh) {
+    if (!mesh) return { normY: 0.5, pan: 0, pointCount: 8000 };
+    let box = new THREE.Box3().setFromObject(mesh);
+    if (box.isEmpty() && mesh.userData && mesh.userData.cachedBox && !mesh.userData.cachedBox.isEmpty()) {
+      box = mesh.userData.cachedBox;
+    }
+    const c = new THREE.Vector3(0, 0.9, 0);
+    if (!box.isEmpty()) box.getCenter(c);
+    const normY = Math.max(0, Math.min(1, c.y / 1.8));
+    const ndc = c.clone().project(camera);
+    const pan = Math.max(-0.85, Math.min(0.85, Number.isFinite(ndc.x) ? ndc.x : 0));
+    const pointCount = (mesh.userData && mesh.userData.pointCount) || 8000;
+    return { normY, pan, pointCount };
+  }
   const btnIsolate = document.getElementById("btn-av-isolate");
   const btnHide = document.getElementById("btn-av-hide");
   const btnReset = document.getElementById("btn-av-reset");
@@ -3938,6 +3960,11 @@ if (hostEl) {
       btnFlow.classList.toggle("active", state.flowEnabled);
       btnFlow.textContent = state.flowEnabled ? "FLOW : ON" : "FLOW";
     }
+    if (btnAudio) {
+      btnAudio.classList.toggle("active", state.audioEnabled);
+      btnAudio.setAttribute("aria-pressed", state.audioEnabled ? "true" : "false");
+      btnAudio.textContent = state.audioEnabled ? "AUDIO : ON" : "AUDIO";
+    }
     if (toneBadgeEl) {
       const modeDesc = isTypo ? `TYPO (${SCRIPT_LABEL_MAP[state.scriptMode] || "ENG"})` : "MESH";
       toneBadgeEl.textContent = `${modeDesc} · ${isColor ? "COLOR" : "MONO"}${isInvert ? " · LIGHT" : ""}${state.flowEnabled ? " · FLOW" : ""}`;
@@ -3987,7 +4014,14 @@ if (hostEl) {
   }
 
   function selectMesh(mesh, { focus = true, scrollMobile = false } = {}) {
+    const prevSelected = state.selectedMesh;
     state.selectedMesh = mesh || null;
+    if (mesh && mesh !== prevSelected) {
+      const sp = getMeshAudioSpatial(mesh);
+      audioEngine.triggerSelect(sp.normY, sp.pan, sp.pointCount);
+    } else if (!mesh && prevSelected) {
+      audioEngine.triggerDeselect();
+    }
     if (!mesh) {
       state.isIsolated = false;
     } else if (state.hiddenMeshes.has(mesh.name)) {
@@ -4264,6 +4298,10 @@ if (hostEl) {
     if (hit !== state.hoveredMesh) {
       state.hoveredMesh = hit;
       renderer.domElement.style.cursor = hit ? "pointer" : "grab";
+      if (hit) {
+        const sp = getMeshAudioSpatial(hit);
+        audioEngine.triggerHover(sp.normY, sp.pan);
+      }
       applyVisualState();
     }
   });
@@ -4331,12 +4369,14 @@ if (hostEl) {
   if (btnModeTypo) {
     btnModeTypo.addEventListener("click", () => {
       state.renderMode = "typo";
+      audioEngine.triggerSwitch("typo");
       applyVisualState();
     });
   }
   if (btnModeMesh) {
     btnModeMesh.addEventListener("click", () => {
       state.renderMode = "mesh";
+      audioEngine.triggerSwitch("mesh");
       applyVisualState();
     });
   }
@@ -4354,19 +4394,33 @@ if (hostEl) {
   if (btnColor) {
     btnColor.addEventListener("click", () => {
       state.colorEnabled = !state.colorEnabled;
+      audioEngine.triggerSwitch("color");
       applyVisualState();
     });
   }
   if (btnInvert) {
     btnInvert.addEventListener("click", () => {
       state.invertMode = !state.invertMode;
+      audioEngine.triggerSwitch(state.invertMode ? "invert_on" : "invert_off");
       applyVisualState();
     });
   }
   if (btnFlow) {
     btnFlow.addEventListener("click", () => {
       state.flowEnabled = !state.flowEnabled;
+      audioEngine.triggerSwitch(state.flowEnabled ? "flow_on" : "flow_off");
       applyVisualState();
+    });
+  }
+  if (btnAudio) {
+    btnAudio.addEventListener("click", () => {
+      state.audioEnabled = audioEngine.setEnabled(!state.audioEnabled);
+      applyVisualState();
+    });
+  }
+  for (const sBtn of scriptButtons) {
+    sBtn.addEventListener("click", () => {
+      audioEngine.triggerSwitch(sBtn.dataset.script || "eng");
     });
   }
   if (btnIsolate) btnIsolate.addEventListener("click", toggleIsolate);
@@ -4498,7 +4552,11 @@ if (hostEl) {
   function animate() {
     requestAnimationFrame(animate);
     const parentSec = hostEl.closest(".section");
-    if (parentSec && !parentSec.classList.contains("active")) return;
+    if (parentSec && !parentSec.classList.contains("active")) {
+      audioEngine.setSectionVisible(false);
+      return;
+    }
+    audioEngine.setSectionVisible(true);
 
     if (state.introAnim) {
       const ia = state.introAnim;
@@ -4564,6 +4622,37 @@ if (hostEl) {
     }
 
     controls.update();
+
+    if (state.audioEnabled) {
+      const nowAud = performance.now();
+      const dtSec = Math.max(0.008, (nowAud - prevAudioFrameTs) * 0.001);
+      prevAudioFrameTs = nowAud;
+      const off = camera.position.clone().sub(controls.target);
+      const dist = off.length();
+      const az = Math.atan2(off.x, off.z);
+      const pol = Math.acos(Math.max(-1, Math.min(1, off.y / Math.max(0.001, dist))));
+      let angVel = 0;
+      if (prevCamAzimuth !== null && prevCamPolar !== null) {
+        let dAz = az - prevCamAzimuth;
+        if (dAz > Math.PI) dAz -= Math.PI * 2;
+        if (dAz < -Math.PI) dAz += Math.PI * 2;
+        const dPol = pol - prevCamPolar;
+        angVel = Math.hypot(dAz, dPol) / dtSec;
+      }
+      prevCamAzimuth = az;
+      prevCamPolar = pol;
+      const numTick = Math.floor(nowAud / 320) % 1000;
+      audioEngine.updateFrame({
+        dist,
+        angularVel: angVel,
+        flow: state.flowEnabled,
+        invert: state.invertMode,
+        scriptMode: state.scriptMode,
+        numTick,
+        isolated: state.isIsolated,
+        introActive: Boolean(state.introAnim),
+      });
+    }
 
     const totalDrawCalls = renderFrame();
 
