@@ -1364,3 +1364,107 @@ body.av-body.av-invert .header-auth-btn {
 .av-layout.av-invert .av-panel .av-picker {
   border-top-color: #d4d4d8;
 }
+
+/* STUDY 00: CORNER KNOT PROTOTYPE BUTTON & MODAL */
+.av-knot-study-btn {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 12;
+  padding: 4px 9px;
+  border: 1px solid #24242a;
+  background: rgba(0, 0, 0, 0.68);
+  color: #8c8c96;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.av-knot-study-btn:hover {
+  color: #ffffff;
+  border-color: #71717a;
+  background: rgba(0, 0, 0, 0.9);
+}
+
+.av-layout.av-invert .av-knot-study-btn {
+  background: rgba(246, 246, 246, 0.86);
+  border-color: #d4d4d8;
+  color: #52525b;
+}
+
+.av-layout.av-invert .av-knot-study-btn:hover {
+  color: #09090b;
+  border-color: #18181b;
+  background: #ffffff;
+}
+
+.knot-study-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.84);
+}
+
+.knot-study-modal.active {
+  display: flex;
+}
+
+.knot-study-dialog {
+  width: min(960px, 94vw);
+  height: min(680px, 84vh);
+  border: 1px solid #27272a;
+  background: #000000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.knot-study-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #1d1d22;
+  background: #050507;
+  flex-shrink: 0;
+}
+
+.knot-study-kicker {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.09em;
+  color: #a1a1aa;
+  text-transform: uppercase;
+}
+
+.knot-study-dialog .stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0 !important;
+  height: 100% !important;
+  border: none !important;
+  margin: 0 !important;
+}
+
+@media (max-width: 768px) {
+  .av-knot-study-btn {
+    top: 10px;
+    right: 10px;
+    font-size: 0.58rem;
+    padding: 3px 7px;
+  }
+  .knot-study-modal {
+    padding: 10px;
+  }
+  .knot-study-dialog {
+    width: 96vw;
+    height: 78dvh;
+  }
+}

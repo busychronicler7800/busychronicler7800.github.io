@@ -241,6 +241,30 @@ function ensureSculptureEngine() {
   return __sculptureInitPromise;
 }
 
+function openKnotStudyModal() {
+  const modal = document.getElementById("sec-anatomy");
+  if (!modal) return;
+  modal.classList.add("active");
+  ensureSculptureEngine()
+    .then(() => {
+      if (typeof resizeAnatomyViewport === "function") {
+        requestAnimationFrame(() => resizeAnatomyViewport());
+      }
+    })
+    .catch(err => console.warn("[SCULPTURE] Lazy load failed:", err));
+}
+
+function closeKnotStudyModal() {
+  const modal = document.getElementById("sec-anatomy");
+  if (modal) modal.classList.remove("active");
+}
+
+window.openKnotStudyModal = openKnotStudyModal;
+window.closeKnotStudyModal = closeKnotStudyModal;
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeKnotStudyModal();
+});
+
 function ensureChartJs() {
   if (typeof window.Chart !== "undefined") return Promise.resolve();
   return loadScriptOnce("https://cdn.jsdelivr.net/npm/chart.js");
@@ -271,12 +295,11 @@ function switchTab(tabName) {
     window.resizeAnatomy3dViewer();
   }
   if (tabName === "anatomy") {
-    ensureSculptureEngine()
-      .then(() => {
-        if (typeof resizeAnatomyViewport === "function") resizeAnatomyViewport();
-      })
-      .catch(err => console.warn("[SCULPTURE] Lazy load failed:", err));
+    tabName = "anatomy3d";
+    openKnotStudyModal();
+    return;
   }
+  closeKnotStudyModal();
   if (tabName === "archive") loadArchives();
   if (tabName === "bio") updateBioTelemetry();
   if (tabName === "guestbook") loadGuestbook();
@@ -2543,9 +2566,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   } else if (rawHash === "report-livepulse") {
     currentReportSubTab = "livepulse";
     switchTab("report");
-  } else if (rawHash === "sculpture") {
-    switchTab("anatomy");
-  } else if (["anatomy3d", "anatomy", "archive", "bio", "guestbook", "report", "footprints", "ledger"].includes(rawHash)) {
+  } else if (rawHash === "sculpture" || rawHash === "anatomy") {
+    switchTab("anatomy3d");
+    openKnotStudyModal();
+  } else if (["anatomy3d", "archive", "bio", "guestbook", "report", "footprints", "ledger"].includes(rawHash)) {
     switchTab(rawHash);
   }
 

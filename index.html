@@ -35,7 +35,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=3c" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=14" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=15" />
   <link rel="stylesheet" href="ledger.css?v=2" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
@@ -52,19 +52,18 @@
     <div class="brand" onclick="switchTab('anatomy3d')">BUSYCHRONICLER7800</div>
     <nav>
       <button class="nav-btn active" id="nav-anatomy3d" onclick="switchTab('anatomy3d')">01. ANATOMY</button>
-      <button class="nav-btn" id="nav-anatomy" onclick="switchTab('anatomy')">02. SCULPTURE</button>
-      <button class="nav-btn" id="nav-archive" onclick="switchTab('archive')">03. ARCHIVE</button>
-      <button class="nav-btn" id="nav-bio" onclick="switchTab('bio')">04. BIO</button>
-      <button class="nav-btn" id="nav-guestbook" onclick="switchTab('guestbook')">05. GUESTBOOK</button>
+      <button class="nav-btn" id="nav-archive" onclick="switchTab('archive')">02. ARCHIVE</button>
+      <button class="nav-btn" id="nav-bio" onclick="switchTab('bio')">03. BIO</button>
+      <button class="nav-btn" id="nav-guestbook" onclick="switchTab('guestbook')">04. GUESTBOOK</button>
       <button class="nav-btn" id="nav-footprints" onclick="switchTab('footprints')">
-        <span>06. FOOTPRINTS</span>
+        <span>05. FOOTPRINTS</span>
       </button>
       <span class="nav-divider admin-only" style="display:none;"></span>
       <button class="nav-btn admin-only" id="nav-report" style="display:none;" onclick="switchTab('report')">
-        <span>07. REPORT</span>
+        <span>06. REPORT</span>
         <span class="unread-dot" id="nav-report-dot" style="display:none;" title="확인하지 않은 리포트가 있습니다"></span>
       </button>
-      <button class="nav-btn admin-only" id="nav-ledger" style="display:none;" onclick="switchTab('ledger')">08. LEDGER</button>
+      <button class="nav-btn admin-only" id="nav-ledger" style="display:none;" onclick="switchTab('ledger')">07. LEDGER</button>
     </nav>
     <button type="button" class="header-status header-auth-btn" id="header-auth-status" onclick="openAuthModal()">SIGN IN</button>
   </header>
@@ -107,6 +106,14 @@
             <div class="av-hud-top" aria-hidden="true">
               <div class="av-telemetry" id="av-telemetry" hidden></div>
             </div>
+
+            <button
+              type="button"
+              class="av-knot-study-btn"
+              id="btn-av-knot-study"
+              onclick="openKnotStudyModal()"
+              title="초기 프로토타입: 토러스 매듭 ASCII 조형 예시"
+            >STUDY 00 · KNOT</button>
 
             <div class="av-hud">
               <div class="av-controls">
@@ -161,44 +168,28 @@
       </div>
     </section>
 
-    <!-- 02. SCULPTURE (PROCEDURAL ASCII) -->
-    <section id="sec-anatomy" class="section">
-      <div class="stage-wrap">
-        <div id="anatomy-stage"></div>
-        <div class="stage-meta-top" aria-hidden="true">
-          <span>INDEX 01 // PROCEDURAL ASCII SURFACE</span>
-          <span>SIHOO KANG · PT &amp; DIGITAL ARCHIVE</span>
+    <!-- STUDY 00: TORUS KNOT ASCII PROTOTYPE MODAL (OPENED FROM 01. ANATOMY CORNER) -->
+    <div id="sec-anatomy" class="knot-study-modal" role="dialog" aria-modal="true" aria-label="STUDY 00 매듭 조형 예시" onclick="if (event.target === this) closeKnotStudyModal()">
+      <div class="knot-study-dialog">
+        <div class="knot-study-head">
+          <span class="knot-study-kicker">STUDY 00 // PROCEDURAL ASCII TORUS KNOT · 초기 조형 예시</span>
+          <button type="button" class="btn-sm" onclick="closeKnotStudyModal()">CLOSE ✕</button>
         </div>
-        <div class="stage-telemetry" id="sculpture-telemetry" aria-hidden="true">ROT X:  0.0° Y:000.0° · Z:6.90 · PAN:+0.00,+0.02</div>
-        <div class="stage-hud">
-          <div class="stage-controls">
-            <button class="btn-outline active" id="btn-autorotate" onclick="toggleAutoRotate()">ROTATE : ON</button>
-            <button class="btn-outline" id="btn-flow" onclick="toggleFlow()">FLOW : OFF</button>
-            <button class="btn-outline" id="btn-invert" onclick="toggleInvertMode()">INVERT : OFF</button>
-            <button class="btn-outline" onclick="resetAnatomyView()">RESET VIEW</button>
-          </div>
-          <div class="stage-hint">DRAG / TOUCH : ROTATE · SHIFT+DRAG : PAN · SCROLL / PINCH : ZOOM</div>
-        </div>
-
-        <!-- ANATOMY DETAIL PANEL (PC SLIDE-IN / MOBILE BOTTOM SHEET) -->
-        <aside id="anatomy-panel" class="anatomy-panel" aria-label="해부학 근육 상세 정보" style="display:none !important;" aria-hidden="true">
-          <div class="ap-header">
-            <span class="ap-kicker">ANATOMY ARCHIVE // MUSCLE SPEC</span>
-            <div class="ap-head-actions">
-              <button type="button" class="btn-sm ap-mobile-expand" id="btn-ap-expand" onclick="toggleAnatomyMobileExpand()">확장 ▲</button>
-              <button type="button" class="btn-sm" onclick="closeAnatomyPanel()">CLOSE ✕</button>
+        <div class="stage-wrap">
+          <div id="anatomy-stage"></div>
+          <div class="stage-telemetry" id="sculpture-telemetry" aria-hidden="true">ROT X:  0.0° Y:000.0° · Z:6.90 · PAN:+0.00,+0.02</div>
+          <div class="stage-hud">
+            <div class="stage-controls">
+              <button class="btn-outline active" id="btn-autorotate" onclick="toggleAutoRotate()">ROTATE : ON</button>
+              <button class="btn-outline" id="btn-flow" onclick="toggleFlow()">FLOW : OFF</button>
+              <button class="btn-outline" id="btn-invert" onclick="toggleInvertMode()">INVERT : OFF</button>
+              <button class="btn-outline" onclick="resetAnatomyView()">RESET VIEW</button>
             </div>
+            <div class="stage-hint">DRAG / TOUCH : ROTATE · SHIFT+DRAG : PAN · SCROLL / PINCH : ZOOM</div>
           </div>
-          <div class="ap-picker">
-            <input type="text" id="ap-search" class="ap-search-input" placeholder="근육 검색 (예: 대흉근, Deltoid, 등세모근)..." oninput="filterAnatomyMuscles(this.value)" />
-            <div class="ap-chips" id="ap-chips"></div>
-          </div>
-          <div class="ap-body" id="ap-body-content">
-            <p style="font-size:0.8rem; color:#8d97a5;">LOADING ANATOMY DATA...</p>
-          </div>
-        </aside>
+        </div>
       </div>
-    </section>
+    </div>
 
     <!-- 02. ARCHIVE -->
     <section id="sec-archive" class="section">
@@ -513,7 +504,7 @@
     <!-- 05. REPORT HUB (ADMIN ONLY) -->
     <section id="sec-report" class="section">
       <div class="box">
-        <h2>05. COMMAND REPORT HUB (ADMIN ONLY)</h2>
+        <h2>06. COMMAND REPORT HUB (ADMIN ONLY)</h2>
 
         <div class="report-subnav">
           <button class="btn-outline active" id="subnav-stocks" onclick="switchReportSubTab('stocks')">
@@ -878,7 +869,7 @@
       <div class="box">
         <div class="fp-header-bar">
           <div class="fp-title-wrap">
-            <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">06. FOOTPRINTS — KOREA DOT MATRIX</h2>
+            <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">05. FOOTPRINTS — KOREA DOT MATRIX</h2>
             <span class="fp-visibility-badge" id="fp-visibility-badge">PUBLIC</span>
           </div>
           <div id="fp-admin-header-actions" class="fp-admin-header-actions" style="display:none;">
@@ -1113,7 +1104,7 @@
       <div class="lg-shell">
         <div class="lg-header">
           <div class="lg-header-left">
-            <h2 class="lg-title">08. SSALMUK LEDGER (EVENT &amp; YIELD)</h2>
+            <h2 class="lg-title">07. SSALMUK LEDGER (EVENT &amp; YIELD)</h2>
             <span class="lg-sync-meta" id="lg-sync-meta">UPDATED : —</span>
           </div>
           <div class="lg-header-actions">
@@ -1595,13 +1586,13 @@
     <span>MINIMAL MONOCHROME ARCHIVE</span>
   </footer>
 
-  <script src="js/app.js?v=2z"></script>
+  <script src="js/app.js?v=3a"></script>
   <script src="js/report.js?v=3a"></script>
   <script src="js/korea_dot_grid.js?v=4"></script>
   <script src="js/footprints.js?v=4a"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
   <script src="js/ledger.js?v=2"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=33"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=34"></script>
 </body>
 </html>
