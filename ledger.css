@@ -562,3 +562,119 @@
     max-width: 165px;
   }
 }
+
+/* 2-COLUMN MONOCHROME CHARTS SECTION */
+.lg-charts-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 14px;
+}
+
+.lg-chart-panel {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lg-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #1b1b1e;
+}
+
+.lg-chart-wrap {
+  position: relative;
+  height: 185px;
+  width: 100%;
+}
+
+.lg-ch-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.lg-ch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lg-ch-top {
+  display: flex;
+  justify-content: space-between;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.71rem;
+  color: #d4d4d8;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-ch-track {
+  width: 100%;
+  height: 6px;
+  background: #17171a;
+  overflow: hidden;
+}
+
+.lg-ch-fill {
+  height: 100%;
+  background: #ffffff;
+  transition: width 0.35s ease;
+}
+
+.lg-ch-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #1b1b1e;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.69rem;
+  color: #a1a1aa;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-ch-summary-bar strong {
+  color: var(--fg);
+}
+
+/* WIN & SETTLEMENT MODAL FORM */
+.lg-win-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.lg-win-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lg-win-field.full {
+  grid-column: 1 / -1;
+}
+
+.lg-win-field label {
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.66rem;
+  color: #8c8c96;
+  letter-spacing: 0.05em;
+}
+
+@media (max-width: 780px) {
+  .lg-charts-grid {
+    grid-template-columns: 1fr;
+  }
+  .lg-win-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

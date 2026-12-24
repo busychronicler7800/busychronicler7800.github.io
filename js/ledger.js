@@ -1,5 +1,5 @@
 // =========================================================
-// 08. LEDGER — MOBILE-FIRST MONOCHROME LEDGER & LIVE RUNNER
+// 07. LEDGER — MOBILE-FIRST MONOCHROME LEDGER, CHARTS & WIN MODAL
 // =========================================================
 (function () {
   "use strict";
@@ -22,7 +22,8 @@
     botHadActive: false,
     stopPending: false,
     quickFilter: "all", // all | today | applied | won | local_bot | pickle
-    eventLimit: 100
+    eventLimit: 100,
+    chart14d: null
   };
 
   function getSb() {
@@ -54,6 +55,12 @@
     return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
   }
 
+  function shiftDate(ymd, deltaDays) {
+    const d = new Date(ymd + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + deltaDays);
+    return d.toISOString().slice(0, 10);
+  }
+
   function fmt(n) {
     return Number(n || 0).toLocaleString("ko-KR");
   }
@@ -71,8 +78,30 @@
   }
 
   // =========================================================
-  // 1. DATA LOADING (ADMIN ONLY)
+  // 1. DATA LOADING (PAGINATED ALL ROWS, ADMIN ONLY)
   // =========================================================
+  async function fetchAllEvents(client) {
+    const PAGE_SIZE = 1000;
+    let all = [];
+    let offset = 0;
+
+    while (true) {
+      const { data, error } = await client
+        .from("ssalmuk_events")
+        .select("id,source,channel,title,host,org,prize,retail_price,list_price,realized_krw,settlement_status,won_at,win_note,event_url,form_url,deadline,status,applied_at,announce_date,created_at")
+        .order("applied_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
+        .range(offset, offset + PAGE_SIZE - 1);
+
+      if (error) throw error;
+      const rows = data || [];
+      all = all.concat(rows);
+      if (rows.length < PAGE_SIZE) break;
+      offset += PAGE_SIZE;
+    }
+    return all;
+  }
+
   async function loadLedgerDashboard(forceRefresh = false) {
     if (!isAdminUser()) return;
     if (state.loading) return;
@@ -94,32 +123,22 @@
     if (syncEl) syncEl.textContent = "SYNCING...";
 
     try {
-      const [ev, gf] = await Promise.all([
-        client
-          .from("ssalmuk_events")
-          .select("id,source,channel,title,host,org,prize,event_url,form_url,deadline,status,applied_at,announce_date,created_at")
-          .order("applied_at", { ascending: false, nullsFirst: false })
-          .order("id", { ascending: false })
-          .limit(3000),
-        client
-          .from("ssalmuk_gifticons")
-          .select("id,sold_price,settle_status")
-          .limit(500)
+      if (typeof ensureChartJs === "function") {
+        await ensureChartJs().catch(() => {});
+      }
+
+      const [eventsAll, gfRes] = await Promise.all([
+        fetchAllEvents(client),
+        client.from("ssalmuk_gifticons").select("id,retail_price,sold_price,settle_status").limit(1000)
       ]);
 
-      const errors = [];
-      if (ev.error) {
-        console.error("[LEDGER ssalmuk_events error]", ev.error);
-        errors.push(`ssalmuk_events: ${ev.error.code || ""} ${ev.error.message}`);
+      if (gfRes.error) {
+        console.error("[LEDGER ssalmuk_gifticons error]", gfRes.error);
+        showBanner(`ssalmuk_gifticons: ${gfRes.error.code || ""} ${gfRes.error.message}`);
       }
-      if (gf.error) {
-        console.error("[LEDGER ssalmuk_gifticons error]", gf.error);
-        errors.push(`ssalmuk_gifticons: ${gf.error.code || ""} ${gf.error.message}`);
-      }
-      if (errors.length) showBanner("[SUPABASE ERROR]\n" + errors.join("\n"));
 
-      state.events = ev.data || [];
-      state.gifticons = gf.data || [];
+      state.events = eventsAll;
+      state.gifticons = gfRes.data || [];
       state.loaded = true;
 
       if (syncEl) {
@@ -131,53 +150,211 @@
       await loadBotCommands();
     } catch (err) {
       console.error("[LEDGER load exception]", err);
-      showBanner("[NETWORK / FETCH ERROR] " + (err.message || String(err)));
+      showBanner("[LOAD ERROR] " + (err.message || String(err)));
       if (syncEl) syncEl.textContent = "SYNC FAILED";
     } finally {
       state.loading = false;
     }
   }
 
+  function computeMetrics() {
+    const today = todayKST();
+    const totalCount = state.events.length;
+    const todayCount = state.events.filter(e => e.applied_at === today).length;
+    const wonEvents = state.events.filter(e => e.status === "won");
+    const lostCount = state.events.filter(e => e.status === "lost").length;
+    const confirmed = wonEvents.length + lostCount;
+    const winRate = confirmed > 0 ? ((wonEvents.length / confirmed) * 100).toFixed(1) : "0.0";
+
+    const settledGfs = state.gifticons.filter(g => g.settle_status === "settled" || g.settle_status === "sold");
+    const gfRealized = settledGfs.reduce((s, g) => s + Number(g.sold_price || 0), 0);
+    const evRealized = wonEvents.reduce((s, e) => s + Number(e.realized_krw || 0), 0);
+    const realizedCash = gfRealized + evRealized;
+
+    const evWonValue = wonEvents.reduce((s, e) => s + Number(e.list_price || e.retail_price || 0), 0);
+    const gfWonValue = state.gifticons.reduce((s, g) => s + Number(g.retail_price || 0), 0);
+    const totalWonValue = evWonValue > 0 ? evWonValue + gfWonValue : gfWonValue;
+
+    return {
+      today,
+      totalCount,
+      todayCount,
+      wonCount: wonEvents.length,
+      confirmed,
+      winRate,
+      realizedCash,
+      totalWonValue,
+      settledCount: settledGfs.length + wonEvents.filter(e => Number(e.realized_krw || 0) > 0).length
+    };
+  }
+
   function renderAll() {
-    renderKPIs();
+    const m = computeMetrics();
+    renderKPIs(m);
+    renderChart14d();
+    renderChannelBreakdown(m);
     renderEventsTable();
   }
 
   // =========================================================
   // 2. TOP KPI 4-CELL GRID
   // =========================================================
-  function renderKPIs() {
+  function renderKPIs(m) {
     const el = document.getElementById("lg-kpi-grid");
     if (!el) return;
-
-    const today = todayKST();
-    const totalCount = state.events.length;
-    const todayCount = state.events.filter(e => e.applied_at === today).length;
-    const wonCount = state.events.filter(e => e.status === "won").length;
-    const settled = state.gifticons.filter(g => g.settle_status === "settled" || g.settle_status === "sold");
-    const realizedCash = settled.reduce((s, g) => s + Number(g.sold_price || 0), 0);
 
     el.innerHTML = `
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">누적 응모</div>
-        <div class="lg-kpi-val">${fmt(totalCount)}건</div>
+        <div class="lg-kpi-val">${fmt(m.totalCount)}건</div>
         <div class="lg-kpi-sub">ALL TIME</div>
       </div>
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">오늘 응모</div>
-        <div class="lg-kpi-val">${fmt(todayCount)}건</div>
-        <div class="lg-kpi-sub">${esc(today)}</div>
+        <div class="lg-kpi-val">${fmt(m.todayCount)}건</div>
+        <div class="lg-kpi-sub">${esc(m.today)}</div>
       </div>
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">당첨 건수</div>
-        <div class="lg-kpi-val">${fmt(wonCount)}건</div>
-        <div class="lg-kpi-sub">CONFIRMED WON</div>
+        <div class="lg-kpi-val">${fmt(m.wonCount)}건</div>
+        <div class="lg-kpi-sub">당첨률 ${m.winRate}% (확정 ${fmt(m.confirmed)})</div>
       </div>
       <div class="lg-kpi-card">
-        <div class="lg-kpi-label">확정 수익</div>
-        <div class="lg-kpi-val">${fmt(realizedCash)}원</div>
-        <div class="lg-kpi-sub">정산 ${fmt(settled.length)}건</div>
+        <div class="lg-kpi-label">확정 수익 (실현 현금)</div>
+        <div class="lg-kpi-val">${fmt(m.realizedCash)}원</div>
+        <div class="lg-kpi-sub">총 당첨 가액 ${fmt(m.totalWonValue)}원 (현물 포함)</div>
       </div>
+    `;
+  }
+
+  // =========================================================
+  // 2-B. MONOCHROME CHARTS (14D STACKED + CHANNEL BARS)
+  // =========================================================
+  function renderChart14d() {
+    const canvas = document.getElementById("lg-chart-14d");
+    if (!canvas || typeof window.Chart === "undefined") return;
+
+    if (state.chart14d) {
+      state.chart14d.destroy();
+      state.chart14d = null;
+    }
+
+    const today = todayKST();
+    const dates = [];
+    for (let i = 13; i >= 0; i--) {
+      dates.push(shiftDate(today, -i));
+    }
+
+    const localMap = {};
+    const pickleMap = {};
+    state.events.forEach(e => {
+      if (!e.applied_at) return;
+      if (e.source === "local_bot") {
+        localMap[e.applied_at] = (localMap[e.applied_at] || 0) + 1;
+      } else {
+        pickleMap[e.applied_at] = (pickleMap[e.applied_at] || 0) + 1;
+      }
+    });
+
+    const localData = dates.map(d => localMap[d] || 0);
+    const pickleData = dates.map(d => pickleMap[d] || 0);
+    const sum14d = localData.reduce((a, b) => a + b, 0) + pickleData.reduce((a, b) => a + b, 0);
+
+    const metaEl = document.getElementById("lg-meta-14d");
+    if (metaEl) metaEl.textContent = `14D TOTAL ${fmt(sum14d)}건`;
+
+    state.chart14d = new Chart(canvas, {
+      type: "bar",
+      data: {
+        labels: dates.map(d => d.slice(5).replace("-", "/")),
+        datasets: [
+          {
+            label: "LOCAL BOT",
+            data: localData,
+            backgroundColor: "#ffffff",
+            maxBarThickness: 18
+          },
+          {
+            label: "PICKLE/MANUAL",
+            data: pickleData,
+            backgroundColor: "#52525b",
+            maxBarThickness: 18
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: {
+            labels: { color: "#b4b4bc", font: { family: "IBM Plex Mono, monospace", size: 10 }, boxWidth: 10 }
+          },
+          tooltip: {
+            callbacks: {
+              footer: items => {
+                const tot = items.reduce((s, it) => s + (it.parsed.y || 0), 0);
+                return `합계: ${fmt(tot)}건`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            stacked: true,
+            grid: { display: false },
+            ticks: { color: "#8c8c96", font: { family: "IBM Plex Mono, monospace", size: 9 }, maxRotation: 0 }
+          },
+          y: {
+            stacked: true,
+            beginAtZero: true,
+            grid: { color: "#1c1c1f" },
+            ticks: { color: "#8c8c96", font: { family: "IBM Plex Mono, monospace", size: 10 } }
+          }
+        }
+      }
+    });
+  }
+
+  function renderChannelBreakdown(m) {
+    const barsEl = document.getElementById("lg-channel-bars");
+    const sumEl = document.getElementById("lg-channel-summary");
+    if (!barsEl || !sumEl) return;
+
+    const groups = [
+      { label: "네이버폼", match: c => c === "naver_form" },
+      { label: "구글폼", match: c => c === "google_form" },
+      { label: "인스타그램", match: c => c === "instagram" },
+      { label: "유튜브", match: c => c === "youtube" },
+      { label: "기타 (웹/오픈)", match: c => !["naver_form", "google_form", "instagram", "youtube"].includes(c) }
+    ];
+
+    const total = Math.max(state.events.length, 1);
+    const counts = groups.map(g => {
+      const cnt = state.events.filter(e => g.match(e.channel || "other")).length;
+      return { label: g.label, cnt, pct: ((cnt / total) * 100).toFixed(1) };
+    });
+
+    const maxCnt = Math.max(...counts.map(c => c.cnt), 1);
+    barsEl.innerHTML = counts
+      .map(c => {
+        const w = c.cnt > 0 ? Math.max(3, Math.round((c.cnt / maxCnt) * 100)) : 0;
+        return `
+          <div class="lg-ch-row">
+            <div class="lg-ch-top">
+              <span>${esc(c.label)}</span>
+              <span>${fmt(c.cnt)}건 (${c.pct}%)</span>
+            </div>
+            <div class="lg-ch-track"><div class="lg-ch-fill" style="width:${w}%"></div></div>
+          </div>
+        `;
+      })
+      .join("");
+
+    sumEl.innerHTML = `
+      <span>당첨률 <strong>${m.winRate}%</strong> (${fmt(m.wonCount)}/${fmt(m.confirmed)})</span>
+      <span>총 당첨 가액 <strong>${fmt(m.totalWonValue)}원</strong></span>
+      <span>실현 현금 <strong>${fmt(m.realizedCash)}원</strong></span>
     `;
   }
 
@@ -250,14 +427,13 @@
     const parts = updatedAtHms.split(":").map(Number);
     const updSec = parts[0] * 3600 + parts[1] * 60 + parts[2];
     let diff = curSec - updSec;
-    if (diff < -43200) diff += 86400; // midnight wrap
+    if (diff < -43200) diff += 86400;
     return diff >= 180;
   }
 
   function renderLiveProgress(latest) {
     const box = document.getElementById("lg-live-progress");
     if (!box) return;
-
     if (!latest) {
       box.style.display = "none";
       return;
@@ -271,7 +447,6 @@
     }
 
     box.style.display = "flex";
-
     if (!parsed) {
       const waitText = latest.status === "pending" ? "로컬 PC 리스너 대기 중..." : "브라우저 초기화 중...";
       box.innerHTML = `
@@ -292,7 +467,6 @@
     const applied = Number(parsed.applied || 0);
     const target = Math.max(1, Number(parsed.target || (latest.params || {}).target_count || 20));
     const pct = Math.min(100, Math.round((applied / target) * 100));
-
     const attempted = Number(parsed.attempted || 0);
     const totalForms = Number(parsed.total_forms || 0);
     const skipped = Number(parsed.skipped || 0);
@@ -310,7 +484,6 @@
         <span class="lg-live-pct">${pct}%</span>
       </div>
       <div class="lg-bar-track-main"><div class="lg-bar-fill-main" style="width:${pct}%"></div></div>
-
       <div>
         <div class="lg-live-sub-head">
           <span>전체 폼 스캔: ${fmt(attempted)} / ${fmt(totalForms)}건 (${scanPct}%)</span>
@@ -318,7 +491,6 @@
         </div>
         <div class="lg-bar-track-sub"><div class="lg-bar-fill-sub" style="width:${scanPct}%"></div></div>
       </div>
-
       <div class="lg-live-strip">
         <span class="lg-badge ${latest.status === "done" ? "is-solid" : "is-strong"}">${esc(phaseLabel)}</span>
         <span class="lg-mono" style="color:#a1a1aa;">경과 ${esc(elapsed)}</span>
@@ -395,7 +567,7 @@
         const parsed = parseSummaryPayload(c.result_summary);
         let summaryText = c.result_summary || (st === "pending" ? "대기 중..." : st === "running" ? "진행 중..." : "-");
         if (parsed) {
-          summaryText = parsed.summary_text || `성공 ${parsed.applied || 0}/${parsed.target || 20}건 · 스킵 ${parsed.skipped || 0}건 (${parsed.last_action || parsed.phase || ""})`;
+          summaryText = parsed.summary_text || `성공 ${parsed.applied || 0}/${parsed.target || 20}건 · 스킵 ${parsed.skipped || 0}건`;
         }
 
         return `
@@ -475,7 +647,6 @@
     }]);
 
     if (error) {
-      console.error("[LEDGER triggerRemoteBot error]", error);
       showBanner(`[BOT COMMAND ERROR] ${error.code || ""} ${error.message}`);
       renderBotCommands();
       return;
@@ -530,7 +701,7 @@
   }
 
   // =========================================================
-  // 4. EVENTS TABLE (QUICK FILTERS + SEARCH)
+  // 4. EVENTS TABLE (QUICK FILTERS + WIN/SETTLEMENT MODAL)
   // =========================================================
   function renderEventsTable() {
     const tbody = document.getElementById("lg-events-tbody");
@@ -564,6 +735,9 @@
           const st = (e.status || "applied").toUpperCase();
           const stCls = e.status === "won" ? "is-solid" : e.status === "lost" ? "is-dim" : "";
           const linkUrl = e.form_url || e.event_url || "";
+          const winBtn = e.status === "won"
+            ? `<button type="button" class="lg-act-btn" onclick="window.ledgerOpenWinModal(${e.id})">정산/수정</button>`
+            : `<button type="button" class="lg-act-btn" onclick="window.ledgerOpenWinModal(${e.id})">당첨</button>`;
           return `
             <tr>
               <td><span class="lg-badge ${e.source === "local_bot" ? "is-strong" : ""}">${esc(srcLabel)}</span></td>
@@ -575,7 +749,7 @@
               <td class="lg-mono">${esc(e.deadline || "-")}</td>
               <td><span class="lg-badge ${stCls}">${esc(st)}</span></td>
               <td class="lg-num">
-                <button type="button" class="lg-act-btn" onclick="window.ledgerUpdateEventStatus(${e.id}, 'won')">당첨</button>
+                ${winBtn}
                 <button type="button" class="lg-act-btn" onclick="window.ledgerUpdateEventStatus(${e.id}, 'lost')">미당첨</button>
               </td>
             </tr>
@@ -605,6 +779,95 @@
     const target = state.events.find(e => e.id === id);
     if (target) target.status = newStatus;
     renderAll();
+  }
+
+  // =========================================================
+  // 4-B. WIN & SETTLEMENT MODAL
+  // =========================================================
+  function openWinModal(eventId) {
+    const m = document.getElementById("lg-win-modal");
+    if (!m) return;
+
+    const ev = eventId != null ? state.events.find(e => e.id === eventId) : null;
+    document.getElementById("lg-win-id").value = ev ? String(ev.id) : "";
+    document.getElementById("lg-win-title").value = ev ? (ev.title || "") : "";
+    document.getElementById("lg-win-org").value = ev ? (ev.org || ev.host || "") : "";
+    document.getElementById("lg-win-channel").value = ev ? (ev.channel || "public_web") : "public_web";
+    document.getElementById("lg-win-prize").value = ev ? (ev.prize || "") : "";
+    document.getElementById("lg-win-list-price").value = ev ? String(ev.list_price || ev.retail_price || 0) : "0";
+    document.getElementById("lg-win-realized-krw").value = ev ? String(ev.realized_krw || 0) : "0";
+    document.getElementById("lg-win-settlement").value = ev && ev.settlement_status ? ev.settlement_status : "수령 대기";
+    document.getElementById("lg-win-won-at").value = ev && ev.won_at ? ev.won_at : todayKST();
+    document.getElementById("lg-win-note").value = ev ? (ev.win_note || "") : "";
+
+    const msgEl = document.getElementById("lg-win-modal-msg");
+    if (msgEl) msgEl.textContent = "";
+    m.classList.add("open");
+  }
+
+  function closeWinModal() {
+    const m = document.getElementById("lg-win-modal");
+    if (m) m.classList.remove("open");
+  }
+
+  async function saveWinModal() {
+    if (!isAdminUser()) return;
+    const client = getSb();
+    const msgEl = document.getElementById("lg-win-modal-msg");
+    if (!client) return;
+
+    const idRaw = (document.getElementById("lg-win-id") || {}).value || "";
+    const title = ((document.getElementById("lg-win-title") || {}).value || "").trim();
+    const org = ((document.getElementById("lg-win-org") || {}).value || "").trim();
+    const channel = (document.getElementById("lg-win-channel") || {}).value || "public_web";
+    const prize = ((document.getElementById("lg-win-prize") || {}).value || "").trim();
+    const listPrice = parseInt((document.getElementById("lg-win-list-price") || {}).value || "0", 10) || 0;
+    const realizedKrw = parseInt((document.getElementById("lg-win-realized-krw") || {}).value || "0", 10) || 0;
+    const settlementStatus = (document.getElementById("lg-win-settlement") || {}).value || "수령 대기";
+    const wonAt = (document.getElementById("lg-win-won-at") || {}).value || todayKST();
+    const winNote = ((document.getElementById("lg-win-note") || {}).value || "").trim();
+
+    if (!title) {
+      if (msgEl) msgEl.textContent = "이벤트명을 입력해 주세요.";
+      return;
+    }
+
+    const patch = {
+      title,
+      org: org || null,
+      host: org || null,
+      channel,
+      prize: prize || null,
+      retail_price: listPrice,
+      list_price: listPrice,
+      realized_krw: realizedKrw,
+      settlement_status: settlementStatus,
+      won_at: wonAt,
+      win_note: winNote || null,
+      status: "won"
+    };
+
+    if (msgEl) msgEl.textContent = "저장 중...";
+    try {
+      if (idRaw) {
+        const { error } = await client.from("ssalmuk_events").update(patch).eq("id", Number(idRaw));
+        if (error) throw error;
+      } else {
+        const row = {
+          ...patch,
+          source: "manual",
+          applied_at: wonAt,
+          dedup_key: `manual-win://${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+        };
+        const { error } = await client.from("ssalmuk_events").insert([row]);
+        if (error) throw error;
+      }
+      closeWinModal();
+      await loadLedgerDashboard(true);
+    } catch (err) {
+      console.error("[LEDGER saveWinModal error]", err);
+      if (msgEl) msgEl.textContent = "저장 오류: " + (err.message || String(err));
+    }
   }
 
   // =========================================================
@@ -771,6 +1034,9 @@
   window.ledgerTriggerRemoteBot = triggerRemoteBot;
   window.ledgerStopRemoteBot = stopRemoteBot;
   window.ledgerUpdateEventStatus = updateEventStatus;
+  window.ledgerOpenWinModal = openWinModal;
+  window.ledgerCloseWinModal = closeWinModal;
+  window.ledgerSaveWinModal = saveWinModal;
   window.ledgerMergePickleFile = mergePickleFile;
 
   window.ledgerSetQuickFilter = function (filterKey) {

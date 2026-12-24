@@ -1105,7 +1105,7 @@
       <div class="lg-shell">
         <div class="lg-header">
           <div class="lg-header-left">
-            <h2 class="lg-title">08. SSALMUK LEDGER</h2>
+            <h2 class="lg-title">07. SSALMUK LEDGER</h2>
             <span class="lg-sync-meta" id="lg-sync-meta">UPDATED : —</span>
           </div>
           <div class="lg-header-actions">
@@ -1117,6 +1117,26 @@
 
         <!-- 1. CORE KPI 4-CELL GRID (MOBILE 2x2) -->
         <div id="lg-kpi-grid" class="lg-kpi-grid"></div>
+
+        <!-- 1-B. 2-COLUMN MONOCHROME CHARTS -->
+        <div class="lg-charts-grid">
+          <div class="lg-chart-panel">
+            <div class="lg-chart-head">
+              <span class="lg-panel-title">최근 14일 일별 응모 추이</span>
+              <span class="lg-panel-meta" id="lg-meta-14d">—</span>
+            </div>
+            <div class="lg-chart-wrap"><canvas id="lg-chart-14d"></canvas></div>
+          </div>
+
+          <div class="lg-chart-panel">
+            <div class="lg-chart-head">
+              <span class="lg-panel-title">채널별 응모 비중 &amp; 당첨/수익</span>
+              <span class="lg-panel-meta">CHANNEL SHARE</span>
+            </div>
+            <div id="lg-channel-bars" class="lg-ch-bars"></div>
+            <div id="lg-channel-summary" class="lg-ch-summary-bar"></div>
+          </div>
+        </div>
 
         <!-- 2. REMOTE BOT RUNNER & LIVE PROGRESS (ADMIN ONLY) -->
         <div id="lg-remote-panel" class="lg-remote-panel admin-only" style="display:none;">
@@ -1161,6 +1181,7 @@
             </div>
             <div class="lg-toolbar-right">
               <input type="search" id="lg-search-events" class="lg-input lg-search" placeholder="제목·기관·경품 검색..." oninput="window.ledgerFilterEvents()" />
+              <button type="button" class="btn" onclick="window.ledgerOpenWinModal(null)">+ 당첨 수동 등록</button>
               <button type="button" class="btn-outline" onclick="window.ledgerOpenImportModal()">피클 JSON 병합</button>
             </div>
           </div>
@@ -1396,6 +1417,74 @@
         <button class="btn" type="button" onclick="saveFootprintPlaceModal()">SAVE PLACE</button>
       </div>
       <div id="fp-edit-place-status" style="margin-top:10px; font-size:0.78rem; color:var(--muted);"></div>
+    </div>
+  </div>
+
+  <!-- LEDGER WIN & SETTLEMENT MODAL -->
+  <div id="lg-win-modal" class="modal-backdrop" onclick="if (event.target === this) window.ledgerCloseWinModal()">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="auth-modal-head">
+        <h2>당첨 · 정산 입력 / 수정</h2>
+        <button type="button" class="btn-sm" onclick="window.ledgerCloseWinModal()">CLOSE ✕</button>
+      </div>
+      <input type="hidden" id="lg-win-id" />
+      <div class="lg-win-form-grid">
+        <div class="lg-win-field full">
+          <label>이벤트명 *</label>
+          <input type="text" id="lg-win-title" class="lg-input" placeholder="예: 도서 서평 이벤트" />
+        </div>
+        <div class="lg-win-field">
+          <label>기관명</label>
+          <input type="text" id="lg-win-org" class="lg-input" placeholder="예: 출판사 / 기관" />
+        </div>
+        <div class="lg-win-field">
+          <label>채널</label>
+          <select id="lg-win-channel" class="lg-select">
+            <option value="naver_form">네이버폼 (naver_form)</option>
+            <option value="google_form">구글폼 (google_form)</option>
+            <option value="instagram">인스타그램 (instagram)</option>
+            <option value="youtube">유튜브 (youtube)</option>
+            <option value="public_web">웹 (public_web)</option>
+            <option value="other">기타 (other)</option>
+          </select>
+        </div>
+        <div class="lg-win-field full">
+          <label>당첨 경품명</label>
+          <input type="text" id="lg-win-prize" class="lg-input" placeholder="예: 도서 《위대한 기업에 투자하라》" />
+        </div>
+        <div class="lg-win-field">
+          <label>물품 정가 / 평가 가액 (원)</label>
+          <input type="number" id="lg-win-list-price" class="lg-input" value="0" />
+        </div>
+        <div class="lg-win-field">
+          <label>실현 현금 수익 (원, 현물은 0)</label>
+          <input type="number" id="lg-win-realized-krw" class="lg-input" value="0" />
+        </div>
+        <div class="lg-win-field">
+          <label>정산 · 수령 상태</label>
+          <select id="lg-win-settlement" class="lg-select">
+            <option value="수령 대기">수령 대기</option>
+            <option value="배송지 입력 완료">배송지 입력 완료</option>
+            <option value="수령 완료(현물)">수령 완료(현물)</option>
+            <option value="정산 완료(현금화)">정산 완료(현금화)</option>
+          </select>
+        </div>
+        <div class="lg-win-field">
+          <label>당첨 확인일</label>
+          <input type="date" id="lg-win-won-at" class="lg-input" />
+        </div>
+        <div class="lg-win-field full">
+          <label>메모</label>
+          <input type="text" id="lg-win-note" class="lg-input" placeholder="예: 문자 당첨 확인" />
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span id="lg-win-modal-msg" class="lg-panel-meta"></span>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn-outline" onclick="window.ledgerCloseWinModal()">CANCEL</button>
+          <button type="button" class="btn" onclick="window.ledgerSaveWinModal()">저장</button>
+        </div>
+      </div>
     </div>
   </div>
 
