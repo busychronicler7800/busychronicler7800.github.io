@@ -1116,6 +1116,34 @@
 
         <div id="lg-error-banner" class="lg-error-banner" role="alert"></div>
 
+        <!-- 0. REMOTE BOT RUNNER PANEL (ADMIN ONLY) -->
+        <div id="lg-remote-panel" class="lg-remote-panel admin-only" style="display:none;">
+          <div class="lg-remote-top">
+            <div>
+              <div class="lg-panel-title">REMOTE BOT RUNNER // 05_DIRECT_HUNTER</div>
+              <div class="lg-panel-meta" id="lg-bot-status-meta">READY · POLL 6S</div>
+            </div>
+            <div class="lg-remote-controls">
+              <label class="lg-inline-label">마감 기한
+                <select id="lg-bot-max-days" class="lg-select">
+                  <option value="1">1일 이내</option>
+                  <option value="3">3일 이내</option>
+                  <option value="7" selected>7일 이내</option>
+                </select>
+              </label>
+              <label class="lg-inline-label">목표 건수
+                <select id="lg-bot-target-count" class="lg-select">
+                  <option value="10">10건</option>
+                  <option value="20" selected>20건</option>
+                  <option value="30">30건</option>
+                </select>
+              </label>
+              <button type="button" class="btn" id="lg-btn-run-bot" onclick="window.ledgerTriggerRemoteBot()">한번에 응모 실행</button>
+            </div>
+          </div>
+          <div id="lg-bot-commands-list" class="lg-bot-cmd-list"></div>
+        </div>
+
         <!-- 1. EXECUTIVE KPI STRIP (4 COLUMNS / MOBILE 2x2) -->
         <div id="lg-kpi-grid" class="lg-kpi-grid"></div>
 
@@ -1221,6 +1249,7 @@
                     <th>이벤트명</th>
                     <th>경품</th>
                     <th class="lg-num">단가</th>
+                    <th>마감일</th>
                     <th>발표일</th>
                     <th>상태</th>
                     <th class="lg-num">처리</th>
@@ -1331,13 +1360,25 @@
           <div id="lg-view-import" class="lg-subview">
             <div class="lg-panel" style="margin-top:14px;">
               <div class="lg-panel-head">
-                <span class="lg-panel-title">피클 JSON 일괄 임포트 (DEDUP_KEY 자동 중복 무시)</span>
+                <span class="lg-panel-title">피클 JSON 파일 원클릭 병합 (200건 청크 UPSERT)</span>
+                <span class="lg-panel-meta">SSALMEOK_FULL_*.JSON // SHA-1 DEDUP</span>
+              </div>
+              <div class="lg-file-upload-row">
+                <input type="file" id="lg-pickle-file-input" accept=".json" class="lg-input" />
+                <button type="button" class="btn" id="lg-btn-merge-file" onclick="window.ledgerMergePickleFile()">피클 JSON 병합</button>
+              </div>
+              <div id="lg-file-merge-msg" class="lg-panel-meta" style="min-height:18px;">파일을 선택하면 자동으로 정규화(form_url 추출 · 채널 통일 · dedup_key 해시) 후 병합합니다.</div>
+            </div>
+
+            <div class="lg-panel" style="margin-top:14px;">
+              <div class="lg-panel-head">
+                <span class="lg-panel-title">피클 JSON 텍스트 직접 임포트 (DEDUP_KEY 자동 중복 무시)</span>
                 <span class="lg-panel-meta">UPSERT // SSALMUK_EVENTS</span>
               </div>
               <textarea id="lg-inline-json-input" class="lg-import-textarea" placeholder='[{"source":"pickle","channel":"instagram","title":"...","event_url":"..."}]'></textarea>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <span id="lg-inline-import-msg" style="font-size:0.75rem;color:var(--muted);"></span>
-                <button type="button" class="btn" onclick="window.ledgerRunInlineImport()">DB 반영 실행</button>
+                <button type="button" class="btn-outline" onclick="window.ledgerRunInlineImport()">텍스트 DB 반영</button>
               </div>
             </div>
           </div>

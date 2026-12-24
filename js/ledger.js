@@ -20,6 +20,9 @@
     events: [],
     gifticons: [],
     points: [],
+    botCommands: [],
+    botPollTimer: null,
+    botHadActive: false,
     subTab: "events",
     dailyRange: "7d", // "7d" | "all"
     eventLimit: 100,
@@ -226,6 +229,7 @@
       }
 
       renderAll();
+      await loadBotCommands();
     } catch (err) {
       console.error("[LEDGER load exception]", err);
       showBanner("[NETWORK / FETCH ERROR] " + (err.message || String(err)));
@@ -871,7 +875,7 @@
     const visible = rows.slice(0, state.eventLimit);
 
     if (!visible.length) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:28px;">조건에 맞는 응모 내역이 없습니다.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:28px;">조건에 맞는 응모 내역이 없습니다.</td></tr>`;
     } else {
       tbody.innerHTML = visible
         .map(e => {
@@ -885,17 +889,20 @@
               ? "is-dim"
               : "";
           const statusLabel = isOverdue ? "OVERDUE" : (e.status || "applied").toUpperCase();
+          const srcLabel = e.source === "local_bot" ? "LOCAL BOT" : e.source === "pickle" ? "PICKLE" : (e.source || "manual").toUpperCase();
+          const linkUrl = e.form_url || e.event_url || "";
           return `
             <tr>
-              <td><span class="lg-badge ${e.source === "local_bot" ? "is-strong" : ""}">${esc(e.source)}</span></td>
+              <td><span class="lg-badge ${e.source === "local_bot" ? "is-strong" : ""}">${esc(srcLabel)}</span></td>
               <td class="lg-mono">${esc(e.channel || "other")}</td>
               <td class="lg-title-cell">${
-                e.event_url
-                  ? `<a href="${esc(e.event_url)}" target="_blank" rel="noopener noreferrer">${esc(e.title)}</a>`
+                linkUrl
+                  ? `<a href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">${esc(e.title)}</a>`
                   : esc(e.title)
               }</td>
               <td class="lg-title-cell">${esc(e.prize || "-")}</td>
               <td class="lg-num">${e.retail_price ? fmt(e.retail_price) + "원" : "-"}</td>
+              <td class="lg-mono">${esc(e.deadline || "-")}</td>
               <td class="lg-mono">${esc(e.announce_date || "-")}</td>
               <td><span class="lg-badge ${statusCls}">${statusLabel}</span></td>
               <td class="lg-num">
@@ -1092,11 +1099,355 @@
     await loadLedgerDashboard(true);
   }
 
-  async function runPickleJsonImport(textareaId, msgId, closeModalOnSuccess) {
+  // =========================================================
+  // REMOTE BOT RUNNER (bot_commands)
+  // =========================================================
+  function isLedgerTabActive() {
+    const sec = document.getElementById("sec-ledger");
+    return Boolean(sec && sec.classList.contains("active"));
+  }
+
+  function stopBotPolling() {
+    if (state.botPollTimer) {
+      clearInterval(state.botPollTimer);
+      state.botPollTimer = null;
+    }
+  }
+
+  function startBotPolling() {
+    if (state.botPollTimer) return;
+    state.botPollTimer = setInterval(() => {
+      if (!isAdminUser() || !isLedgerTabActive()) {
+        stopBotPolling();
+        return;
+      }
+      loadBotCommands();
+    }, 6000);
+  }
+
+  function fmtKstShort(isoStr) {
+    if (!isoStr) return "-";
+    try {
+      return new Date(isoStr).toLocaleString("ko-KR", {
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      });
+    } catch {
+      return String(isoStr).slice(5, 16);
+    }
+  }
+
+  function renderBotCommands() {
+    const panel = document.getElementById("lg-remote-panel");
+    const listEl = document.getElementById("lg-bot-commands-list");
+    const btn = document.getElementById("lg-btn-run-bot");
+    const metaEl = document.getElementById("lg-bot-status-meta");
+    if (!panel || !listEl || !btn) return;
+
+    if (!isAdminUser()) {
+      panel.style.display = "none";
+      return;
+    }
+    panel.style.display = "flex";
+
+    const latest = state.botCommands[0];
+    const isPending = latest && latest.status === "pending";
+    const isRunning = latest && latest.status === "running";
+
+    if (isPending) {
+      btn.disabled = true;
+      btn.textContent = "실행 대기 중...";
+      if (metaEl) metaEl.textContent = `CMD #${latest.id} PENDING · POLLING 6S`;
+    } else if (isRunning) {
+      btn.disabled = true;
+      btn.textContent = "로컬 봇 응모 진행 중...";
+      if (metaEl) metaEl.textContent = `CMD #${latest.id} RUNNING · POLLING 6S`;
+    } else {
+      btn.disabled = false;
+      btn.textContent = "한번에 응모 실행";
+      if (metaEl) metaEl.textContent = latest ? `LAST #${latest.id} ${String(latest.status).toUpperCase()}` : "READY";
+    }
+
+    if (!state.botCommands.length) {
+      listEl.innerHTML = `<div class="lg-bot-cmd-time">아직 원격 실행 기록이 없습니다.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = state.botCommands
+      .map(c => {
+        const p = c.params || {};
+        const paramStr = `${p.max_days || 7}D / ${p.target_count || 20}건`;
+        const st = String(c.status || "pending").toLowerCase();
+        const badgeCls = st === "done" ? "is-solid" : st === "running" || st === "pending" ? "is-strong" : "is-dim";
+        const timeText = c.finished_at
+          ? `${fmtKstShort(c.started_at || c.created_at)} → ${fmtKstShort(c.finished_at)}`
+          : fmtKstShort(c.started_at || c.created_at);
+        const summary = c.result_summary || (st === "pending" ? "로컬 PC 리스너 대기 중..." : st === "running" ? "브라우저 자동 응모 진행 중..." : "-");
+        return `
+          <div class="lg-bot-cmd-row">
+            <span class="lg-badge ${badgeCls}">${esc(st.toUpperCase())}</span>
+            <span class="lg-mono" style="color:#a1a1aa;">#${c.id} · ${esc(paramStr)}</span>
+            <span class="lg-bot-cmd-summary" title="${esc(summary)}">${esc(summary)}</span>
+            <span class="lg-bot-cmd-time">${esc(timeText)}</span>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  async function loadBotCommands() {
+    if (!isAdminUser()) return;
     const client = getSb();
+    if (!client) return;
+
+    const { data, error } = await client
+      .from("bot_commands")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(5);
+
+    if (error) {
+      console.warn("[LEDGER loadBotCommands error]", error);
+      return;
+    }
+
+    state.botCommands = data || [];
+    const hasActive = state.botCommands.some(c => c.status === "pending" || c.status === "running");
+    const latestDone = state.botCommands[0] && state.botCommands[0].status === "done";
+
+    if (state.botHadActive && !hasActive && latestDone) {
+      state.botHadActive = false;
+      stopBotPolling();
+      renderBotCommands();
+      await loadLedgerDashboard(true);
+      return;
+    }
+
+    state.botHadActive = hasActive;
+    renderBotCommands();
+
+    if (hasActive && isLedgerTabActive()) {
+      startBotPolling();
+    } else {
+      stopBotPolling();
+    }
+  }
+
+  async function triggerRemoteBot() {
+    if (!isAdminUser()) return;
+    const client = getSb();
+    if (!client) return;
+
+    if (state.botCommands.some(c => c.status === "pending" || c.status === "running")) {
+      return;
+    }
+
+    const maxDays = parseInt((document.getElementById("lg-bot-max-days") || {}).value || "7", 10) || 7;
+    const targetCount = parseInt((document.getElementById("lg-bot-target-count") || {}).value || "20", 10) || 20;
+
+    const btn = document.getElementById("lg-btn-run-bot");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "명령 전송 중...";
+    }
+
+    const { error } = await client.from("bot_commands").insert([{
+      command: "run_hunter",
+      params: { max_days: maxDays, target_count: targetCount },
+      status: "pending"
+    }]);
+
+    if (error) {
+      console.error("[LEDGER triggerRemoteBot error]", error);
+      showBanner(`[BOT COMMAND ERROR] ${error.code || ""} ${error.message}`);
+      renderBotCommands();
+      return;
+    }
+
+    state.botHadActive = true;
+    await loadBotCommands();
+  }
+
+  // =========================================================
+  // PICKLE JSON NORMALIZATION & CHUNKED UPSERT (200/CHUNK)
+  // =========================================================
+  const FORM_URL_RE = /https?:\/\/(?:docs\.google\.com\/forms|forms\.gle|form\.naver\.com|naver\.me)[^\s<>"'()\],]+/i;
+
+  function normUrlJS(u) {
+    if (!u) return null;
+    const cleaned = String(u).trim().split("#")[0].replace(/[.,);\]/]+$/, "");
+    return cleaned.startsWith("http") ? cleaned : null;
+  }
+
+  function extractFormUrlJS(urlVal, notesText) {
+    for (const cand of [notesText || "", urlVal || ""]) {
+      const m = FORM_URL_RE.exec(cand);
+      if (m) return normUrlJS(m[0]);
+    }
+    return null;
+  }
+
+  function normalizeChannelJS(raw, formUrl, urlVal) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (s.includes("네이버폼") || s.includes("naver_form") || s.includes("naver")) return "naver_form";
+    if (s.includes("구글폼") || s.includes("google_form") || s.includes("google")) return "google_form";
+    if (s.includes("인스타") || s.includes("instagram")) return "instagram";
+    if (s.includes("유튜브") || s.includes("youtube")) return "youtube";
+    if (["웹", "홈페이지", "스모어", "왈라", "ms폼", "microsoft forms", "public_web"].some(k => s.includes(k))) return "public_web";
+
+    const u = String(formUrl || urlVal || "").toLowerCase();
+    if (u.includes("form.naver.com") || u.includes("naver.me")) return "naver_form";
+    if (u.includes("docs.google.com/forms") || u.includes("forms.gle")) return "google_form";
+    if (u.includes("instagram.com")) return "instagram";
+    if (u.includes("youtube.com") || u.includes("youtu.be")) return "youtube";
+    if (u.startsWith("http")) return "public_web";
+    return "other";
+  }
+
+  function normalizeStatusJS(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (s === "won" || s === "당첨") return "won";
+    if (s === "lost" || s === "미당첨") return "lost";
+    if (s === "candidate" || s.includes("보류") || s.includes("확인불가")) return "candidate";
+    return "applied";
+  }
+
+  function normalizeDateJS(raw, defaultYear = 2026) {
+    if (!raw) return null;
+    const s = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const m = /^(\d{1,2})\/(\d{1,2})$/.exec(s);
+    if (m) {
+      const mm = String(parseInt(m[1], 10)).padStart(2, "0");
+      const dd = String(parseInt(m[2], 10)).padStart(2, "0");
+      return `${defaultYear}-${mm}-${dd}`;
+    }
+    return null;
+  }
+
+  async function sha1ShortJS(text) {
+    const buf = new TextEncoder().encode(text);
+    const hashBuf = await crypto.subtle.digest("SHA-1", buf);
+    const hex = Array.from(new Uint8Array(hashBuf))
+      .map(b => b.toString(16).padStart(2, "0"))
+      .join("");
+    return hex.slice(0, 16);
+  }
+
+  async function normalizePickleEntriesJS(rawEntries) {
+    const dedupMap = new Map();
+    let dupSkipped = 0;
+
+    for (let i = 0; i < rawEntries.length; i++) {
+      const entry = rawEntries[i] || {};
+      const title = String(entry.title || entry.name || "").trim() || "(제목 미기재 이벤트)";
+      const org = String(entry.org || entry.host || "").trim();
+      const rawUrl = normUrlJS(entry.url || entry.event_url);
+      const notesText = [entry.notes, entry.note].filter(Boolean).join("\n");
+      const formUrl = normUrlJS(entry.form_url) || extractFormUrlJS(rawUrl, notesText);
+      const channel = normalizeChannelJS(entry.channel || entry.platform, formUrl, rawUrl);
+      const prize = String(entry.prize || entry.reward || "").trim() || null;
+      const deadlineRaw = entry.deadline || entry.due_date;
+      const deadline = deadlineRaw ? String(deadlineRaw).trim() : null;
+      const announceDate = normalizeDateJS(entry.announce_date || entry.announce);
+      const appliedAt = normalizeDateJS(entry.applied_at || entry.applied_date || entry.date);
+      const status = normalizeStatusJS(entry.status);
+
+      let dedupKey = String(entry.dedup_key || "").trim() || formUrl || rawUrl;
+      if (!dedupKey) {
+        const hash = await sha1ShortJS(`pickle:${org}:${title}`);
+        dedupKey = `pickle:${hash}`;
+      }
+
+      const row = {
+        source: entry.source || "pickle",
+        channel,
+        title,
+        host: org || null,
+        org: org || null,
+        prize,
+        retail_price: parseInt(entry.retail_price || 0, 10) || 0,
+        event_url: rawUrl || formUrl,
+        form_url: formUrl,
+        deadline,
+        dedup_key: dedupKey,
+        status,
+        applied_at: appliedAt,
+        announce_date: announceDate
+      };
+
+      if (dedupMap.has(dedupKey)) dupSkipped++;
+      dedupMap.set(dedupKey, row);
+    }
+
+    return { rows: Array.from(dedupMap.values()), dupSkipped };
+  }
+
+  async function upsertNormalizedPickleData(parsed, msgEl) {
+    const client = getSb();
+    if (!client) return 0;
+    const rawEntries = Array.isArray(parsed) ? parsed : (parsed.entries || parsed.events || []);
+    if (!rawEntries.length) {
+      if (msgEl) msgEl.textContent = "유효한 entries 또는 events 배열이 비어 있습니다.";
+      return 0;
+    }
+
+    if (msgEl) msgEl.textContent = `${fmt(rawEntries.length)}건 정규화 중...`;
+    const { rows, dupSkipped } = await normalizePickleEntriesJS(rawEntries);
+
+    const CHUNK = 200;
+    let processed = 0;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const chunk = rows.slice(i, i + CHUNK);
+      const { error } = await client
+        .from("ssalmuk_events")
+        .upsert(chunk, { onConflict: "dedup_key" });
+      if (error) throw error;
+      processed += chunk.length;
+      if (msgEl) {
+        msgEl.textContent = `${fmt(processed)} / ${fmt(rows.length)} 처리 중...`;
+      }
+    }
+
+    if (msgEl) {
+      msgEl.textContent = `완료: ${fmt(rows.length)}건 병합 완료 (원본 ${fmt(rawEntries.length)}건 · 내부 중복 ${fmt(dupSkipped)}건 병합).`;
+    }
+    return rows.length;
+  }
+
+  async function mergePickleFile() {
+    if (!isAdminUser()) return;
+    const inp = document.getElementById("lg-pickle-file-input");
+    const msgEl = document.getElementById("lg-file-merge-msg");
+    const btn = document.getElementById("lg-btn-merge-file");
+    if (!inp || !inp.files || !inp.files.length) {
+      if (msgEl) msgEl.textContent = "먼저 .json 파일을 선택해 주세요.";
+      return;
+    }
+
+    if (btn) btn.disabled = true;
+    try {
+      const text = await inp.files[0].text();
+      const parsed = JSON.parse(text);
+      await upsertNormalizedPickleData(parsed, msgEl);
+      inp.value = "";
+      await loadLedgerDashboard(true);
+    } catch (err) {
+      console.error("[LEDGER file merge error]", err);
+      if (msgEl) msgEl.textContent = "병합 오류: " + (err.message || String(err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function runPickleJsonImport(textareaId, msgId, closeModalOnSuccess) {
+    if (!isAdminUser()) return;
     const ta = document.getElementById(textareaId);
     const msgEl = document.getElementById(msgId);
-    if (!client || !ta) return;
+    if (!ta) return;
 
     const raw = ta.value.trim();
     if (!raw) {
@@ -1106,45 +1457,8 @@
 
     try {
       const parsed = JSON.parse(raw);
-      const rawEvents = Array.isArray(parsed) ? parsed : parsed.events || [];
-      if (!rawEvents.length) {
-        if (msgEl) msgEl.textContent = "유효한 events 배열이 비어 있습니다.";
-        return;
-      }
-
-      const seen = new Set();
-      const eventsArr = [];
-      rawEvents.forEach((e, idx) => {
-        const url = (e.event_url || "").trim();
-        const key = (e.dedup_key || "").trim() || url || `manual://${Date.now()}-${idx}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        eventsArr.push({
-          source: e.source || "pickle",
-          channel: e.channel || "other",
-          title: (e.title || "").trim() || "(제목 미기재 이벤트)",
-          host: (e.host || "").trim() || null,
-          prize: (e.prize || "").trim() || null,
-          retail_price: parseInt(e.retail_price || 0, 10) || 0,
-          event_url: url || null,
-          dedup_key: key,
-          status: e.status || "applied",
-          applied_at: e.applied_at || todayKST(),
-          announce_date: e.announce_date || null
-        });
-      });
-
-      if (msgEl) msgEl.textContent = `${fmt(eventsArr.length)}건 업로드 중...`;
-      for (let i = 0; i < eventsArr.length; i += 100) {
-        const chunk = eventsArr.slice(i, i + 100);
-        const { error } = await client
-          .from("ssalmuk_events")
-          .upsert(chunk, { onConflict: "dedup_key", ignoreDuplicates: true });
-        if (error) throw error;
-      }
-
+      await upsertNormalizedPickleData(parsed, msgEl);
       ta.value = "";
-      if (msgEl) msgEl.textContent = `완료: ${fmt(eventsArr.length)}건 처리됨 (중복 자동 무시).`;
       await loadLedgerDashboard(true);
       if (closeModalOnSuccess) window.ledgerCloseImportModal();
     } catch (err) {
@@ -1201,6 +1515,8 @@
   window.ledgerUpdateEventStatus = updateEventStatus;
   window.ledgerUpdateGifticonStatus = updateGifticonStatus;
   window.ledgerSubmitNewGifticon = submitNewGifticon;
+  window.ledgerTriggerRemoteBot = triggerRemoteBot;
+  window.ledgerMergePickleFile = mergePickleFile;
 
   window.ledgerOpenImportModal = function () {
     const m = document.getElementById("lg-import-modal");

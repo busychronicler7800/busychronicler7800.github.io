@@ -734,3 +734,87 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* 0. REMOTE BOT RUNNER & FILE MERGE */
+.lg-remote-panel {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lg-remote-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.lg-remote-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.lg-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.72rem;
+  color: #a1a1aa;
+}
+
+.lg-bot-cmd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid #1b1b1e;
+  padding-top: 10px;
+}
+
+.lg-bot-cmd-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.72rem;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid #1b1b1e;
+}
+
+.lg-bot-cmd-summary {
+  color: #d4d4d8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-bot-cmd-time {
+  color: #777777;
+  font-size: 0.67rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-file-upload-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-width: 780px) {
+  .lg-bot-cmd-row {
+    grid-template-columns: auto 1fr;
+  }
+  .lg-bot-cmd-summary {
+    grid-column: 1 / -1;
+    white-space: normal;
+  }
+}
