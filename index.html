@@ -1100,38 +1100,40 @@
       </div>
     </section>
 
-    <!-- 08. LEDGER (SSALMUK YIELD & ANALYTICS) -->
+    <!-- 08. LEDGER (MOBILE-FIRST SSALMUK LEDGER & LIVE BOT RUNNER) -->
     <section id="sec-ledger" class="section">
       <div class="lg-shell">
         <div class="lg-header">
           <div class="lg-header-left">
-            <h2 class="lg-title">07. SSALMUK LEDGER (EVENT &amp; YIELD)</h2>
+            <h2 class="lg-title">08. SSALMUK LEDGER</h2>
             <span class="lg-sync-meta" id="lg-sync-meta">UPDATED : —</span>
           </div>
           <div class="lg-header-actions">
-            <button type="button" class="btn-outline lg-head-btn" onclick="window.loadLedgerDashboard(true)">REFRESH</button>
-            <button type="button" class="btn-outline lg-head-btn" onclick="window.ledgerOpenImportModal()">+ IMPORT JSON</button>
+            <button type="button" class="btn-outline" onclick="window.loadLedgerDashboard(true)">REFRESH</button>
           </div>
         </div>
 
         <div id="lg-error-banner" class="lg-error-banner" role="alert"></div>
 
-        <!-- 0. REMOTE BOT RUNNER PANEL (ADMIN ONLY) -->
+        <!-- 1. CORE KPI 4-CELL GRID (MOBILE 2x2) -->
+        <div id="lg-kpi-grid" class="lg-kpi-grid"></div>
+
+        <!-- 2. REMOTE BOT RUNNER & LIVE PROGRESS (ADMIN ONLY) -->
         <div id="lg-remote-panel" class="lg-remote-panel admin-only" style="display:none;">
           <div class="lg-remote-top">
             <div>
-              <div class="lg-panel-title">REMOTE BOT RUNNER // 05_DIRECT_HUNTER</div>
+              <div class="lg-panel-title">REMOTE BOT RUNNER</div>
               <div class="lg-panel-meta" id="lg-bot-status-meta">READY · POLL 6S</div>
             </div>
             <div class="lg-remote-controls">
-              <label class="lg-inline-label">마감 기한
+              <label class="lg-inline-label">마감
                 <select id="lg-bot-max-days" class="lg-select">
-                  <option value="1">1일 이내</option>
-                  <option value="3">3일 이내</option>
-                  <option value="7" selected>7일 이내</option>
+                  <option value="1">1일</option>
+                  <option value="3">3일</option>
+                  <option value="7" selected>7일</option>
                 </select>
               </label>
-              <label class="lg-inline-label">목표 건수
+              <label class="lg-inline-label">목표
                 <select id="lg-bot-target-count" class="lg-select">
                   <option value="10">10건</option>
                   <option value="20" selected>20건</option>
@@ -1142,246 +1144,41 @@
               <button type="button" class="btn-outline lg-btn-stop" id="lg-btn-stop-bot" onclick="window.ledgerStopRemoteBot()" disabled>실행 중단</button>
             </div>
           </div>
+          <div id="lg-live-progress" class="lg-live-box" style="display:none;"></div>
           <div id="lg-bot-commands-list" class="lg-bot-cmd-list"></div>
         </div>
 
-        <!-- 1. EXECUTIVE KPI STRIP (4 COLUMNS / MOBILE 2x2) -->
-        <div id="lg-kpi-grid" class="lg-kpi-grid"></div>
-
-        <!-- WEEKLY WoW DELTA SUMMARY STRIP -->
-        <div id="lg-wow-bar" class="lg-wow-bar"></div>
-
-        <!-- 2. 4-CHART ANALYTICS GRID -->
-        <div class="lg-charts-grid">
-          <div class="lg-panel">
-            <div class="lg-panel-head">
-              <span class="lg-panel-title">01 // 채널별 응모 볼륨 &amp; 평균 단가</span>
-              <span class="lg-panel-meta" id="lg-meta-channels">—</span>
+        <!-- 3. EVENTS LEDGER TABLE -->
+        <div class="lg-ledger-block">
+          <div class="lg-toolbar">
+            <div class="lg-quick-filters">
+              <button type="button" class="lg-qfilter-btn active" data-lg-filter="all" onclick="window.ledgerSetQuickFilter('all')">전체</button>
+              <button type="button" class="lg-qfilter-btn" data-lg-filter="today" onclick="window.ledgerSetQuickFilter('today')">오늘</button>
+              <button type="button" class="lg-qfilter-btn" data-lg-filter="applied" onclick="window.ledgerSetQuickFilter('applied')">발표 대기</button>
+              <button type="button" class="lg-qfilter-btn" data-lg-filter="won" onclick="window.ledgerSetQuickFilter('won')">당첨</button>
+              <button type="button" class="lg-qfilter-btn" data-lg-filter="local_bot" onclick="window.ledgerSetQuickFilter('local_bot')">LOCAL BOT</button>
+              <button type="button" class="lg-qfilter-btn" data-lg-filter="pickle" onclick="window.ledgerSetQuickFilter('pickle')">PICKLE</button>
             </div>
-            <div class="lg-chart-wrap"><canvas id="lg-chart-channels"></canvas></div>
-          </div>
-
-          <div class="lg-panel">
-            <div class="lg-panel-head">
-              <span class="lg-panel-title">02 // 실행 주체 비교 (PICKLE vs LOCAL BOT)</span>
-              <span class="lg-panel-meta">SOURCE BENCHMARK</span>
-            </div>
-            <div class="lg-chart-wrap" style="height:155px;"><canvas id="lg-chart-sources"></canvas></div>
-            <table id="lg-source-table" class="lg-source-table"></table>
-          </div>
-
-          <div class="lg-panel">
-            <div class="lg-panel-head">
-              <span class="lg-panel-title">03 // 경품 단가 구간 분포</span>
-              <span class="lg-panel-meta" id="lg-meta-prices">—</span>
-            </div>
-            <div class="lg-chart-wrap"><canvas id="lg-chart-prices"></canvas></div>
-          </div>
-
-          <div class="lg-panel">
-            <div class="lg-panel-head">
-              <span class="lg-panel-title">04 // 일별 적립금 &amp; 응모 추이 (WoW 컬러)</span>
-              <div class="lg-panel-controls">
-                <span class="lg-panel-meta" id="lg-meta-daily">—</span>
-                <button type="button" class="lg-mini-btn active" data-lg-range="7d" onclick="window.ledgerSetDailyRange('7d')">7일</button>
-                <button type="button" class="lg-mini-btn" data-lg-range="all" onclick="window.ledgerSetDailyRange('all')">전체</button>
-              </div>
-            </div>
-            <div class="lg-chart-wrap"><canvas id="lg-chart-daily"></canvas></div>
-          </div>
-        </div>
-
-        <!-- 3. AUTO STRATEGY INSIGHTS PANEL -->
-        <div id="lg-insights-grid" class="lg-insights-grid"></div>
-
-        <!-- 4. INTERACTIVE DATA TABLES (4 SUB-TABS) -->
-        <div>
-          <div class="lg-subtabs-bar">
-            <div class="lg-subtab-btns">
-              <button type="button" class="lg-subtab-btn active" data-lg-tab="events" onclick="window.ledgerSwitchSubTab('events')">01. 응모·발표 관리</button>
-              <button type="button" class="lg-subtab-btn" data-lg-tab="gifticons" onclick="window.ledgerSwitchSubTab('gifticons')">02. 기프티콘 정산 장부</button>
-              <button type="button" class="lg-subtab-btn" data-lg-tab="panels" onclick="window.ledgerSwitchSubTab('panels')">03. 설문 패널 현황</button>
-              <button type="button" class="lg-subtab-btn" data-lg-tab="import" onclick="window.ledgerSwitchSubTab('import')">04. 피클 JSON 임포트</button>
+            <div class="lg-toolbar-right">
+              <input type="search" id="lg-search-events" class="lg-input lg-search" placeholder="제목·기관·경품 검색..." oninput="window.ledgerFilterEvents()" />
+              <button type="button" class="btn-outline" onclick="window.ledgerOpenImportModal()">피클 JSON 병합</button>
             </div>
           </div>
 
-          <!-- SUB-TAB 1: EVENTS -->
-          <div id="lg-view-events" class="lg-subview active">
-            <div class="lg-toolbar">
-              <div class="lg-filter-group">
-                <select id="lg-sort-events" class="lg-select" onchange="window.ledgerFilterEvents()">
-                  <option value="announce_asc">정렬: 발표 임박순</option>
-                  <option value="overdue">정렬: 발표 경과 미확인</option>
-                  <option value="price_desc">정렬: 고액 경품순</option>
-                  <option value="newest">정렬: 최신순</option>
-                </select>
-                <select id="lg-filter-source" class="lg-select" onchange="window.ledgerFilterEvents()">
-                  <option value="all">주체: 전체</option>
-                  <option value="pickle">피클 (pickle)</option>
-                  <option value="local_bot">로컬 봇 (local_bot)</option>
-                  <option value="manual">수동 (manual)</option>
-                </select>
-                <select id="lg-filter-channel" class="lg-select" onchange="window.ledgerFilterEvents()">
-                  <option value="all">채널: 전체</option>
-                  <option value="instagram">instagram</option>
-                  <option value="youtube">youtube</option>
-                  <option value="public_web">public_web</option>
-                  <option value="naver_form">naver_form</option>
-                  <option value="google_form">google_form</option>
-                  <option value="other">other</option>
-                </select>
-                <select id="lg-filter-status" class="lg-select" onchange="window.ledgerFilterEvents()">
-                  <option value="all">상태: 전체</option>
-                  <option value="applied">응모완료 (applied)</option>
-                  <option value="won">당첨 (won)</option>
-                  <option value="lost">미당첨 (lost)</option>
-                  <option value="candidate">후보 (candidate)</option>
-                </select>
-              </div>
-              <input type="search" id="lg-search-events" class="lg-input lg-search" placeholder="이벤트명·주최·경품 검색..." oninput="window.ledgerFilterEvents()" />
-            </div>
-
-            <div class="lg-table-wrap">
-              <table class="lg-table">
-                <thead>
-                  <tr>
-                    <th>주체</th>
-                    <th>채널</th>
-                    <th>이벤트명</th>
-                    <th>경품</th>
-                    <th class="lg-num">단가</th>
-                    <th>마감일</th>
-                    <th>발표일</th>
-                    <th>상태</th>
-                    <th class="lg-num">처리</th>
-                  </tr>
-                </thead>
-                <tbody id="lg-events-tbody"></tbody>
-              </table>
-              <div id="lg-events-foot" class="lg-table-foot"></div>
-            </div>
-          </div>
-
-          <!-- SUB-TAB 2: GIFTICONS -->
-          <div id="lg-view-gifticons" class="lg-subview">
-            <div class="lg-add-form" style="margin-top:14px;">
-              <h3 style="margin-bottom:12px;">+ 신규 기프티콘 정산 추가</h3>
-              <div class="lg-add-form-grid">
-                <div class="lg-field">
-                  <label>상품명 *</label>
-                  <input type="text" id="lg-gf-item" class="lg-input" placeholder="예: 스타벅스 아메리카노 T" />
-                </div>
-                <div class="lg-field">
-                  <label>출처 이벤트</label>
-                  <input type="text" id="lg-gf-host" class="lg-input" placeholder="주최/이벤트명" />
-                </div>
-                <div class="lg-field">
-                  <label>원가 (원)</label>
-                  <input type="number" id="lg-gf-retail" class="lg-input" placeholder="4500" />
-                </div>
-                <div class="lg-field">
-                  <label>판매/출금액 (원)</label>
-                  <input type="number" id="lg-gf-sold" class="lg-input" placeholder="3800" />
-                </div>
-                <div class="lg-field">
-                  <label>판매 플랫폼</label>
-                  <input type="text" id="lg-gf-platform" class="lg-input" placeholder="예: 니콘내콘, 팔라고" />
-                </div>
-                <div class="lg-field">
-                  <label>입금/메모</label>
-                  <input type="text" id="lg-gf-note" class="lg-input" placeholder="계좌/정산 메모" />
-                </div>
-                <div class="lg-field">
-                  <label>당첨일</label>
-                  <input type="date" id="lg-gf-wonat" class="lg-input" />
-                </div>
-                <div class="lg-field">
-                  <label>정산 상태</label>
-                  <select id="lg-gf-status" class="lg-select">
-                    <option value="pending">PENDING (보유)</option>
-                    <option value="listed">LISTED (등록)</option>
-                    <option value="sold">SOLD (판매)</option>
-                    <option value="settled">SETTLED (출금완료)</option>
-                  </select>
-                </div>
-              </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                <span id="lg-gf-form-msg" style="font-size:0.74rem;color:var(--muted);"></span>
-                <button type="button" class="btn" onclick="window.ledgerSubmitNewGifticon()">정산 내역 저장</button>
-              </div>
-            </div>
-
-            <div class="lg-table-wrap">
-              <table class="lg-table">
-                <thead>
-                  <tr>
-                    <th>상품명</th>
-                    <th>출처 이벤트</th>
-                    <th class="lg-num">원가</th>
-                    <th class="lg-num">판매/출금액</th>
-                    <th class="lg-num">현금화율</th>
-                    <th>플랫폼·메모</th>
-                    <th>당첨 → 정산일</th>
-                    <th>상태</th>
-                  </tr>
-                </thead>
-                <tbody id="lg-gifticons-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- SUB-TAB 3: SURVEY PANELS -->
-          <div id="lg-view-panels" class="lg-subview">
-            <div class="lg-panels-split">
-              <div class="lg-panel">
-                <div class="lg-panel-head">
-                  <span class="lg-panel-title">패널별 보유 잔액 분포</span>
-                  <span class="lg-panel-meta">PANEL_BALANCE</span>
-                </div>
-                <div id="lg-panel-bars" class="lg-panel-bars"></div>
-              </div>
-              <div class="lg-table-wrap">
-                <table class="lg-table">
-                  <thead>
-                    <tr>
-                      <th>패널명</th>
-                      <th class="lg-num">잔액(P)</th>
-                      <th>구분</th>
-                      <th>기준일</th>
-                      <th>상태 메모</th>
-                    </tr>
-                  </thead>
-                  <tbody id="lg-panels-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <!-- SUB-TAB 4: PICKLE JSON IMPORT -->
-          <div id="lg-view-import" class="lg-subview">
-            <div class="lg-panel" style="margin-top:14px;">
-              <div class="lg-panel-head">
-                <span class="lg-panel-title">피클 JSON 파일 원클릭 병합 (200건 청크 UPSERT)</span>
-                <span class="lg-panel-meta">SSALMEOK_FULL_*.JSON // SHA-1 DEDUP</span>
-              </div>
-              <div class="lg-file-upload-row">
-                <input type="file" id="lg-pickle-file-input" accept=".json" class="lg-input" />
-                <button type="button" class="btn" id="lg-btn-merge-file" onclick="window.ledgerMergePickleFile()">피클 JSON 병합</button>
-              </div>
-              <div id="lg-file-merge-msg" class="lg-panel-meta" style="min-height:18px;">파일을 선택하면 자동으로 정규화(form_url 추출 · 채널 통일 · dedup_key 해시) 후 병합합니다.</div>
-            </div>
-
-            <div class="lg-panel" style="margin-top:14px;">
-              <div class="lg-panel-head">
-                <span class="lg-panel-title">피클 JSON 텍스트 직접 임포트 (DEDUP_KEY 자동 중복 무시)</span>
-                <span class="lg-panel-meta">UPSERT // SSALMUK_EVENTS</span>
-              </div>
-              <textarea id="lg-inline-json-input" class="lg-import-textarea" placeholder='[{"source":"pickle","channel":"instagram","title":"...","event_url":"..."}]'></textarea>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                <span id="lg-inline-import-msg" style="font-size:0.75rem;color:var(--muted);"></span>
-                <button type="button" class="btn-outline" onclick="window.ledgerRunInlineImport()">텍스트 DB 반영</button>
-              </div>
-            </div>
+          <div class="lg-table-wrap">
+            <table class="lg-table">
+              <thead>
+                <tr>
+                  <th>출처</th>
+                  <th>이벤트명</th>
+                  <th>마감일</th>
+                  <th>상태</th>
+                  <th class="lg-num">처리</th>
+                </tr>
+              </thead>
+              <tbody id="lg-events-tbody"></tbody>
+            </table>
+            <div id="lg-events-foot" class="lg-table-foot"></div>
           </div>
         </div>
       </div>
@@ -1604,22 +1401,21 @@
 
   <!-- LEDGER PICKLE JSON IMPORT MODAL -->
   <div id="lg-import-modal" class="modal-backdrop" onclick="if (event.target === this) window.ledgerCloseImportModal()">
-    <div class="modal-box" style="max-width:640px;">
+    <div class="modal-box" style="max-width:520px;">
       <div class="auth-modal-head">
-        <h2>PICKLE JSON BATCH IMPORT</h2>
+        <h2>PICKLE JSON MERGE</h2>
         <button type="button" class="btn-sm" onclick="window.ledgerCloseImportModal()">CLOSE ✕</button>
       </div>
-      <p style="font-size:0.76rem;color:var(--muted);margin-bottom:12px;">
-        피클 JSON 배열 또는 <code>{"events":[...]}</code> 객체를 붙여넣으세요. <code>dedup_key</code> 기준으로 중복은 자동 무시됩니다.
+      <p style="font-size:0.75rem;color:var(--muted);margin-bottom:12px;">
+        <code>ssalmeok_full_*.json</code> 파일을 선택하면 200건씩 정규화·중복 병합(<code>dedup_key</code>)됩니다.
       </p>
-      <textarea id="lg-modal-json-input" class="lg-import-textarea" placeholder='[{"source":"pickle","channel":"instagram","title":"..."}]'></textarea>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-        <span id="lg-modal-import-msg" style="font-size:0.74rem;color:var(--muted);"></span>
-        <div style="display:flex;gap:8px;">
-          <button type="button" class="btn-outline" onclick="window.ledgerCloseImportModal()">CANCEL</button>
-          <button type="button" class="btn" onclick="window.ledgerRunModalImport()">IMPORT TO DB</button>
-        </div>
+      <div class="lg-file-upload-row">
+        <input type="file" id="lg-pickle-file-input" accept=".json" class="lg-input" style="flex:1;min-width:0;" />
+        <button type="button" class="btn" id="lg-btn-merge-file" onclick="window.ledgerMergePickleFile()">피클 JSON 병합</button>
       </div>
+      <div id="lg-file-merge-msg" class="lg-panel-meta" style="min-height:20px;"></div>
+    </div>
+  </div>
     </div>
   </div>
 
