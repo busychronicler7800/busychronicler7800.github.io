@@ -1068,3 +1068,118 @@
     if (m) m.classList.remove("open");
   };
 })();
+
+// === LEDGER_STOCK_ACCENT_JS_START ===
+(function () {
+  const RED_RGB = "255,255,255";
+  const BLUE_RGB = "59, 130, 246";
+
+  function getLedgerRoot() {
+    return (
+      document.querySelector('[id*="ledger" i]') ||
+      document.querySelector('[class*="ledger" i]') ||
+      document.body
+    );
+  }
+
+  function applyLedgerStockAccents() {
+    const root = getLedgerRoot();
+    if (!root) return;
+
+    const nodes = root.querySelectorAll("span, div, button, td, p, small, strong, b");
+    nodes.forEach((el) => {
+      if (el.children.length > 0) return;
+      const txt = (el.textContent || "").trim();
+      if (!txt || txt.length > 28) return;
+      const tag = el.tagName.toLowerCase();
+
+      if (tag === "button") {
+        if (/^(당첨|정산\/수정|정산|수령 완료)$/.test(txt) || txt.includes("당첨 수동")) {
+          el.classList.add("ld-btn-red");
+          if (txt === "당첨" || txt.includes("당첨 수동")) el.classList.add("ld-accent-red");
+        } else if (/^(미당첨|실행 중단|중단 요청 중\.\.\.)$/.test(txt)) {
+          el.classList.add("ld-btn-blue");
+        }
+        return;
+      }
+
+      if (/^(WON|DONE|당첨|정산 완료|수령 완료|LOCAL BOT)$/i.test(txt)) {
+        el.classList.add("ld-accent-red");
+      } else if (/^(LOST|FAILED|미당첨|실패|중단|PICKLE|RUNNING|진행 중)$/i.test(txt)) {
+        el.classList.add("ld-accent-blue");
+      } else if (/^\+\d/.test(txt) || /\(\+\d/.test(txt)) {
+        el.classList.add("ld-text-red");
+      } else if (/^-\d/.test(txt) || /\(-\d/.test(txt)) {
+        el.classList.add("ld-text-blue");
+      }
+    });
+
+    root.querySelectorAll('[class*="kpi" i], [class*="card" i], [class*="stat" i]').forEach((card) => {
+      const ct = card.textContent || "";
+      const valEl = card.querySelector('[class*="val" i], [class*="num" i], strong, h2, h3');
+      if (!valEl) return;
+      if (ct.includes("당첨 건수") || ct.includes("확정 수익") || ct.includes("실현 현금")) {
+        valEl.classList.add("ld-text-red");
+      }
+    });
+
+    root.querySelectorAll("svg rect").forEach((rect) => {
+      const cls = (rect.getAttribute("class") || "").toLowerCase();
+      const fill = (rect.getAttribute("fill") || "").toLowerCase();
+      if (fill === "none" || fill === "transparent") return;
+      if (cls.includes("bot") || cls.includes("local") || cls.includes("won") || fill === "#ffffff" || fill === "#fff" || fill === "#f5f5f5") {
+        rect.setAttribute("fill", `rgba(${RED_RGB}, 0.72)`);
+      } else if (cls.includes("pickle") || cls.includes("manual") || cls.includes("other") || fill.startsWith("#5") || fill.startsWith("#6") || fill.startsWith("#7") || fill.startsWith("#8") || fill.startsWith("#9") || fill.startsWith("rgba(255")) {
+        rect.setAttribute("fill", `rgba(${BLUE_RGB}, 0.58)`);
+      }
+    });
+
+    root.querySelectorAll('[class*="bar" i], [class*="fill" i], [class*="progress" i]').forEach((el) => {
+      const cls = (el.className || "").toString().toLowerCase();
+      if (cls.includes("wrap") || cls.includes("track") || cls.includes("bg") || cls.includes("container")) return;
+      if (cls.includes("bot") || cls.includes("local") || cls.includes("live") || cls.includes("won")) {
+        el.classList.add("ld-hbar-red");
+      } else if (cls.includes("pickle") || cls.includes("channel") || cls.includes("scan") || cls.includes("fill")) {
+        el.classList.add("ld-hbar-blue");
+      }
+    });
+
+    if (window.Chart && window.Chart.instances) {
+      const list = Array.isArray(window.Chart.instances)
+        ? window.Chart.instances
+        : Object.values(window.Chart.instances);
+      list.forEach((ch) => {
+        if (!ch || !ch.canvas || !root.contains(ch.canvas) || ch._ldStockStyled) return;
+        const ds = (ch.data && ch.data.datasets) || [];
+        ds.forEach((d, idx) => {
+          const lbl = (d.label || "").toLowerCase();
+          const isRed = lbl.includes("bot") || lbl.includes("local") || lbl.includes("당첨") || idx === 0;
+          d.backgroundColor = isRed ? `rgba(${RED_RGB}, 0.68)` : `rgba(${BLUE_RGB}, 0.55)`;
+          d.borderColor = isRed ? `rgba(${RED_RGB}, 0.92)` : `rgba(${BLUE_RGB}, 0.85)`;
+          d.borderWidth = 1;
+        });
+        ch._ldStockStyled = true;
+        try { ch.update("none"); } catch (_) {}
+      });
+    }
+  }
+
+  let _timer = null;
+  function scheduleApply() {
+    if (_timer) clearTimeout(_timer);
+    _timer = setTimeout(applyLedgerStockAccents, 80);
+  }
+
+  const obs = new MutationObserver(scheduleApply);
+  function init() {
+    applyLedgerStockAccents();
+    obs.observe(document.body, { childList: true, subtree: true });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+// === LEDGER_STOCK_ACCENT_JS_END ===

@@ -678,60 +678,59 @@
     grid-template-columns: 1fr;
   }
 }
+
 /* === LEDGER_STOCK_ACCENT_START === */
 :root {
-  --ledger-red-rgb: 0, 0, 0;
-  --ledger-blue-rgb: 59, 130, 246;
-  --ledger-red-text: rgba(var(--ledger-red-rgb), 0.92);
-  --ledger-red-bg: rgba(var(--ledger-red-rgb), 0.14);
-  --ledger-red-border: rgba(var(--ledger-red-rgb), 0.38);
-  --ledger-blue-text: rgba(var(--ledger-blue-rgb), 0.92);
-  --ledger-blue-bg: rgba(var(--ledger-blue-rgb), 0.14);
-  --ledger-blue-border: rgba(var(--ledger-blue-rgb), 0.38);
+  --ld-red-rgb: 255,255,255;
+  --ld-blue-rgb: 59, 130, 246;
+  --ld-red-text: rgba(var(--ld-red-rgb), 0.92);
+  --ld-red-bg: rgba(var(--ld-red-rgb), 0.14);
+  --ld-red-bg-strong: rgba(var(--ld-red-rgb), 0.24);
+  --ld-red-border: rgba(var(--ld-red-rgb), 0.42);
+  --ld-blue-text: rgba(var(--ld-blue-rgb), 0.92);
+  --ld-blue-bg: rgba(var(--ld-blue-rgb), 0.14);
+  --ld-blue-bg-strong: rgba(var(--ld-blue-rgb), 0.24);
+  --ld-blue-border: rgba(var(--ld-blue-rgb), 0.42);
 }
 
-/* 당첨 / 수익 / 성공 / 상승 (주식 탭 빨강 + 투명도) */
-.status-won, .badge-won, .tone-won, .tone-ok, .is-won,
-.cmd-done, .status-done, .delta-up, .is-up, .val-up,
-[data-status="won"], [data-status="done"], [data-tone="won"] {
-  color: var(--ledger-red-text) !important;
-  background-color: var(--ledger-red-bg) !important;
-  border-color: var(--ledger-red-border) !important;
+.ld-accent-red {
+  color: var(--ld-red-text) !important;
+  background-color: var(--ld-red-bg) !important;
+  border-color: var(--ld-red-border) !important;
 }
-
-/* 미당첨 / 실패 / 하락 / 진행 중 (주식 탭 파랑 + 투명도) */
-.status-lost, .badge-lost, .tone-lost, .is-lost,
-.cmd-failed, .status-failed, .cmd-running, .status-running,
-.delta-down, .is-down, .val-down,
-[data-status="lost"], [data-status="failed"], [data-status="running"] {
-  color: var(--ledger-blue-text) !important;
-  background-color: var(--ledger-blue-bg) !important;
-  border-color: var(--ledger-blue-border) !important;
+.ld-accent-blue {
+  color: var(--ld-blue-text) !important;
+  background-color: var(--ld-blue-bg) !important;
+  border-color: var(--ld-blue-border) !important;
 }
-
-/* 차트 막대 & 실시간 진행률 바 */
-.ledger-bar-bot, .bar-local, .progress-fill, .live-progress-fill {
-  background: linear-gradient(90deg, rgba(var(--ledger-red-rgb), 0.45), rgba(var(--ledger-red-rgb), 0.82)) !important;
+.ld-text-red {
+  color: var(--ld-red-text) !important;
 }
-.ledger-bar-pickle, .bar-pickle, .channel-bar-fill, .scan-progress-fill {
-  background: linear-gradient(90deg, rgba(var(--ledger-blue-rgb), 0.35), rgba(var(--ledger-blue-rgb), 0.72)) !important;
+.ld-text-blue {
+  color: var(--ld-blue-text) !important;
 }
-
-/* 당첨 / 미당첨 / 중단 버튼 호버 피드백 */
-button[data-action="won"]:hover, .btn-win:hover, .btn-won:hover {
-  color: var(--ledger-red-text) !important;
-  background-color: var(--ledger-red-bg) !important;
-  border-color: var(--ledger-red-border) !important;
+.ld-btn-red:hover {
+  color: var(--ld-red-text) !important;
+  background-color: var(--ld-red-bg-strong) !important;
+  border-color: var(--ld-red-border) !important;
 }
-button[data-action="lost"]:hover, .btn-loss:hover, .btn-lost:hover, .btn-stop:hover {
-  color: var(--ledger-blue-text) !important;
-  background-color: var(--ledger-blue-bg) !important;
-  border-color: var(--ledger-blue-border) !important;
+.ld-btn-blue:hover {
+  color: var(--ld-blue-text) !important;
+  background-color: var(--ld-blue-bg-strong) !important;
+  border-color: var(--ld-blue-border) !important;
 }
-
-.ledgerUpdateEventStatus, .totalWonValue, .wonCount, .won_at {
-  color: var(--ledger-red-text);
-  background-color: var(--ledger-red-bg);
-  border-color: var(--ledger-red-border);
+.ld-bar-red {
+  background: linear-gradient(180deg, rgba(var(--ld-red-rgb), 0.78), rgba(var(--ld-red-rgb), 0.32)) !important;
+  border-color: rgba(var(--ld-red-rgb), 0.55) !important;
+}
+.ld-bar-blue {
+  background: linear-gradient(180deg, rgba(var(--ld-blue-rgb), 0.72), rgba(var(--ld-blue-rgb), 0.28)) !important;
+  border-color: rgba(var(--ld-blue-rgb), 0.50) !important;
+}
+.ld-hbar-red {
+  background: linear-gradient(90deg, rgba(var(--ld-red-rgb), 0.35), rgba(var(--ld-red-rgb), 0.78)) !important;
+}
+.ld-hbar-blue {
+  background: linear-gradient(90deg, rgba(var(--ld-blue-rgb), 0.32), rgba(var(--ld-blue-rgb), 0.72)) !important;
 }
 /* === LEDGER_STOCK_ACCENT_END === */
