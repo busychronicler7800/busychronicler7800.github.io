@@ -1071,32 +1071,91 @@
 
 // === LEDGER_STOCK_ACCENT_JS_START ===
 (function () {
-  const RED_RGB = "255,255,255";
-  const BLUE_RGB = "59, 130, 246";
+  const RED_TXT = "rgba(248, 113, 113, 0.95)";
+  const RED_BG = "rgba(239, 68, 68, 0.16)";
+  const RED_BG_HOVER = "rgba(239, 68, 68, 0.28)";
+  const RED_BD = "rgba(239, 68, 68, 0.45)";
+  const BLUE_TXT = "rgba(96, 165, 250, 0.95)";
+  const BLUE_BG = "rgba(59, 130, 246, 0.16)";
+  const BLUE_BG_HOVER = "rgba(59, 130, 246, 0.28)";
+  const BLUE_BD = "rgba(59, 130, 246, 0.45)";
 
-  function getLedgerRoot() {
-    return (
-      document.querySelector('[id*="ledger" i]') ||
-      document.querySelector('[class*="ledger" i]') ||
-      document.body
+  function ensureStyleTag() {
+    if (document.getElementById("ld-stock-accent-style")) return;
+    const st = document.createElement("style");
+    st.id = "ld-stock-accent-style";
+    st.textContent = `
+      .ld-accent-red {
+        color: ${RED_TXT} !important;
+        background-color: ${RED_BG} !important;
+        border-color: ${RED_BD} !important;
+      }
+      .ld-accent-blue {
+        color: ${BLUE_TXT} !important;
+        background-color: ${BLUE_BG} !important;
+        border-color: ${BLUE_BD} !important;
+      }
+      .ld-text-red { color: ${RED_TXT} !important; }
+      .ld-text-blue { color: ${BLUE_TXT} !important; }
+      .ld-btn-red {
+        color: ${RED_TXT} !important;
+        border-color: ${RED_BD} !important;
+      }
+      .ld-btn-red:hover { background-color: ${RED_BG_HOVER} !important; }
+      .ld-btn-blue {
+        color: ${BLUE_TXT} !important;
+        border-color: ${BLUE_BD} !important;
+      }
+      .ld-btn-blue:hover { background-color: ${BLUE_BG_HOVER} !important; }
+      .ld-hbar-red {
+        background: linear-gradient(90deg, rgba(239, 68, 68, 0.32), rgba(239, 68, 68, 0.80)) !important;
+        border-color: ${RED_BD} !important;
+      }
+      .ld-hbar-blue {
+        background: linear-gradient(90deg, rgba(59, 130, 246, 0.28), rgba(59, 130, 246, 0.72)) !important;
+        border-color: ${BLUE_BD} !important;
+      }
+      .ld-vbar-red {
+        background: linear-gradient(180deg, rgba(239, 68, 68, 0.82), rgba(239, 68, 68, 0.30)) !important;
+      }
+      .ld-vbar-blue {
+        background: linear-gradient(180deg, rgba(59, 130, 246, 0.75), rgba(59, 130, 246, 0.25)) !important;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function findLedgerRoot() {
+    const cands = Array.from(document.querySelectorAll("section, main, div")).filter((el) => {
+      if (el.closest("nav, header")) return false;
+      const idCls = ((el.id || "") + " " + (typeof el.className === "string" ? el.className : "")).toLowerCase();
+      return idCls.includes("ledger") && el.querySelectorAll("*").length > 15;
+    });
+    if (cands.length > 0) {
+      const exact = cands.find((el) => (el.textContent || "").includes("SSALMUK LEDGER"));
+      return exact || cands[cands.length - 1];
+    }
+    const sections = Array.from(document.querySelectorAll("section, main, div")).filter(
+      (el) => !el.closest("nav, header") && (el.textContent || "").includes("SSALMUK LEDGER")
     );
+    return sections.length ? sections[sections.length - 1] : null;
   }
 
   function applyLedgerStockAccents() {
-    const root = getLedgerRoot();
+    ensureStyleTag();
+    const root = findLedgerRoot();
     if (!root) return;
 
-    const nodes = root.querySelectorAll("span, div, button, td, p, small, strong, b");
-    nodes.forEach((el) => {
-      if (el.children.length > 0) return;
+    root.querySelectorAll("span, div, button, td, p, small, strong, b, a").forEach((el) => {
+      if (el.children.length > 1) return;
       const txt = (el.textContent || "").trim();
-      if (!txt || txt.length > 28) return;
+      if (!txt || txt.length > 32) return;
       const tag = el.tagName.toLowerCase();
 
       if (tag === "button") {
         if (/^(당첨|정산\/수정|정산|수령 완료)$/.test(txt) || txt.includes("당첨 수동")) {
           el.classList.add("ld-btn-red");
-          if (txt === "당첨" || txt.includes("당첨 수동")) el.classList.add("ld-accent-red");
+          if (txt.includes("당첨 수동")) el.classList.add("ld-accent-red");
         } else if (/^(미당첨|실행 중단|중단 요청 중\.\.\.)$/.test(txt)) {
           el.classList.add("ld-btn-blue");
         }
@@ -1105,7 +1164,7 @@
 
       if (/^(WON|DONE|당첨|정산 완료|수령 완료|LOCAL BOT)$/i.test(txt)) {
         el.classList.add("ld-accent-red");
-      } else if (/^(LOST|FAILED|미당첨|실패|중단|PICKLE|RUNNING|진행 중)$/i.test(txt)) {
+      } else if (/^(LOST|FAILED|미당첨|실패|중단|PICKLE|RUNNING|PENDING|진행 중|대기 중)$/i.test(txt)) {
         el.classList.add("ld-accent-blue");
       } else if (/^\+\d/.test(txt) || /\(\+\d/.test(txt)) {
         el.classList.add("ld-text-red");
@@ -1114,72 +1173,92 @@
       }
     });
 
-    root.querySelectorAll('[class*="kpi" i], [class*="card" i], [class*="stat" i]').forEach((card) => {
-      const ct = card.textContent || "";
-      const valEl = card.querySelector('[class*="val" i], [class*="num" i], strong, h2, h3');
-      if (!valEl) return;
+    root.querySelectorAll("div, section, article").forEach((card) => {
+      if (card.children.length === 0 || card.children.length > 8) return;
+      const ct = (card.textContent || "").trim();
+      if (ct.length > 120) return;
       if (ct.includes("당첨 건수") || ct.includes("확정 수익") || ct.includes("실현 현금")) {
-        valEl.classList.add("ld-text-red");
+        card.querySelectorAll("div, span, strong, h2, h3, p").forEach((el) => {
+          if (el.children.length > 0) return;
+          const t = (el.textContent || "").trim();
+          if (/^\d[\d,]*\s*(건|원|%)$/.test(t)) {
+            el.classList.add("ld-text-red");
+          }
+        });
       }
     });
 
     root.querySelectorAll("svg rect").forEach((rect) => {
+      const w = parseFloat(rect.getAttribute("width") || "0");
+      const h = parseFloat(rect.getAttribute("height") || "0");
+      if (w <= 0 || h <= 0) return;
       const cls = (rect.getAttribute("class") || "").toLowerCase();
-      const fill = (rect.getAttribute("fill") || "").toLowerCase();
-      if (fill === "none" || fill === "transparent") return;
-      if (cls.includes("bot") || cls.includes("local") || cls.includes("won") || fill === "#ffffff" || fill === "#fff" || fill === "#f5f5f5") {
-        rect.setAttribute("fill", `rgba(${RED_RGB}, 0.72)`);
-      } else if (cls.includes("pickle") || cls.includes("manual") || cls.includes("other") || fill.startsWith("#5") || fill.startsWith("#6") || fill.startsWith("#7") || fill.startsWith("#8") || fill.startsWith("#9") || fill.startsWith("rgba(255")) {
-        rect.setAttribute("fill", `rgba(${BLUE_RGB}, 0.58)`);
+      const rawFill = (rect.getAttribute("fill") || "").toLowerCase();
+      const compFill = (window.getComputedStyle(rect).fill || "").toLowerCase();
+      if (rawFill === "none" || rawFill === "transparent" || compFill === "none") return;
+
+      if (cls.includes("bot") || cls.includes("local") || cls.includes("won") || rawFill.includes("fff") || compFill === "rgb(255, 255, 255)") {
+        rect.style.setProperty("fill", "rgba(239, 68, 68, 0.78)", "important");
+      } else if (cls.includes("pickle") || cls.includes("manual") || cls.includes("other") || cls.includes("bar") || compFill.startsWith("rgb(")) {
+        rect.style.setProperty("fill", "rgba(59, 130, 246, 0.58)", "important");
       }
     });
 
-    root.querySelectorAll('[class*="bar" i], [class*="fill" i], [class*="progress" i]').forEach((el) => {
-      const cls = (el.className || "").toString().toLowerCase();
-      if (cls.includes("wrap") || cls.includes("track") || cls.includes("bg") || cls.includes("container")) return;
-      if (cls.includes("bot") || cls.includes("local") || cls.includes("live") || cls.includes("won")) {
-        el.classList.add("ld-hbar-red");
-      } else if (cls.includes("pickle") || cls.includes("channel") || cls.includes("scan") || cls.includes("fill")) {
-        el.classList.add("ld-hbar-blue");
+    root.querySelectorAll("div, span").forEach((el) => {
+      const cls = (typeof el.className === "string" ? el.className : "").toLowerCase();
+      if (!cls || cls.includes("wrap") || cls.includes("track") || cls.includes("container") || cls.includes("grid") || cls.includes("row") || cls.includes("label")) return;
+      if (cls.includes("bar") || cls.includes("fill") || cls.includes("progress")) {
+        const st = window.getComputedStyle(el);
+        const h = parseFloat(st.height) || 0;
+        const w = parseFloat(st.width) || 0;
+        if (w <= 0 || h <= 0 || h > 260) return;
+        const isVertical = h > w * 1.2;
+        if (cls.includes("bot") || cls.includes("local") || cls.includes("live") || cls.includes("won") || cls.includes("main")) {
+          el.classList.add(isVertical ? "ld-vbar-red" : "ld-hbar-red");
+        } else {
+          el.classList.add(isVertical ? "ld-vbar-blue" : "ld-hbar-blue");
+        }
       }
     });
 
-    if (window.Chart && window.Chart.instances) {
-      const list = Array.isArray(window.Chart.instances)
-        ? window.Chart.instances
-        : Object.values(window.Chart.instances);
-      list.forEach((ch) => {
-        if (!ch || !ch.canvas || !root.contains(ch.canvas) || ch._ldStockStyled) return;
+    if (window.Chart) {
+      const insts = window.Chart.instances
+        ? (Array.isArray(window.Chart.instances) ? window.Chart.instances : Object.values(window.Chart.instances))
+        : [];
+      insts.forEach((ch) => {
+        if (!ch || !ch.canvas || !root.contains(ch.canvas) || ch._ldStockStyledV3) return;
         const ds = (ch.data && ch.data.datasets) || [];
         ds.forEach((d, idx) => {
           const lbl = (d.label || "").toLowerCase();
           const isRed = lbl.includes("bot") || lbl.includes("local") || lbl.includes("당첨") || idx === 0;
-          d.backgroundColor = isRed ? `rgba(${RED_RGB}, 0.68)` : `rgba(${BLUE_RGB}, 0.55)`;
-          d.borderColor = isRed ? `rgba(${RED_RGB}, 0.92)` : `rgba(${BLUE_RGB}, 0.85)`;
+          d.backgroundColor = isRed ? "rgba(239, 68, 68, 0.72)" : "rgba(59, 130, 246, 0.56)";
+          d.borderColor = isRed ? "rgba(239, 68, 68, 0.95)" : "rgba(59, 130, 246, 0.88)";
           d.borderWidth = 1;
         });
-        ch._ldStockStyled = true;
+        ch._ldStockStyledV3 = true;
         try { ch.update("none"); } catch (_) {}
       });
     }
   }
 
-  let _timer = null;
-  function scheduleApply() {
-    if (_timer) clearTimeout(_timer);
-    _timer = setTimeout(applyLedgerStockAccents, 80);
+  let _t = null;
+  function schedule() {
+    if (_t) clearTimeout(_t);
+    _t = setTimeout(applyLedgerStockAccents, 100);
   }
 
-  const obs = new MutationObserver(scheduleApply);
-  function init() {
+  const obs = new MutationObserver(schedule);
+  function boot() {
     applyLedgerStockAccents();
     obs.observe(document.body, { childList: true, subtree: true });
+    setTimeout(applyLedgerStockAccents, 500);
+    setTimeout(applyLedgerStockAccents, 1500);
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
+    document.addEventListener("DOMContentLoaded", boot);
   } else {
-    init();
+    boot();
   }
 })();
 // === LEDGER_STOCK_ACCENT_JS_END ===
