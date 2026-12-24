@@ -1071,58 +1071,64 @@
 
 // === LEDGER_STOCK_ACCENT_JS_START ===
 (function () {
-  const RED_TXT = "rgba(248, 113, 113, 0.95)";
-  const RED_BG = "rgba(239, 68, 68, 0.16)";
-  const RED_BG_HOVER = "rgba(239, 68, 68, 0.28)";
-  const RED_BD = "rgba(239, 68, 68, 0.45)";
-  const BLUE_TXT = "rgba(96, 165, 250, 0.95)";
-  const BLUE_BG = "rgba(59, 130, 246, 0.16)";
-  const BLUE_BG_HOVER = "rgba(59, 130, 246, 0.28)";
-  const BLUE_BD = "rgba(59, 130, 246, 0.45)";
+  const RED_TXT = "rgba(248, 113, 113, 0.92)";
+  const RED_BG = "rgba(239, 68, 68, 0.12)";
+  const RED_BG_HOVER = "rgba(239, 68, 68, 0.24)";
+  const RED_BD = "rgba(239, 68, 68, 0.36)";
+  const BLUE_TXT = "rgba(96, 165, 250, 0.92)";
+  const BLUE_BG = "rgba(59, 130, 246, 0.12)";
+  const BLUE_BG_HOVER = "rgba(59, 130, 246, 0.24)";
+  const BLUE_BD = "rgba(59, 130, 246, 0.36)";
 
   function ensureStyleTag() {
-    if (document.getElementById("ld-stock-accent-style")) return;
-    const st = document.createElement("style");
-    st.id = "ld-stock-accent-style";
+    let st = document.getElementById("ld-stock-accent-style");
+    if (!st) {
+      st = document.createElement("style");
+      st.id = "ld-stock-accent-style";
+      document.head.appendChild(st);
+    }
     st.textContent = `
-      .ld-accent-red {
+      .ld-pill-red {
         color: ${RED_TXT} !important;
         background-color: ${RED_BG} !important;
         border-color: ${RED_BD} !important;
       }
-      .ld-accent-blue {
+      .ld-pill-blue {
         color: ${BLUE_TXT} !important;
         background-color: ${BLUE_BG} !important;
         border-color: ${BLUE_BD} !important;
       }
       .ld-text-red { color: ${RED_TXT} !important; }
       .ld-text-blue { color: ${BLUE_TXT} !important; }
-      .ld-btn-red {
+      .ld-hover-red:hover {
         color: ${RED_TXT} !important;
+        background-color: ${RED_BG_HOVER} !important;
         border-color: ${RED_BD} !important;
       }
-      .ld-btn-red:hover { background-color: ${RED_BG_HOVER} !important; }
-      .ld-btn-blue {
+      .ld-hover-blue:hover {
         color: ${BLUE_TXT} !important;
+        background-color: ${BLUE_BG_HOVER} !important;
         border-color: ${BLUE_BD} !important;
       }
-      .ld-btn-blue:hover { background-color: ${BLUE_BG_HOVER} !important; }
-      .ld-hbar-red {
+      .ld-fill-red {
         background: linear-gradient(90deg, rgba(239, 68, 68, 0.32), rgba(239, 68, 68, 0.80)) !important;
-        border-color: ${RED_BD} !important;
       }
-      .ld-hbar-blue {
+      .ld-fill-blue {
         background: linear-gradient(90deg, rgba(59, 130, 246, 0.28), rgba(59, 130, 246, 0.72)) !important;
-        border-color: ${BLUE_BD} !important;
       }
-      .ld-vbar-red {
-        background: linear-gradient(180deg, rgba(239, 68, 68, 0.82), rgba(239, 68, 68, 0.30)) !important;
+      .ld-vseg-red {
+        background: linear-gradient(180deg, rgba(239, 68, 68, 0.85), rgba(239, 68, 68, 0.42)) !important;
       }
-      .ld-vbar-blue {
-        background: linear-gradient(180deg, rgba(59, 130, 246, 0.75), rgba(59, 130, 246, 0.25)) !important;
+      .ld-vseg-blue {
+        background: linear-gradient(180deg, rgba(59, 130, 246, 0.72), rgba(59, 130, 246, 0.32)) !important;
       }
     `;
-    document.head.appendChild(st);
+  }
+
+  function parseRgb(str) {
+    const m = (str || "").match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\)/);
+    if (!m) return null;
+    return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
   }
 
   function findLedgerRoot() {
@@ -1146,33 +1152,7 @@
     const root = findLedgerRoot();
     if (!root) return;
 
-    root.querySelectorAll("span, div, button, td, p, small, strong, b, a").forEach((el) => {
-      if (el.children.length > 1) return;
-      const txt = (el.textContent || "").trim();
-      if (!txt || txt.length > 32) return;
-      const tag = el.tagName.toLowerCase();
-
-      if (tag === "button") {
-        if (/^(당첨|정산\/수정|정산|수령 완료)$/.test(txt) || txt.includes("당첨 수동")) {
-          el.classList.add("ld-btn-red");
-          if (txt.includes("당첨 수동")) el.classList.add("ld-accent-red");
-        } else if (/^(미당첨|실행 중단|중단 요청 중\.\.\.)$/.test(txt)) {
-          el.classList.add("ld-btn-blue");
-        }
-        return;
-      }
-
-      if (/^(WON|DONE|당첨|정산 완료|수령 완료|LOCAL BOT)$/i.test(txt)) {
-        el.classList.add("ld-accent-red");
-      } else if (/^(LOST|FAILED|미당첨|실패|중단|PICKLE|RUNNING|PENDING|진행 중|대기 중)$/i.test(txt)) {
-        el.classList.add("ld-accent-blue");
-      } else if (/^\+\d/.test(txt) || /\(\+\d/.test(txt)) {
-        el.classList.add("ld-text-red");
-      } else if (/^-\d/.test(txt) || /\(-\d/.test(txt)) {
-        el.classList.add("ld-text-blue");
-      }
-    });
-
+    // 1) 상단 KPI 카드: '당첨 건수' / '확정 수익' 숫자만 빨강 텍스트
     root.querySelectorAll("div, section, article").forEach((card) => {
       if (card.children.length === 0 || card.children.length > 8) return;
       const ct = (card.textContent || "").trim();
@@ -1181,62 +1161,135 @@
         card.querySelectorAll("div, span, strong, h2, h3, p").forEach((el) => {
           if (el.children.length > 0) return;
           const t = (el.textContent || "").trim();
-          if (/^\d[\d,]*\s*(건|원|%)$/.test(t)) {
-            el.classList.add("ld-text-red");
+          if (/^\d[\d,]*\s*(건|원|%)$/.test(t)) el.classList.add("ld-text-red");
+        });
+      }
+    });
+
+    // 2) 배지 · 상태 · 테이블 액션 버튼 (필터 툴바 버튼은 건드리지 않음)
+    root.querySelectorAll("span, div, button, td").forEach((el) => {
+      if (el.children.length > 0) return;
+      const txt = (el.textContent || "").trim();
+      if (!txt || txt.length > 24) return;
+      const tag = el.tagName.toLowerCase();
+
+      if (tag === "button") {
+        if (el.closest("tr, tbody")) {
+          if (/^(당첨|정산\/수정|정산)$/.test(txt)) el.classList.add("ld-hover-red");
+          else if (/^(미당첨)$/.test(txt)) el.classList.add("ld-hover-blue");
+        } else if (txt.includes("당첨 수동")) {
+          el.classList.add("ld-pill-red", "ld-hover-red");
+        } else if (/^(실행 중단|중단 요청 중\.\.\.)$/.test(txt)) {
+          el.classList.add("ld-hover-blue");
+        }
+        return;
+      }
+
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 160 || rect.height > 36) return;
+
+      if (/^(WON|DONE|당첨|정산 완료|수령 완료|LOCAL BOT)$/i.test(txt)) {
+        el.classList.add("ld-pill-red");
+      } else if (/^(LOST|FAILED|미당첨|실패|중단|PICKLE|RUNNING|진행 중)$/i.test(txt)) {
+        el.classList.add("ld-pill-blue");
+      } else if (/^\+\d/.test(txt) || /\(\+\d/.test(txt)) {
+        el.classList.add("ld-text-red");
+      } else if (/^-\d/.test(txt) || /\(-\d/.test(txt)) {
+        el.classList.add("ld-text-blue");
+      }
+    });
+
+    // 3) '최근 14일 일별 응모 추이' 차트 카드만 정밀 타겟팅
+    const chartCard = Array.from(root.querySelectorAll("div, section, article")).find((el) => {
+      const t = el.textContent || "";
+      return t.includes("최근 14일 일별 응모 추이") && !t.includes("REMOTE BOT RUNNER") && !t.includes("채널별 응모 비중");
+    });
+
+    if (chartCard) {
+      // 3-a) SVG 막대
+      chartCard.querySelectorAll("svg").forEach((svg) => {
+        const sb = svg.getBoundingClientRect();
+        svg.querySelectorAll("rect").forEach((rect) => {
+          const rb = rect.getBoundingClientRect();
+          if (rb.width <= 0 || rb.height <= 0) return;
+          if (sb.width > 0 && rb.width > sb.width * 0.45) return;
+          const fill = parseRgb(window.getComputedStyle(rect).fill);
+          if (!fill || fill.a === 0) return;
+          const lum = (fill.r + fill.g + fill.b) / 3;
+          if (lum >= 185) {
+            rect.style.setProperty("fill", "rgba(239, 68, 68, 0.80)", "important");
+          } else if (lum >= 45) {
+            rect.style.setProperty("fill", "rgba(59, 130, 246, 0.58)", "important");
           }
         });
-      }
-    });
+      });
 
-    root.querySelectorAll("svg rect").forEach((rect) => {
-      const w = parseFloat(rect.getAttribute("width") || "0");
-      const h = parseFloat(rect.getAttribute("height") || "0");
-      if (w <= 0 || h <= 0) return;
-      const cls = (rect.getAttribute("class") || "").toLowerCase();
-      const rawFill = (rect.getAttribute("fill") || "").toLowerCase();
-      const compFill = (window.getComputedStyle(rect).fill || "").toLowerCase();
-      if (rawFill === "none" || rawFill === "transparent" || compFill === "none") return;
-
-      if (cls.includes("bot") || cls.includes("local") || cls.includes("won") || rawFill.includes("fff") || compFill === "rgb(255, 255, 255)") {
-        rect.style.setProperty("fill", "rgba(239, 68, 68, 0.78)", "important");
-      } else if (cls.includes("pickle") || cls.includes("manual") || cls.includes("other") || cls.includes("bar") || compFill.startsWith("rgb(")) {
-        rect.style.setProperty("fill", "rgba(59, 130, 246, 0.58)", "important");
-      }
-    });
-
-    root.querySelectorAll("div, span").forEach((el) => {
-      const cls = (typeof el.className === "string" ? el.className : "").toLowerCase();
-      if (!cls || cls.includes("wrap") || cls.includes("track") || cls.includes("container") || cls.includes("grid") || cls.includes("row") || cls.includes("label")) return;
-      if (cls.includes("bar") || cls.includes("fill") || cls.includes("progress")) {
-        const st = window.getComputedStyle(el);
-        const h = parseFloat(st.height) || 0;
-        const w = parseFloat(st.width) || 0;
-        if (w <= 0 || h <= 0 || h > 260) return;
-        const isVertical = h > w * 1.2;
-        if (cls.includes("bot") || cls.includes("local") || cls.includes("live") || cls.includes("won") || cls.includes("main")) {
-          el.classList.add(isVertical ? "ld-vbar-red" : "ld-hbar-red");
-        } else {
-          el.classList.add(isVertical ? "ld-vbar-blue" : "ld-hbar-blue");
+      // 3-b) DIV 기반 세로 막대 & 범례 스와치 (텍스트 없는 순수 빈 요소만)
+      chartCard.querySelectorAll("div, span").forEach((el) => {
+        if (el.children.length > 0 || (el.textContent || "").trim() !== "") return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.width > 42 || r.height < 2 || r.height > 260) return;
+        const bg = parseRgb(window.getComputedStyle(el).backgroundColor);
+        if (!bg || bg.a === 0) return;
+        const lum = (bg.r + bg.g + bg.b) / 3;
+        const isLegend = r.width <= 14 && r.height <= 14;
+        if (lum >= 185) {
+          el.classList.add(isLegend ? "ld-fill-red" : "ld-vseg-red");
+        } else if (lum >= 45) {
+          el.classList.add(isLegend ? "ld-fill-blue" : "ld-vseg-blue");
         }
+      });
+
+      // 3-c) Chart.js 캔버스 사용 시
+      if (window.Chart && window.Chart.instances) {
+        const insts = Array.isArray(window.Chart.instances) ? window.Chart.instances : Object.values(window.Chart.instances);
+        insts.forEach((ch) => {
+          if (!ch || !ch.canvas || !chartCard.contains(ch.canvas) || ch._ldStockStyledV4) return;
+          (ch.data.datasets || []).forEach((d, idx) => {
+            const lbl = (d.label || "").toLowerCase();
+            const isRed = lbl.includes("bot") || lbl.includes("local") || idx === 0;
+            d.backgroundColor = isRed ? "rgba(239, 68, 68, 0.78)" : "rgba(59, 130, 246, 0.58)";
+            d.borderColor = isRed ? "rgba(239, 68, 68, 0.95)" : "rgba(59, 130, 246, 0.85)";
+          });
+          ch._ldStockStyledV4 = true;
+          try { ch.update("none"); } catch (_) {}
+        });
       }
+    }
+
+    // 4) '채널별 응모 비중' 카드: 오직 텍스트 없는 얇은 채움 바(높이 2~12px)만 파랑 투명도 적용
+    const channelCard = Array.from(root.querySelectorAll("div, section, article")).find((el) => {
+      const t = el.textContent || "";
+      return t.includes("채널별 응모 비중") && !t.includes("최근 14일 일별 응모 추이") && !t.includes("REMOTE BOT RUNNER");
     });
 
-    if (window.Chart) {
-      const insts = window.Chart.instances
-        ? (Array.isArray(window.Chart.instances) ? window.Chart.instances : Object.values(window.Chart.instances))
-        : [];
-      insts.forEach((ch) => {
-        if (!ch || !ch.canvas || !root.contains(ch.canvas) || ch._ldStockStyledV3) return;
-        const ds = (ch.data && ch.data.datasets) || [];
-        ds.forEach((d, idx) => {
-          const lbl = (d.label || "").toLowerCase();
-          const isRed = lbl.includes("bot") || lbl.includes("local") || lbl.includes("당첨") || idx === 0;
-          d.backgroundColor = isRed ? "rgba(239, 68, 68, 0.72)" : "rgba(59, 130, 246, 0.56)";
-          d.borderColor = isRed ? "rgba(239, 68, 68, 0.95)" : "rgba(59, 130, 246, 0.88)";
-          d.borderWidth = 1;
-        });
-        ch._ldStockStyledV3 = true;
-        try { ch.update("none"); } catch (_) {}
+    if (channelCard) {
+      channelCard.querySelectorAll("div, span").forEach((el) => {
+        if (el.children.length > 0 || (el.textContent || "").trim() !== "") return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2 || r.height > 12) return;
+        const bg = parseRgb(window.getComputedStyle(el).backgroundColor);
+        if (!bg || bg.a === 0) return;
+        const lum = (bg.r + bg.g + bg.b) / 3;
+        if (lum >= 60) el.classList.add("ld-fill-blue");
+      });
+    }
+
+    // 5) REMOTE BOT RUNNER 실시간 진행률 바 (텍스트 없는 얇은 빈 채움 바만)
+    const runnerCard = Array.from(root.querySelectorAll("div, section, article")).find((el) => {
+      const t = el.textContent || "";
+      return t.includes("REMOTE BOT RUNNER") && !t.includes("최근 14일 일별 응모 추이");
+    });
+    if (runnerCard) {
+      runnerCard.querySelectorAll("div, span").forEach((el) => {
+        if (el.children.length > 0 || (el.textContent || "").trim() !== "") return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2 || r.height > 14) return;
+        const bg = parseRgb(window.getComputedStyle(el).backgroundColor);
+        if (!bg || bg.a === 0) return;
+        const lum = (bg.r + bg.g + bg.b) / 3;
+        if (lum >= 140) el.classList.add("ld-fill-red");
+        else if (lum >= 50) el.classList.add("ld-fill-blue");
       });
     }
   }
@@ -1244,15 +1297,15 @@
   let _t = null;
   function schedule() {
     if (_t) clearTimeout(_t);
-    _t = setTimeout(applyLedgerStockAccents, 100);
+    _t = setTimeout(applyLedgerStockAccents, 80);
   }
 
   const obs = new MutationObserver(schedule);
   function boot() {
     applyLedgerStockAccents();
     obs.observe(document.body, { childList: true, subtree: true });
-    setTimeout(applyLedgerStockAccents, 500);
-    setTimeout(applyLedgerStockAccents, 1500);
+    setTimeout(applyLedgerStockAccents, 400);
+    setTimeout(applyLedgerStockAccents, 1200);
   }
 
   if (document.readyState === "loading") {
