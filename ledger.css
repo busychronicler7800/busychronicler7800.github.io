@@ -818,3 +818,9 @@
     white-space: normal;
   }
 }
+
+.lg-btn-stop:disabled,
+#lg-btn-run-bot:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

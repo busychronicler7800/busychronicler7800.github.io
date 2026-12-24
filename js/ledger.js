@@ -1144,6 +1144,7 @@
     const panel = document.getElementById("lg-remote-panel");
     const listEl = document.getElementById("lg-bot-commands-list");
     const btn = document.getElementById("lg-btn-run-bot");
+    const stopBtn = document.getElementById("lg-btn-stop-bot");
     const metaEl = document.getElementById("lg-bot-status-meta");
     if (!panel || !listEl || !btn) return;
 
@@ -1169,6 +1170,19 @@
       btn.disabled = false;
       btn.textContent = "한번에 응모 실행";
       if (metaEl) metaEl.textContent = latest ? `LAST #${latest.id} ${String(latest.status).toUpperCase()}` : "READY";
+    }
+
+    if (stopBtn) {
+      if (state.stopPending && (isPending || isRunning)) {
+        stopBtn.disabled = true;
+        stopBtn.textContent = "중단 요청 중...";
+      } else if (isPending || isRunning) {
+        stopBtn.disabled = false;
+        stopBtn.textContent = "실행 중단";
+      } else {
+        stopBtn.disabled = true;
+        stopBtn.textContent = "실행 중단";
+      }
     }
 
     if (!state.botCommands.length) {
@@ -1207,25 +1221,30 @@
       .from("bot_commands")
       .select("*")
       .order("created_at", { ascending: false })
-      .limit(5);
+      .limit(12);
 
     if (error) {
       console.warn("[LEDGER loadBotCommands error]", error);
       return;
     }
 
-    state.botCommands = data || [];
+    const allRows = data || [];
+    state.stopPending = allRows.some(c => c.command === "stop_hunter" && c.status === "pending");
+    state.botCommands = allRows.filter(c => c.command === "run_hunter").slice(0, 5);
+
     const hasActive = state.botCommands.some(c => c.status === "pending" || c.status === "running");
     const latestDone = state.botCommands[0] && state.botCommands[0].status === "done";
 
     if (state.botHadActive && !hasActive && latestDone) {
       state.botHadActive = false;
+      state.stopPending = false;
       stopBotPolling();
       renderBotCommands();
       await loadLedgerDashboard(true);
       return;
     }
 
+    if (!hasActive) state.stopPending = false;
     state.botHadActive = hasActive;
     renderBotCommands();
 
@@ -1234,6 +1253,54 @@
     } else {
       stopBotPolling();
     }
+  }
+
+  async function stopRemoteBot() {
+    if (!isAdminUser()) return;
+    const client = getSb();
+    if (!client) return;
+
+    const activeRow = state.botCommands.find(c => c.status === "pending" || c.status === "running");
+    if (!activeRow) return;
+    if (!window.confirm("진행 중인 자동 응모를 즉시 중단할까요?")) return;
+
+    const stopBtn = document.getElementById("lg-btn-stop-bot");
+    if (stopBtn) {
+      stopBtn.disabled = true;
+      stopBtn.textContent = "중단 요청 중...";
+    }
+
+    if (activeRow.status === "pending") {
+      const { error } = await client
+        .from("bot_commands")
+        .update({
+          status: "failed",
+          finished_at: new Date().toISOString(),
+          result_summary: "시작 전 사용자 취소"
+        })
+        .eq("id", activeRow.id);
+      if (error) {
+        console.error("[LEDGER cancel pending error]", error);
+        showBanner(`[CANCEL ERROR] ${error.code || ""} ${error.message}`);
+      }
+      await loadBotCommands();
+      return;
+    }
+
+    state.stopPending = true;
+    const { error } = await client.from("bot_commands").insert([{
+      command: "stop_hunter",
+      params: { target_command_id: activeRow.id },
+      status: "pending"
+    }]);
+    if (error) {
+      state.stopPending = false;
+      console.error("[LEDGER stopRemoteBot error]", error);
+      showBanner(`[STOP COMMAND ERROR] ${error.code || ""} ${error.message}`);
+      renderBotCommands();
+      return;
+    }
+    await loadBotCommands();
   }
 
   async function triggerRemoteBot() {
@@ -1516,6 +1583,7 @@
   window.ledgerUpdateGifticonStatus = updateGifticonStatus;
   window.ledgerSubmitNewGifticon = submitNewGifticon;
   window.ledgerTriggerRemoteBot = triggerRemoteBot;
+  window.ledgerStopRemoteBot = stopRemoteBot;
   window.ledgerMergePickleFile = mergePickleFile;
 
   window.ledgerOpenImportModal = function () {
