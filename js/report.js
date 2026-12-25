@@ -1691,13 +1691,62 @@ function setTrajectoryEmptyState(visible, title = "", sub = "", meta = "") {
   `;
 }
 
+function getReportChartTheme() {
+  const isLight = document.documentElement.dataset.theme === "light";
+  if (isLight) {
+    return {
+      isLight: true,
+      grid: "#e4e4e7",
+      tick: "#52525b",
+      tickStrong: "#18181b",
+      tickMuted: "#71717a",
+      legend: "#3f3f46",
+      linePrimary: "#111111",
+      pointFill: "#111111",
+      pointBorder: "#ffffff",
+      openLine: "#a1a1aa",
+      buyLine: "#71717a",
+      fillTop: "rgba(17, 17, 17, 0.16)",
+      fillBottom: "rgba(17, 17, 17, 0.01)",
+      fillFallback: "rgba(17, 17, 17, 0.1)",
+      donutPalette: [
+        "#111111", "#27272a", "#3f3f46", "#52525b",
+        "#71717a", "#a1a1aa", "#d4d4d8", "#e4e4e7"
+      ],
+      donutBorder: "#ffffff"
+    };
+  }
+  return {
+    isLight: false,
+    grid: "#1d1d1f",
+    tick: "#9ca3af",
+    tickStrong: "#e4e4e7",
+    tickMuted: "#71717a",
+    legend: "#c4c4cc",
+    linePrimary: "#ffffff",
+    pointFill: "#ffffff",
+    pointBorder: "#000000",
+    openLine: "#52525b",
+    buyLine: "#7a7a82",
+    fillTop: "rgba(255, 255, 255, 0.22)",
+    fillBottom: "rgba(255, 255, 255, 0.01)",
+    fillFallback: "rgba(255, 255, 255, 0.12)",
+    donutPalette: [
+      "#f4f4f5", "#d4d4d8", "#a1a1aa", "#71717a",
+      "#52525b", "#3f3f46", "#2c2c30", "#1f1f23"
+    ],
+    donutBorder: "#000000"
+  };
+}
+
 function buildEvalFillGradient(ctx) {
   const chart = ctx.chart;
   const { ctx: c, chartArea } = chart;
-  if (!chartArea) return "rgba(255, 255, 255, 0.12)";
+  const ct = getReportChartTheme();
+  if (!chartArea) return ct.fillFallback;
   const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-  g.addColorStop(0, "rgba(255, 255, 255, 0.22)");
-  g.addColorStop(1, "rgba(255, 255, 255, 0.01)");
+  g.addColorStop(0, ct.fillTop);
+  g.addColorStop(1, ct.fillBottom);
   return g;
 }
 
@@ -1740,8 +1789,9 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
   if (btnEval) btnEval.classList.toggle("active", trajectoryZoomMode === "eval");
 
   const titleEl = document.getElementById("traj-chart-title");
-  const commonGrid = { color: "#1d1d1f" };
-  const commonTicks = { color: "#9ca3af", font: { size: 11 } };
+  const ct = getReportChartTheme();
+  const commonGrid = { color: ct.grid };
+  const commonTicks = { color: ct.tick, font: { size: 11 } };
   const evalOnlyMode = trajectoryZoomMode === "eval";
   const scaleMax = (maxAbsPct && maxAbsPct > 0) ? maxAbsPct : computePortfolioMaxAbsPct(snap);
   const canvasEl = document.getElementById("chart-trajectory");
@@ -1804,7 +1854,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
           {
             label: "시초 평가 기준선 (만원)",
             data: openLine,
-            borderColor: "#52525b",
+            borderColor: ct.openLine,
             borderDash: [3, 4],
             borderWidth: 1.3,
             pointRadius: 0,
@@ -1814,7 +1864,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
           {
             label: "매입원금 기준선 (만원)",
             data: buySeries,
-            borderColor: "#7a7a82",
+            borderColor: ct.buyLine,
             borderDash: [6, 5],
             borderWidth: 1.2,
             pointRadius: 0,
@@ -1825,13 +1875,13 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
           {
             label: "장중 평가금액 (만원)",
             data: evalSeries,
-            borderColor: "#ffffff",
+            borderColor: ct.linePrimary,
             backgroundColor: buildEvalFillGradient,
             borderWidth: 2.4,
             pointRadius: rows.length <= 24 ? 3 : 1.5,
             pointHoverRadius: 5,
-            pointBackgroundColor: "#ffffff",
-            pointBorderColor: "#000000",
+            pointBackgroundColor: ct.pointFill,
+            pointBorderColor: ct.pointBorder,
             pointBorderWidth: 1,
             fill: true,
             tension: 0.14
@@ -1843,7 +1893,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: {
-          legend: { labels: { color: "#c4c4cc", font: { size: 11 } } },
+          legend: { labels: { color: ct.legend, font: { size: 11 } } },
           tooltip: {
             callbacks: {
               title(items) {
@@ -1877,7 +1927,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
         scales: {
           x: {
             grid: commonGrid,
-            ticks: { color: "#9ca3af", font: { size: 11 }, autoSkip: true, maxTicksLimit: 10 }
+            ticks: { color: ct.tick, font: { size: 11 }, autoSkip: true, maxTicksLimit: 10 }
           },
           y: {
             beginAtZero: false,
@@ -1885,7 +1935,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
             max: bounds.yMax,
             grid: commonGrid,
             ticks: {
-              color: "#9ca3af",
+              color: ct.tick,
               font: { size: 11 },
               maxTicksLimit: 8,
               callback: v => `${Number(v).toLocaleString("ko-KR")}만`
@@ -1962,7 +2012,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
         label: "총 매입원금 (만원)",
         data: buySeries,
         yAxisID: "y",
-        borderColor: "#7a7a82",
+        borderColor: ct.buyLine,
         borderDash: [5, 5],
         borderWidth: 1.6,
         pointRadius: monthRows.length <= 22 ? 2.5 : 0,
@@ -1975,13 +2025,13 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
       label: "총 평가금액 (만원)",
       data: evalSeries,
       yAxisID: "y",
-      borderColor: "#ffffff",
+      borderColor: ct.linePrimary,
       backgroundColor: buildEvalFillGradient,
       borderWidth: 2.5,
       pointRadius: monthRows.length <= 22 ? 3.5 : 2,
       pointHoverRadius: 5.5,
-      pointBackgroundColor: "#ffffff",
-      pointBorderColor: "#000000",
+      pointBackgroundColor: ct.pointFill,
+      pointBorderColor: ct.pointBorder,
       pointBorderWidth: 1,
       fill: evalOnlyMode,
       tension: 0.2,
@@ -1998,7 +2048,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: {
-          legend: { labels: { color: "#c4c4cc", font: { size: 11 } } },
+          legend: { labels: { color: ct.legend, font: { size: 11 } } },
           tooltip: {
             callbacks: {
               title(items) {
@@ -2026,7 +2076,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
         scales: {
           x: {
             grid: commonGrid,
-            ticks: { color: "#9ca3af", font: { size: 11 }, autoSkip: true, maxTicksLimit: 12 }
+            ticks: { color: ct.tick, font: { size: 11 }, autoSkip: true, maxTicksLimit: 12 }
           },
           y: {
             position: "left",
@@ -2035,7 +2085,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
             max: bounds.yMax,
             grid: commonGrid,
             ticks: {
-              color: "#9ca3af",
+              color: ct.tick,
               font: { size: 11 },
               maxTicksLimit: 7,
               callback: v => `${Number(v).toLocaleString("ko-KR")}만`
@@ -2047,7 +2097,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
             suggestedMax: Math.ceil(maxAbsDelta * 2.2),
             grid: { drawOnChartArea: false },
             ticks: {
-              color: "#71717a",
+              color: ct.tickMuted,
               font: { size: 10 },
               maxTicksLimit: 5,
               callback: v => `${v > 0 ? "+" : ""}${Math.round(v)}만`
@@ -2128,11 +2178,11 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
         label: "총 매입원금 (만원)",
         data: buySeries,
         yAxisID: "y",
-        borderColor: "#7a7a82",
+        borderColor: ct.buyLine,
         borderDash: [5, 5],
         borderWidth: 1.6,
         pointRadius: 3.5,
-        pointBackgroundColor: "#7a7a82",
+        pointBackgroundColor: ct.buyLine,
         tension: 0.12,
         order: 2
       });
@@ -2142,13 +2192,13 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
       label: "총 평가금액 (만원)",
       data: evalSeries,
       yAxisID: "y",
-      borderColor: "#ffffff",
+      borderColor: ct.linePrimary,
       backgroundColor: buildEvalFillGradient,
       borderWidth: 2.8,
       pointRadius: 5,
       pointHoverRadius: 7,
-      pointBackgroundColor: "#000000",
-      pointBorderColor: "#ffffff",
+      pointBackgroundColor: ct.pointBorder,
+      pointBorderColor: ct.linePrimary,
       pointBorderWidth: 2,
       fill: evalOnlyMode,
       tension: 0.18,
@@ -2165,7 +2215,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: {
-          legend: { labels: { color: "#c4c4cc", font: { size: 11 } } },
+          legend: { labels: { color: ct.legend, font: { size: 11 } } },
           tooltip: {
             callbacks: {
               title(items) {
@@ -2191,7 +2241,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
           }
         },
         scales: {
-          x: { grid: commonGrid, ticks: { color: "#e4e4e7", font: { size: 11 } } },
+          x: { grid: commonGrid, ticks: { color: ct.tickStrong, font: { size: 11 } } },
           y: {
             position: "left",
             beginAtZero: false,
@@ -2199,7 +2249,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
             max: bounds.yMax,
             grid: commonGrid,
             ticks: {
-              color: "#9ca3af",
+              color: ct.tick,
               font: { size: 11 },
               maxTicksLimit: 7,
               callback: v => `${Number(v).toLocaleString("ko-KR")}만`
@@ -2211,7 +2261,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
             suggestedMax: Math.ceil(maxAbsDelta * 2.0),
             grid: { drawOnChartArea: false },
             ticks: {
-              color: "#71717a",
+              color: ct.tickMuted,
               font: { size: 10 },
               maxTicksLimit: 5,
               callback: v => `${v > 0 ? "+" : ""}${Math.round(v)}만`
@@ -2259,25 +2309,25 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
     trajDatasets.push({
       label: "총 매입원금 (만원)",
       data: buySeries,
-      borderColor: "#7a7a82",
+      borderColor: ct.buyLine,
       borderDash: [5, 5],
       borderWidth: 1.8,
       pointRadius: pointRad,
       pointHoverRadius: 5,
-      pointBackgroundColor: "#7a7a82",
+      pointBackgroundColor: ct.buyLine,
       tension: 0.22
     });
   }
   trajDatasets.push({
     label: "총 평가금액 (만원)",
     data: evalSeries,
-    borderColor: "#ffffff",
+    borderColor: ct.linePrimary,
     backgroundColor: buildEvalFillGradient,
     borderWidth: 2.5,
     pointRadius: pointRad,
     pointHoverRadius: 6,
-    pointBackgroundColor: "#ffffff",
-    pointBorderColor: "#000000",
+    pointBackgroundColor: ct.pointFill,
+    pointBorderColor: ct.pointBorder,
     pointBorderWidth: 1,
     fill: true,
     tension: 0.24
@@ -2291,7 +2341,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
       maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
       plugins: {
-        legend: { labels: { color: "#c4c4cc", font: { size: 11 } } },
+        legend: { labels: { color: ct.legend, font: { size: 11 } } },
         tooltip: {
           callbacks: {
             title(items) {
@@ -2316,7 +2366,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
       scales: {
         x: {
           grid: commonGrid,
-          ticks: { color: "#9ca3af", font: { size: 11 }, autoSkip: true, maxTicksLimit: 9 }
+          ticks: { color: ct.tick, font: { size: 11 }, autoSkip: true, maxTicksLimit: 9 }
         },
         y: {
           beginAtZero: false,
@@ -2324,7 +2374,7 @@ function renderTrajectoryChart(snap, maxAbsPct = null) {
           max: bounds.yMax,
           grid: commonGrid,
           ticks: {
-            color: "#9ca3af",
+            color: ct.tick,
             font: { size: 11 },
             maxTicksLimit: 8,
             callback: v => `${Number(v).toLocaleString("ko-KR")}만`
@@ -2347,12 +2397,10 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
   const holdings = snap.holdings || [];
   const scaleMax = (maxAbsPct && maxAbsPct > 0) ? maxAbsPct : computePortfolioMaxAbsPct(snap);
 
-  const commonGrid = { color: "#1d1d1f" };
-  const commonTicks = { color: "#9ca3af", font: { size: 11 } };
-  const monochromePalette = [
-    "#f4f4f5", "#d4d4d8", "#a1a1aa", "#71717a",
-    "#52525b", "#3f3f46", "#2c2c30", "#1f1f23"
-  ];
+  const ct = getReportChartTheme();
+  const commonGrid = { color: ct.grid };
+  const commonTicks = { color: ct.tick, font: { size: 11 } };
+  const monochromePalette = ct.donutPalette;
 
   const allocValues = holdings.map(h => {
     const m = normalizeHoldingMetrics(h, snap);
@@ -2367,7 +2415,7 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
       datasets: [{
         data: allocValues,
         backgroundColor: holdings.map((_, i) => monochromePalette[i % monochromePalette.length]),
-        borderColor: "#000000",
+        borderColor: ct.donutBorder,
         borderWidth: 2
       }]
     },
@@ -2375,7 +2423,7 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: { position: "right", labels: { color: "#b4b4b8", font: { size: 11 } } },
+        legend: { position: "right", labels: { color: ct.legend, font: { size: 11 } } },
         tooltip: {
           callbacks: {
             label(ctx) {
@@ -2412,6 +2460,12 @@ function renderPortfolioCharts(snap, maxAbsPct = null) {
     }
   });
 }
+
+window.addEventListener("bc-theme-change", () => {
+  if (lastRenderedPortfolioSnap) {
+    renderPortfolioCharts(lastRenderedPortfolioSnap, lastRenderedMaxAbsPct);
+  }
+});
 
 // =========================================================
 // SUB-PANEL 2: DAILY REVIEW

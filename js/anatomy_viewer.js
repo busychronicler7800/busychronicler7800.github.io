@@ -241,7 +241,7 @@ const state = {
   renderMode: "typo",    // "typo" (halftone variable-weight point-cloud sculpture) | "mesh"
   scriptMode: "eng",     // "eng" (default) | "ko" | "hanja" | "ascii" | "num"
   colorEnabled: false,   // false (default strict monochrome) | true
-  invertMode: false,     // false (DARK #000000) | true (LIGHT #F6F6F6)
+  invertMode: document.documentElement.dataset.theme === "light",     // false (DARK #000000) | true (LIGHT #F6F6F6)
   flowEnabled: false,    // false | true (Ryoji Ikeda GPU micro-text flow)
   audioEnabled: false,   // false | true (Ryoji Ikeda Web Audio procedural synth)
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
@@ -4405,6 +4405,13 @@ if (hostEl) {
       applyVisualState();
     });
   }
+  window.addEventListener("bc-theme-change", (ev) => {
+    const next = Boolean(ev && ev.detail && ev.detail.theme === "light");
+    if (state.invertMode !== next) {
+      state.invertMode = next;
+      applyVisualState();
+    }
+  });
   if (btnFlow) {
     btnFlow.addEventListener("click", () => {
       state.flowEnabled = !state.flowEnabled;
