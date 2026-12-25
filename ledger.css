@@ -736,3 +736,199 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================
+   LIGHT MODE OVERRIDES (NON-DESTRUCTIVE, CSS-ONLY)
+   ========================================================= */
+[data-theme="light"] .lg-error-banner {
+  border-color: #111111;
+  background: #f4f4f5;
+  color: #111111;
+}
+
+[data-theme="light"] .lg-kpi-label,
+[data-theme="light"] .lg-inline-label,
+[data-theme="light"] .lg-live-head,
+[data-theme="light"] .lg-live-current .lg-live-k,
+[data-theme="light"] .lg-bot-cmd-time,
+[data-theme="light"] .lg-win-field label {
+  color: #52525b;
+}
+
+[data-theme="light"] .lg-kpi-sub,
+[data-theme="light"] .lg-live-logs,
+[data-theme="light"] .lg-bot-cmd-summary,
+[data-theme="light"] .lg-ch-summary-bar {
+  color: #52525b;
+}
+
+[data-theme="light"] .lg-live-box {
+  background: #ffffff;
+  border-color: var(--line);
+}
+
+[data-theme="light"] .lg-bar-track-main {
+  background: #e4e4e7;
+  border-color: #d4d4d8;
+}
+
+[data-theme="light"] .lg-bar-fill-main {
+  background: #111111;
+}
+
+[data-theme="light"] .lg-bar-track-sub {
+  background: #efeff2;
+  border-color: #d4d4d8;
+}
+
+[data-theme="light"] .lg-bar-fill-sub {
+  background: #52525b;
+}
+
+[data-theme="light"] .lg-live-strip {
+  border-top-color: #e4e4e7;
+  color: #52525b;
+}
+
+[data-theme="light"] .lg-live-current {
+  background: #f4f4f5;
+  border-color: #d4d4d8;
+  color: #27272a;
+}
+
+[data-theme="light"] .lg-stall-warn {
+  border-color: rgba(180, 83, 9, 0.35);
+  background: rgba(180, 83, 9, 0.08);
+  color: #92400e;
+}
+
+[data-theme="light"] .lg-live-logs {
+  border-top-color: #e4e4e7;
+}
+
+[data-theme="light"] .lg-bot-cmd-list {
+  border-top-color: #e4e4e7;
+}
+
+[data-theme="light"] .lg-bot-cmd-row {
+  background: #f4f4f5;
+  border-color: #d4d4d8;
+  color: #27272a;
+}
+
+[data-theme="light"] .lg-table th {
+  background: #f4f4f5;
+  color: #52525b;
+  border-bottom-color: var(--line);
+}
+
+[data-theme="light"] .lg-table td {
+  border-bottom-color: #e4e4e7;
+  color: var(--fg);
+}
+
+[data-theme="light"] .lg-table tbody tr:hover td {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+[data-theme="light"] .lg-table-foot {
+  background: #f4f4f5;
+  border-top-color: var(--line);
+}
+
+[data-theme="light"] .lg-badge {
+  background: rgba(0, 0, 0, 0.03);
+  border-color: #d4d4d8;
+  color: #52525b;
+}
+
+[data-theme="light"] .lg-badge.is-source,
+[data-theme="light"] .lg-badge.is-local,
+[data-theme="light"] .lg-badge.is-pickle {
+  background: transparent;
+  border-color: #d4d4d8;
+  color: #52525b;
+}
+
+[data-theme="light"] .lg-badge.is-lost {
+  background: rgba(0, 0, 0, 0.03);
+  border-color: #d4d4d8;
+  color: #71717a;
+}
+
+[data-theme="light"] .lg-badge.is-done {
+  background: rgba(0, 0, 0, 0.03);
+  border-color: #d4d4d8;
+  color: #18181b;
+}
+
+[data-theme="light"] .lg-badge.is-won {
+  background: rgba(217, 119, 6, 0.07);
+  border-color: rgba(217, 119, 6, 0.36);
+  color: #b45309;
+}
+
+[data-theme="light"] .lg-badge.is-running {
+  background: rgba(37, 99, 235, 0.06);
+  border-color: rgba(37, 99, 235, 0.34);
+  color: #1d4ed8;
+}
+
+[data-theme="light"] .lg-badge.is-failed {
+  background: rgba(220, 38, 38, 0.06);
+  border-color: rgba(220, 38, 38, 0.32);
+  color: #b91c1c;
+}
+
+[data-theme="light"] .lg-badge.is-strong {
+  background: rgba(0, 0, 0, 0.03);
+  border-color: #111111;
+  color: #111111;
+}
+
+[data-theme="light"] .lg-badge.is-dim {
+  background: rgba(0, 0, 0, 0.02);
+  border-color: #e4e4e7;
+  color: #71717a;
+}
+
+[data-theme="light"] .lg-act-btn {
+  border-color: #d4d4d8;
+  color: #3f3f46;
+}
+
+[data-theme="light"] .lg-act-btn:hover {
+  border-color: #111111;
+  color: #111111;
+  background: rgba(0, 0, 0, 0.03);
+}
+
+[data-theme="light"] .lg-act-btn.is-win-act:hover {
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.07);
+}
+
+[data-theme="light"] .lg-act-btn.is-lost-act:hover {
+  border-color: rgba(220, 38, 38, 0.38);
+  color: #b91c1c;
+  background: rgba(220, 38, 38, 0.06);
+}
+
+[data-theme="light"] .lg-chart-head,
+[data-theme="light"] .lg-ch-top {
+  color: #52525b;
+}
+
+[data-theme="light"] .lg-ch-track {
+  background: #e4e4e7;
+  border-color: #d4d4d8;
+}
+
+[data-theme="light"] .lg-ch-fill {
+  background: #111111;
+}
+
+[data-theme="light"] .lg-ch-summary-bar {
+  border-top-color: #e4e4e7;
+}

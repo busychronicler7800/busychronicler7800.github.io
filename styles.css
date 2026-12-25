@@ -3,7 +3,23 @@
   --fg: #ffffff;
   --muted: #777777;
   --line: #262626;
+  --line-subtle: #1a1a1d;
   --panel: #080808;
+  --surface-elev: #111114;
+  --text-body: #cccccc;
+  --text-sub: #a1a1aa;
+}
+
+:root[data-theme="light"] {
+  --bg: #f6f6f6;
+  --fg: #111111;
+  --muted: #66666e;
+  --line: #d4d4d8;
+  --line-subtle: #e4e4e7;
+  --panel: #ffffff;
+  --surface-elev: #efeff2;
+  --text-body: #27272a;
+  --text-sub: #52525b;
 }
 
 * {
@@ -84,11 +100,42 @@ nav {
   display: inline-block;
 }
 
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .header-status {
   font-size: 0.74rem;
   color: var(--muted);
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.header-theme-btn {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  padding: 5px 10px;
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.header-theme-btn:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.header-theme-btn.is-light {
+  background: var(--panel);
+  color: var(--fg);
+  border-color: var(--line);
 }
 
 .badge-admin {
@@ -3961,4 +4008,365 @@ html, body {
     text-align: center;
     padding: 11px 12px;
   }
+}
+
+/* =========================================================
+   GLOBAL LIGHT THEME ([data-theme="light"]) — GALLERY PAPER
+   Pure monochrome minimalism (#F6F6F6 / #FFFFFF / #111111, 1px hairline)
+   Decoupled overrides for PUBLIC HUB (01-05) & REPORT (06)
+   ========================================================= */
+[data-theme="light"] header {
+  background: rgba(246, 246, 246, 0.94);
+  border-bottom-color: var(--line);
+}
+
+[data-theme="light"] .header-auth-btn {
+  background: var(--panel);
+  color: var(--fg);
+  border-color: var(--line);
+}
+
+[data-theme="light"] .header-auth-btn:hover,
+[data-theme="light"] .header-theme-btn:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+[data-theme="light"] footer {
+  background: var(--bg);
+  border-top-color: var(--line);
+  color: var(--muted);
+}
+
+[data-theme="light"] h3 {
+  color: var(--fg);
+}
+
+/* Modals, Buttons & Forms */
+[data-theme="light"] .modal-backdrop {
+  background: rgba(246, 246, 246, 0.84);
+}
+
+[data-theme="light"] .modal-box {
+  background: var(--panel);
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+[data-theme="light"] .btn {
+  background: #111111;
+  color: #ffffff;
+  border-color: #111111;
+}
+
+[data-theme="light"] .btn:hover:not(:disabled) {
+  background: #27272a;
+  border-color: #27272a;
+}
+
+[data-theme="light"] .btn-outline,
+[data-theme="light"] .btn-sm {
+  background: transparent;
+  color: var(--fg);
+  border-color: var(--line);
+}
+
+[data-theme="light"] .btn-outline:hover,
+[data-theme="light"] .btn-sm:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+[data-theme="light"] .btn-outline.active,
+[data-theme="light"] .btn-sm.active {
+  background: #111111;
+  color: #ffffff;
+  border-color: #111111;
+}
+
+[data-theme="light"] input[type="text"],
+[data-theme="light"] input[type="email"],
+[data-theme="light"] input[type="password"],
+[data-theme="light"] input[type="date"],
+[data-theme="light"] input[type="file"],
+[data-theme="light"] input[type="number"],
+[data-theme="light"] textarea,
+[data-theme="light"] select {
+  background: var(--panel);
+  color: var(--fg);
+  border-color: var(--line);
+}
+
+[data-theme="light"] input::placeholder,
+[data-theme="light"] textarea::placeholder {
+  color: var(--muted);
+}
+
+/* 02. ARCHIVE */
+[data-theme="light"] .archive-desc,
+[data-theme="light"] .arc-card-desc,
+[data-theme="light"] .arc-detail-desc,
+[data-theme="light"] .arc-backfill-status {
+  color: var(--text-body);
+}
+
+[data-theme="light"] .arc-backfill-status,
+[data-theme="light"] .arc-gps-chip,
+[data-theme="light"] .arc-lb-loc-strip,
+[data-theme="light"] .arc-gps-row input[type="number"] {
+  background: var(--surface-elev);
+  border-color: var(--line);
+  color: var(--fg);
+}
+
+[data-theme="light"] .arc-media-wrap,
+[data-theme="light"] .arc-lightbox-inner,
+[data-theme="light"] .arc-lightbox-stage,
+[data-theme="light"] .arc-lb-thumb-btn,
+[data-theme="light"] .arc-edit-thumb-btn {
+  background: var(--surface-elev);
+  border-color: var(--line);
+}
+
+[data-theme="light"] .arc-slide-btn,
+[data-theme="light"] .arc-slide-counter,
+[data-theme="light"] .arc-lb-nav,
+[data-theme="light"] .arc-lb-thumb-num {
+  background: rgba(255, 255, 255, 0.9);
+  color: #111111;
+  border-color: var(--line);
+}
+
+[data-theme="light"] .arc-cat-chip,
+[data-theme="light"] .arc-date-chip {
+  background: var(--panel);
+  color: var(--text-sub);
+  border-color: var(--line);
+}
+
+[data-theme="light"] .arc-cat-chip.active {
+  background: #111111;
+  color: #ffffff;
+  border-color: #111111;
+}
+
+/* 03. BIO & ECOSYSTEM */
+[data-theme="light"] #bio-ecosystem-box .eco-card-min {
+  background: var(--bg);
+  border-color: var(--line);
+  color: var(--fg);
+}
+
+[data-theme="light"] #bio-ecosystem-box .eco-card-min:hover {
+  background: var(--surface-elev);
+  border-color: var(--fg);
+}
+
+[data-theme="light"] #bio-ecosystem-box .eco-card-ico svg {
+  filter: invert(1);
+}
+
+[data-theme="light"] #bio-ecosystem-box .eco-card-title {
+  color: #111111;
+}
+
+[data-theme="light"] #bio-ecosystem-box .eco-card-tag {
+  border-color: var(--line);
+  color: var(--text-sub);
+  background: var(--panel);
+}
+
+[data-theme="light"] #bio-ecosystem-box .eco-card-desc {
+  color: var(--text-body);
+}
+
+[data-theme="light"] #bio-ecosystem-box .eco-infra-bar {
+  border-top-color: var(--line);
+}
+
+[data-theme="light"] .tool-chip {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--text-body);
+}
+
+/* 04. GUESTBOOK */
+[data-theme="light"] .gb-msg,
+[data-theme="light"] .badge-panel-head,
+[data-theme="light"] .badge-chip,
+[data-theme="light"] .user-badge-tag {
+  color: var(--text-body);
+}
+
+[data-theme="light"] .badge-chip,
+[data-theme="light"] .user-badge-tag {
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+[data-theme="light"] .badge-chip.selected,
+[data-theme="light"] .badge-chip.special-badge.selected {
+  background: #111111;
+  color: #ffffff;
+  border-color: #111111;
+}
+
+/* 05. FOOTPRINTS (Keep Dot-Matrix stage crisp dark framed plate for Lv.1-10 luminance) */
+[data-theme="light"] .fp-dot-bar,
+[data-theme="light"] .fp-drill-bar,
+[data-theme="light"] .fp-inspector-panel,
+[data-theme="light"] .fp-insp-meta-card,
+[data-theme="light"] .fp-visibility-badge,
+[data-theme="light"] .fp-select-inline,
+[data-theme="light"] .fp-rank-row,
+[data-theme="light"] .fp-day-row,
+[data-theme="light"] .fp-tl-item,
+[data-theme="light"] .fp-tl-activity,
+[data-theme="light"] .fp-arc-card,
+[data-theme="light"] .fp-insp-place-item {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--fg);
+}
+
+[data-theme="light"] .fp-day-row:hover {
+  background: var(--surface-elev);
+}
+
+[data-theme="light"] .fp-dot-summary,
+[data-theme="light"] .fp-insp-title,
+[data-theme="light"] .fp-insp-place-name,
+[data-theme="light"] .fp-breadcrumb-btn.active {
+  color: var(--fg);
+}
+
+[data-theme="light"] .fp-dot-breakdown,
+[data-theme="light"] .fp-insp-path,
+[data-theme="light"] .fp-insp-coord,
+[data-theme="light"] .fp-insp-place-addr,
+[data-theme="light"] .fp-breadcrumb-btn {
+  color: var(--text-sub);
+}
+
+[data-theme="light"] .fp-insp-feat-chip {
+  background: var(--surface-elev);
+  border-color: var(--line);
+  color: var(--text-body);
+}
+
+[data-theme="light"] .fp-insp-lv-bar span {
+  background: var(--line-subtle);
+}
+
+[data-theme="light"] .fp-insp-lv-bar span.on {
+  background: #111111;
+}
+
+[data-theme="light"] .fp-progress-track {
+  background: var(--line-subtle);
+}
+
+/* 06. REPORT (Stocks, Real-time Analysis, Daily Brief, Flight, Logs) */
+[data-theme="light"] .kpi-sub,
+[data-theme="light"] .stock-delta-head h3,
+[data-theme="light"] .stock-delta-table td,
+[data-theme="light"] .delta-ticker-name,
+[data-theme="light"] .delta-eval-primary,
+[data-theme="light"] .delta-v,
+[data-theme="light"] .stock-delta-table tfoot tr.stock-delta-total-row td,
+[data-theme="light"] .delta-m-v,
+[data-theme="light"] .delta-m-total-foot,
+[data-theme="light"] .traj-stat-v,
+[data-theme="light"] .traj-empty-title,
+[data-theme="light"] .picks-catalyst,
+[data-theme="light"] .picks-catalyst-k,
+[data-theme="light"] .pick-ticker,
+[data-theme="light"] .pick-name,
+[data-theme="light"] .pick-tag,
+[data-theme="light"] .pick-reason,
+[data-theme="light"] .brief-card h3,
+[data-theme="light"] .brief-text,
+[data-theme="light"] .log-detail-block h3,
+[data-theme="light"] .log-detail-content,
+[data-theme="light"] .rf-notice,
+[data-theme="light"] .rf-heading,
+[data-theme="light"] .rf-num,
+[data-theme="light"] .rf-lead,
+[data-theme="light"] .rf-strong,
+[data-theme="light"] .rf-bullet-text,
+[data-theme="light"] .rf-key,
+[data-theme="light"] .rf-insight,
+[data-theme="light"] .rf-line {
+  color: var(--text-body);
+}
+
+[data-theme="light"] .delta-ticker-name,
+[data-theme="light"] .delta-eval-primary,
+[data-theme="light"] .pick-ticker,
+[data-theme="light"] .brief-card h3,
+[data-theme="light"] .rf-heading,
+[data-theme="light"] .traj-stat-v,
+[data-theme="light"] .traj-empty-title,
+[data-theme="light"] .stock-delta-table tfoot tr.stock-delta-total-row td {
+  color: var(--fg);
+}
+
+[data-theme="light"] .delta-weight-bar {
+  background: var(--line-subtle);
+}
+
+[data-theme="light"] .delta-activity-chip,
+[data-theme="light"] .chart-month-select,
+[data-theme="light"] .pick-tag,
+[data-theme="light"] .rf-tag-it,
+[data-theme="light"] .rf-tag-pol,
+[data-theme="light"] .board-row-body {
+  background: var(--surface-elev);
+  border-color: var(--line);
+  color: var(--text-body);
+}
+
+[data-theme="light"] .delta-activity-chip.is-highlight,
+[data-theme="light"] .chart-mode-btn.active {
+  background: #111111;
+  color: #ffffff;
+  border-color: #111111;
+}
+
+[data-theme="light"] .chart-mode-btn:hover {
+  color: var(--fg);
+  border-color: var(--fg);
+}
+
+[data-theme="light"] .board-row-header:hover {
+  background: var(--surface-elev);
+}
+
+[data-theme="light"] .delta-badge-inc,
+[data-theme="light"] .kr-up,
+[data-theme="light"] .rf-up {
+  color: #b91c1c;
+}
+
+[data-theme="light"] .kr-down,
+[data-theme="light"] .rf-down {
+  color: #1d4ed8;
+}
+
+[data-theme="light"] .rf-media-wrap,
+[data-theme="light"] .rf-yt-wrap {
+  background: var(--surface-elev);
+  border-color: var(--line);
+}
+
+/* 02. SCULPTURE (Knot modal stage) */
+[data-theme="light"] .stage-wrap {
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+[data-theme="light"] .stage-hint {
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--text-sub);
+  border-color: var(--line);
 }

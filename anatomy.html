@@ -6,6 +6,9 @@
   <title>&lt;anatomical boy&gt; — BUSYCHRONICLER7800</title>
   <meta name="description" content="<anatomical boy> — Interactive Monochrome 3D Typography Anatomy Sculpture." />
   <meta name="theme-color" content="#000000" />
+  <script>
+    (function(){try{var t=localStorage.getItem('bc_theme');document.documentElement.dataset.theme=(t==='light'||t==='dark')?t:'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();
+  </script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23000000'/%3E%3Crect x='6' y='6' width='52' height='52' fill='none' stroke='%23ffffff' stroke-width='3'/%3E%3Ctext x='32' y='41' text-anchor='middle' fill='%23ffffff' font-family='monospace' font-size='26' font-weight='700'%3EBC%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -13,8 +16,8 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2w" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=14" />
+  <link rel="stylesheet" href="styles.css?v=4a" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=15" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -38,7 +41,10 @@
       <a class="nav-btn admin-only" href="index.html#report" style="display:none; text-decoration:none;">06. REPORT</a>
       <a class="nav-btn admin-only" href="index.html#footprints" style="display:none; text-decoration:none;">07. FOOTPRINTS</a>
     </nav>
-    <button type="button" class="header-status header-auth-btn" id="av-auth-btn">SIGN IN</button>
+    <div class="header-actions">
+      <button type="button" class="header-status header-theme-btn" id="av-theme-toggle" data-theme-toggle onclick="window.BCTheme && window.BCTheme.toggle()" aria-label="테마 전환" aria-pressed="false">DARK</button>
+      <button type="button" class="header-status header-auth-btn" id="av-auth-btn">SIGN IN</button>
+    </div>
   </header>
 
   <main class="av-main">
@@ -175,7 +181,7 @@
       </div>
 
       <div id="av-auth-logged-in" style="display:none;">
-        <div id="av-auth-user-info" style="font-size:0.82rem; color:#cccccc; margin-bottom:16px;"></div>
+        <div id="av-auth-user-info" style="font-size:0.82rem; color:var(--text-body, #cccccc); margin-bottom:16px;"></div>
         <button type="button" class="btn-outline" id="btn-av-signout" style="width:100%; justify-content:center;">SIGN OUT</button>
       </div>
 
@@ -183,6 +189,7 @@
     </div>
   </div>
 
-  <script type="module" src="js/anatomy_viewer.js?v=36"></script>
+  <script src="js/theme.js?v=1"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=37"></script>
 </body>
 </html>

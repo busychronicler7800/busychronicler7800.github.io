@@ -6,6 +6,9 @@
   <title>BUSYCHRONICLER7800</title>
   <meta name="description" content="SIHOO KANG — Physical Therapy, 3D WebGL Sculpture & Minimal Monochrome Digital Archive." />
   <meta name="theme-color" content="#000000" />
+  <script>
+    (function(){try{var t=localStorage.getItem('bc_theme');document.documentElement.dataset.theme=(t==='light'||t==='dark')?t:'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();
+  </script>
   <link rel="manifest" href="/manifest.json" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -33,10 +36,10 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=3c" />
+  <link rel="stylesheet" href="styles.css?v=4a" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
   <link rel="stylesheet" href="anatomy_viewer.css?v=15" />
-  <link rel="stylesheet" href="ledger.css?v=20261225_2" />
+  <link rel="stylesheet" href="ledger.css?v=20261225_3" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -65,7 +68,10 @@
       </button>
       <button class="nav-btn admin-only" id="nav-ledger" style="display:none;" onclick="switchTab('ledger')">07. LEDGER</button>
     </nav>
-    <button type="button" class="header-status header-auth-btn" id="header-auth-status" onclick="openAuthModal()">SIGN IN</button>
+    <div class="header-actions">
+      <button type="button" class="header-status header-theme-btn" id="header-theme-toggle" data-theme-toggle onclick="window.BCTheme && window.BCTheme.toggle()" aria-label="테마 전환" aria-pressed="false">DARK</button>
+      <button type="button" class="header-status header-auth-btn" id="header-auth-status" onclick="openAuthModal()">SIGN IN</button>
+    </div>
   </header>
 
   <main>
@@ -298,7 +304,7 @@
           <p style="font-size:0.84rem; color:var(--muted); margin-bottom:20px;">
             PHYSICAL THERAPY UNDERGRADUATE · CREATIVE CODER · DIGITAL ARCHIVIST
           </p>
-          <p style="font-size:0.84rem; color:#cccccc;">
+          <p style="font-size:0.84rem; color:var(--text-body, #cccccc);">
             인체 해부학 구조와 3D 웹 그래픽스, 미니멀리즘 타이포그래피를 결합한 인터랙티브 아트워크와 개인 아카이브를 구축합니다.
           </p>
         </div>
@@ -468,7 +474,7 @@
             <button class="btn-outline" type="button" onclick="revokeSpecialBadge()">REVOKE BADGE</button>
             <span style="font-size:0.74rem; color:var(--muted);">※ 부여된 특수 배지는 선택창에서 해당 계정 본인에게만 표시되며, 착용 시 댓글에는 모든 방문자에게 표시됩니다.</span>
           </div>
-          <div id="grant-status-msg" style="margin-top:8px; font-size:0.75rem; color:#cccccc;"></div>
+          <div id="grant-status-msg" style="margin-top:8px; font-size:0.75rem; color:var(--text-body, #cccccc);"></div>
         </div>
 
         <!-- BADGE CONFIGURATION PANEL (LOGGED IN ONLY) -->
@@ -894,7 +900,7 @@
           <div class="fp-progress-track">
             <div class="fp-progress-fill" id="fp-upload-progress-bar"></div>
           </div>
-          <div id="fp-upload-status" style="margin-top:8px; font-size:0.78rem; color:#cccccc;"></div>
+          <div id="fp-upload-status" style="margin-top:8px; font-size:0.78rem; color:var(--text-body, #cccccc);"></div>
         </div>
 
         <!-- PUBLIC KOREA DOT-MATRIX VIEW (3-LEVEL DRILLDOWN + INSPECTOR) -->
@@ -1514,13 +1520,14 @@
     <span>MINIMAL MONOCHROME ARCHIVE</span>
   </footer>
 
+  <script src="js/theme.js?v=1"></script>
   <script src="js/app.js?v=3a"></script>
-  <script src="js/report.js?v=3a"></script>
+  <script src="js/report.js?v=3b"></script>
   <script src="js/korea_dot_grid.js?v=4"></script>
   <script src="js/footprints.js?v=4a"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script src="js/ledger.js?v=20261225_2"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=36"></script>
+  <script src="js/ledger.js?v=20261225_3"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=37"></script>
 </body>
 </html>

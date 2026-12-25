@@ -250,12 +250,12 @@
     el.innerHTML = `
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">누적 응모</div>
-        <div class="lg-kpi-val" style="color:#f5f5f5;">${fmt(m.totalCount)}건</div>
+        <div class="lg-kpi-val" style="color:var(--fg);">${fmt(m.totalCount)}건</div>
         <div class="lg-kpi-sub">ALL TIME</div>
       </div>
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">오늘 응모</div>
-        <div class="lg-kpi-val" style="color:#f5f5f5;">${fmt(m.todayCount)}건</div>
+        <div class="lg-kpi-val" style="color:var(--fg);">${fmt(m.todayCount)}건</div>
         <div class="lg-kpi-sub">${esc(m.today)}</div>
       </div>
       <div class="lg-kpi-card">
