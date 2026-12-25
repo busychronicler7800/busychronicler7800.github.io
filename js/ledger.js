@@ -21,9 +21,14 @@
     botPollTimer: null,
     botHadActive: false,
     stopPending: false,
-    quickFilter: "all", // all | today | applied | won | local_bot | pickle
+    quickFilter: "all", // all | today | applied | won | pending_settlement | local_bot | pickle
     eventLimit: 100,
-    chart14d: null
+    chart14d: null,
+    armedDeleteId: null,
+    armedDeleteTimer: null,
+    armedModalDelete: false,
+    undoState: null,
+    undoTimer: null
   };
 
   function getSb() {
@@ -127,7 +132,7 @@
     while (true) {
       const { data, error } = await client
         .from("ssalmuk_events")
-        .select("id,source,channel,title,host,org,prize,retail_price,list_price,realized_krw,settlement_status,won_at,win_note,event_url,form_url,deadline,status,applied_at,announce_date,created_at")
+        .select("id,source,channel,title,host,org,prize,retail_price,list_price,realized_krw,settlement_status,sale_platform,sale_price,sale_confirmed_at,pending_credit_krw,credit_due_at,credited_at,withdrawn_at,prize_expires_at,won_at,win_note,event_url,form_url,deadline,dedup_key,status,applied_at,announce_date,created_at")
         .order("applied_at", { ascending: false, nullsFirst: false })
         .order("id", { ascending: false })
         .range(offset, offset + PAGE_SIZE - 1);
@@ -168,7 +173,7 @@
 
       const [eventsAll, gfRes] = await Promise.all([
         fetchAllEvents(client),
-        client.from("ssalmuk_gifticons").select("id,retail_price,sold_price,settle_status").limit(1000)
+        client.from("ssalmuk_gifticons").select("id,event_id,retail_price,sold_price,settle_status").limit(1000)
       ]);
 
       if (gfRes.error) {
@@ -196,6 +201,25 @@
     }
   }
 
+  function getEffectivePendingCredit(ev) {
+    if (!ev || ev.status !== "won") return 0;
+    if (ev.settlement_status !== "판매완료(출금 전)" && ev.settlement_status !== "적립 대기") return 0;
+    const p = Number(ev.pending_credit_krw || 0);
+    return p > 0 ? p : Number(ev.sale_price || 0);
+  }
+
+  function isCreditOverdueKST(dueStr) {
+    if (!dueStr) return false;
+    const cleaned = String(dueStr).trim().replace(" ", "T");
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(cleaned)
+      ? `${cleaned}T23:59:59+09:00`
+      : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(cleaned)
+        ? `${cleaned}:00+09:00`
+        : `${cleaned}+09:00`;
+    const ts = Date.parse(iso);
+    return Number.isFinite(ts) && Date.now() >= ts;
+  }
+
   function computeMetrics() {
     const today = todayKST();
     const totalCount = state.events.length;
@@ -205,14 +229,29 @@
     const confirmed = wonEvents.length + lostCount;
     const winRate = confirmed > 0 ? ((wonEvents.length / confirmed) * 100).toFixed(1) : "0.0";
 
-    const settledGfs = state.gifticons.filter(g => g.settle_status === "settled" || g.settle_status === "sold");
+    // Prevent double-counting: only include standalone gifticons where event_id IS NULL
+    const standaloneGfs = state.gifticons.filter(g => g.event_id == null);
+    const settledGfs = standaloneGfs.filter(g => g.settle_status === "settled" || g.settle_status === "sold");
     const gfRealized = settledGfs.reduce((s, g) => s + Number(g.sold_price || 0), 0);
-    const evRealized = wonEvents.reduce((s, e) => s + Number(e.realized_krw || 0), 0);
+    const evRealized = wonEvents
+      .filter(e => e.settlement_status === "정산 완료(현금화)")
+      .reduce((s, e) => s + Number(e.realized_krw || 0), 0);
     const realizedCash = gfRealized + evRealized;
 
     const evWonValue = wonEvents.reduce((s, e) => s + Number(e.list_price || e.retail_price || 0), 0);
-    const gfWonValue = state.gifticons.reduce((s, g) => s + Number(g.retail_price || 0), 0);
-    const totalWonValue = evWonValue > 0 ? evWonValue + gfWonValue : gfWonValue;
+    const gfWonValue = standaloneGfs.reduce((s, g) => s + Number(g.retail_price || 0), 0);
+    const totalWonValue = evWonValue + gfWonValue;
+
+    const pendingCreditItems = wonEvents
+      .map(e => ({ ...e, _pendingAmt: getEffectivePendingCredit(e) }))
+      .filter(e => e._pendingAmt > 0)
+      .sort((a, b) => {
+        const da = a.credit_due_at || "9999-99-99";
+        const db = b.credit_due_at || "9999-99-99";
+        return da.localeCompare(db);
+      });
+    const pendingCreditTotal = pendingCreditItems.reduce((s, e) => s + e._pendingAmt, 0);
+    const nextCreditDue = pendingCreditItems.length ? (pendingCreditItems[0].credit_due_at || null) : null;
 
     return {
       today,
@@ -223,20 +262,24 @@
       winRate,
       realizedCash,
       totalWonValue,
-      settledCount: settledGfs.length + wonEvents.filter(e => Number(e.realized_krw || 0) > 0).length
+      pendingCreditTotal,
+      pendingCreditItems,
+      nextCreditDue,
+      settledCount: settledGfs.length + wonEvents.filter(e => e.settlement_status === "정산 완료(현금화)" && Number(e.realized_krw || 0) > 0).length
     };
   }
 
   function renderAll() {
     const m = computeMetrics();
     renderKPIs(m);
+    renderPendingCreditBanner(m);
     renderChart14d();
     renderChannelBreakdown(m);
     renderEventsTable();
   }
 
   // =========================================================
-  // 2. TOP KPI 4-CELL GRID
+  // 2. TOP KPI 5-CELL GRID & NEXT PENDING CREDIT BANNER
   // =========================================================
   function renderKPIs(m) {
     const el = document.getElementById("lg-kpi-grid");
@@ -246,6 +289,8 @@
     const winRateStyle = winMetricStyle(parseFloat(m.winRate));
     const wonValStyle = winMetricStyle(m.totalWonValue);
     const cashStyle = cashMetricStyle(m.realizedCash);
+    const pendingStyle = winMetricStyle(m.pendingCreditTotal);
+    const nextDueDate = m.nextCreditDue ? String(m.nextCreditDue).slice(0, 10) : null;
 
     el.innerHTML = `
       <div class="lg-kpi-card">
@@ -268,7 +313,43 @@
         <div class="lg-kpi-val" style="${cashStyle}">${fmt(m.realizedCash)}원</div>
         <div class="lg-kpi-sub">총 당첨 가액 <span style="${wonValStyle}">${fmt(m.totalWonValue)}원</span> (현물 포함)</div>
       </div>
+      <div class="lg-kpi-card">
+        <div class="lg-kpi-label">적립 예정 (출금 전)</div>
+        <div class="lg-kpi-val" style="${pendingStyle}">${fmt(m.pendingCreditTotal)}원</div>
+        <div class="lg-kpi-sub">${nextDueDate ? `다음 적립 <span style="${pendingStyle}">${esc(nextDueDate)}</span>` : "예정 건 없음"}</div>
+      </div>
     `;
+  }
+
+  function renderPendingCreditBanner(m) {
+    const el = document.getElementById("lg-pending-credit-banner");
+    if (!el) return;
+    if (!m.pendingCreditItems || !m.pendingCreditItems.length) {
+      el.style.display = "none";
+      el.innerHTML = "";
+      return;
+    }
+
+    el.style.display = "flex";
+    el.innerHTML = m.pendingCreditItems
+      .map(item => {
+        const overdue = isCreditOverdueKST(item.credit_due_at);
+        const dueLabel = item.credit_due_at ? esc(item.credit_due_at) : "예정일 미입력";
+        const itemLabel = esc(item.prize || item.title || "(경품)");
+        const platLabel = item.sale_platform ? ` (${esc(item.sale_platform)})` : "";
+        return `
+          <button type="button" class="lg-pending-item ${overdue ? "is-overdue" : ""}" onclick="window.ledgerOpenWinModal(${item.id})">
+            <span class="lg-pending-main">
+              <span class="lg-pending-kicker">다음 적립 예정</span>
+              <span class="lg-pending-due">· ${dueLabel}</span>
+              <span class="lg-pending-amt">· ${fmt(item._pendingAmt)}원</span>
+              <span>· ${itemLabel}${platLabel}</span>
+            </span>
+            ${overdue ? `<span class="lg-pending-overdue-tag">적립일 도래 — 확인 필요</span>` : `<span class="lg-panel-meta">정산/수정 →</span>`}
+          </button>
+        `;
+      })
+      .join("");
   }
 
   // =========================================================
@@ -785,10 +866,14 @@
       if (f === "today" && e.applied_at !== today) return false;
       if (f === "applied" && e.status !== "applied") return false;
       if (f === "won" && e.status !== "won") return false;
+      if (f === "pending_settlement") {
+        if (e.status !== "won") return false;
+        if (e.settlement_status === "정산 완료(현금화)" || e.settlement_status === "수령 완료(현물)") return false;
+      }
       if (f === "local_bot" && e.source !== "local_bot") return false;
       if (f === "pickle" && e.source !== "pickle") return false;
       if (q) {
-        const hay = `${e.title || ""} ${e.host || ""} ${e.org || ""} ${e.prize || ""}`.toLowerCase();
+        const hay = `${e.title || ""} ${e.host || ""} ${e.org || ""} ${e.prize || ""} ${e.settlement_status || ""} ${e.sale_platform || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -796,7 +881,7 @@
 
     const visible = filtered.slice(0, state.eventLimit);
     if (!visible.length) {
-      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px;">조건에 맞는 응모 내역이 없습니다.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px;">조건에 맞는 응모 내역이 없습니다.</td></tr>`;
     } else {
       tbody.innerHTML = visible
         .map(e => {
@@ -804,10 +889,31 @@
           const srcCls = e.source === "local_bot" ? "is-source is-local" : e.source === "pickle" ? "is-source is-pickle" : "is-source";
           const st = (e.status || "applied").toUpperCase();
           const stCls = e.status === "won" ? "is-won" : e.status === "lost" ? "is-lost" : "";
+          const settleCls =
+            e.settlement_status === "판매완료(출금 전)" || e.settlement_status === "적립 대기"
+              ? "is-pending-credit"
+              : e.settlement_status === "정산 완료(현금화)"
+                ? "is-cash-done"
+                : "";
+          const settleBadge = e.settlement_status
+            ? `<span class="lg-settle-sub ${settleCls}">${esc(e.settlement_status)}</span>`
+            : "";
+
+          const listAmt = Number(e.list_price || e.retail_price || 0);
+          const pendingAmt = getEffectivePendingCredit(e);
+          const realizedAmt = e.settlement_status === "정산 완료(현금화)" ? Number(e.realized_krw || 0) : 0;
+          const moneyParts = [];
+          if (listAmt > 0) moneyParts.push(`<span class="lg-money-chip">정가 ${fmt(listAmt)}</span>`);
+          if (pendingAmt > 0) moneyParts.push(`<span class="lg-money-chip is-amber">예정 ${fmt(pendingAmt)}</span>`);
+          if (realizedAmt > 0) moneyParts.push(`<span class="lg-money-chip is-red">실현 ${fmt(realizedAmt)}</span>`);
+          const moneyHtml = moneyParts.length ? `<span class="lg-money-cell">${moneyParts.join(" · ")}</span>` : `<span class="lg-money-cell">-</span>`;
+
           const linkUrl = e.form_url || e.event_url || "";
           const winBtn = e.status === "won"
             ? `<button type="button" class="lg-act-btn is-win-act" onclick="window.ledgerOpenWinModal(${e.id})">정산/수정</button>`
             : `<button type="button" class="lg-act-btn is-win-act" onclick="window.ledgerOpenWinModal(${e.id})">당첨</button>`;
+          const isArmed = state.armedDeleteId === e.id;
+          const delBtn = `<button type="button" class="lg-act-btn is-del-act ${isArmed ? "is-armed" : ""}" onclick="window.ledgerDeleteEvent(${e.id})">${isArmed ? "삭제 확인?" : "삭제"}</button>`;
           return `
             <tr>
               <td><span class="lg-badge ${srcCls}">${esc(srcLabel)}</span></td>
@@ -817,10 +923,12 @@
                   : esc(e.title)
               }</td>
               <td class="lg-mono">${esc(e.deadline || "-")}</td>
-              <td><span class="lg-badge ${stCls}">${esc(st)}</span></td>
+              <td><div class="lg-status-cell"><span class="lg-badge ${stCls}">${esc(st)}</span>${settleBadge}</div></td>
+              <td class="lg-num">${moneyHtml}</td>
               <td class="lg-num">
                 ${winBtn}
                 <button type="button" class="lg-act-btn is-lost-act" onclick="window.ledgerUpdateEventStatus(${e.id}, 'lost')">미당첨</button>
+                ${delBtn}
               </td>
             </tr>
           `;
@@ -837,17 +945,123 @@
     }
   }
 
+  function hideUndoToast() {
+    if (state.undoTimer) {
+      clearTimeout(state.undoTimer);
+      state.undoTimer = null;
+    }
+    state.undoState = null;
+    const el = document.getElementById("lg-undo-toast");
+    if (el) {
+      el.classList.remove("visible");
+      el.innerHTML = "";
+    }
+  }
+
+  function showUndoToast(message, undoPayload) {
+    hideUndoToast();
+    state.undoState = undoPayload;
+    const el = document.getElementById("lg-undo-toast");
+    if (!el) return;
+    el.innerHTML = `
+      <span>${esc(message)}</span>
+      <button type="button" class="lg-undo-btn" onclick="window.ledgerUndoLastStatus()">되돌리기</button>
+    `;
+    el.classList.add("visible");
+    state.undoTimer = setTimeout(hideUndoToast, 6000);
+  }
+
+  async function undoLastStatus() {
+    if (!isAdminUser() || !state.undoState) return;
+    const client = getSb();
+    if (!client) return;
+    const { id, prevPatch } = state.undoState;
+    hideUndoToast();
+    const { error } = await client.from("ssalmuk_events").update(prevPatch).eq("id", id);
+    if (error) {
+      showBanner(`[UNDO ERROR] ${error.code || ""} ${error.message}`);
+      return;
+    }
+    const target = state.events.find(e => e.id === id);
+    if (target) Object.assign(target, prevPatch);
+    renderAll();
+  }
+
   async function updateEventStatus(id, newStatus) {
     if (!isAdminUser()) return;
     const client = getSb();
     if (!client) return;
+    if (newStatus === "lost" && !window.confirm("이 이벤트를 미당첨 처리할까요?")) return;
+
+    const target = state.events.find(e => e.id === id);
+    const prevStatus = target ? target.status : "applied";
     const { error } = await client.from("ssalmuk_events").update({ status: newStatus }).eq("id", id);
     if (error) {
       showBanner(`[UPDATE ERROR] ${error.code || ""} ${error.message}`);
       return;
     }
-    const target = state.events.find(e => e.id === id);
     if (target) target.status = newStatus;
+    renderAll();
+
+    const label = newStatus === "lost" ? "미당첨 처리됨" : newStatus === "applied" ? "발표 대기로 복구됨" : `상태 변경 (${newStatus})`;
+    showUndoToast(label, { id, prevPatch: { status: prevStatus } });
+  }
+
+  async function deleteEventRow(id) {
+    if (!isAdminUser()) return;
+    const client = getSb();
+    if (!client) return;
+
+    if (state.armedDeleteId !== id) {
+      state.armedDeleteId = id;
+      if (state.armedDeleteTimer) clearTimeout(state.armedDeleteTimer);
+      state.armedDeleteTimer = setTimeout(() => {
+        state.armedDeleteId = null;
+        renderEventsTable();
+      }, 4000);
+      renderEventsTable();
+      return;
+    }
+
+    if (state.armedDeleteTimer) clearTimeout(state.armedDeleteTimer);
+    state.armedDeleteId = null;
+
+    const { error } = await client.from("ssalmuk_events").delete().eq("id", id);
+    if (error) {
+      showBanner(`[DELETE ERROR] ${error.code || ""} ${error.message}`);
+      return;
+    }
+    state.events = state.events.filter(e => e.id !== id);
+    renderAll();
+  }
+
+  async function deleteFromModal() {
+    if (!isAdminUser()) return;
+    const idRaw = (document.getElementById("lg-win-id") || {}).value || "";
+    const btn = document.getElementById("lg-win-delete-btn");
+    const msgEl = document.getElementById("lg-win-modal-msg");
+    if (!idRaw) return;
+
+    if (!state.armedModalDelete) {
+      state.armedModalDelete = true;
+      if (btn) {
+        btn.classList.add("is-armed");
+        btn.textContent = "삭제 확인? (한 번 더 클릭)";
+      }
+      return;
+    }
+
+    const client = getSb();
+    if (!client) return;
+    if (msgEl) msgEl.textContent = "삭제 중...";
+    const { error } = await client.from("ssalmuk_events").delete().eq("id", Number(idRaw));
+    if (error) {
+      if (msgEl) msgEl.textContent = "삭제 오류: " + (error.message || String(error));
+      return;
+    }
+    state.armedModalDelete = false;
+    closeWinModal();
+    state.events = state.events.filter(e => e.id !== Number(idRaw));
     renderAll();
   }
 
@@ -862,13 +1076,32 @@
     document.getElementById("lg-win-id").value = ev ? String(ev.id) : "";
     document.getElementById("lg-win-title").value = ev ? (ev.title || "") : "";
     document.getElementById("lg-win-org").value = ev ? (ev.org || ev.host || "") : "";
-    document.getElementById("lg-win-channel").value = ev ? (ev.channel || "public_web") : "public_web";
+    document.getElementById("lg-win-channel").value = ev ? (ev.channel || "unknown") : "unknown";
     document.getElementById("lg-win-prize").value = ev ? (ev.prize || "") : "";
     document.getElementById("lg-win-list-price").value = ev ? String(ev.list_price || ev.retail_price || 0) : "0";
     document.getElementById("lg-win-realized-krw").value = ev ? String(ev.realized_krw || 0) : "0";
     document.getElementById("lg-win-settlement").value = ev && ev.settlement_status ? ev.settlement_status : "수령 대기";
-    document.getElementById("lg-win-won-at").value = ev && ev.won_at ? ev.won_at : todayKST();
+    // Do NOT auto-fill today's date when won_at is empty
+    document.getElementById("lg-win-won-at").value = ev && ev.won_at ? String(ev.won_at).slice(0, 10) : "";
+    document.getElementById("lg-win-expires-at").value = ev && ev.prize_expires_at ? String(ev.prize_expires_at).slice(0, 10) : "";
+    document.getElementById("lg-win-event-url").value = ev ? (ev.event_url || "") : "";
+    document.getElementById("lg-win-form-url").value = ev ? (ev.form_url || "") : "";
+    document.getElementById("lg-win-sale-platform").value = ev ? (ev.sale_platform || "") : "";
+    document.getElementById("lg-win-sale-price").value = ev ? String(ev.sale_price || 0) : "0";
+    document.getElementById("lg-win-sale-confirmed-at").value = ev ? (ev.sale_confirmed_at || "") : "";
+    document.getElementById("lg-win-pending-credit").value = ev ? String(ev.pending_credit_krw || 0) : "0";
+    document.getElementById("lg-win-credit-due-at").value = ev ? (ev.credit_due_at || "") : "";
+    document.getElementById("lg-win-credited-at").value = ev ? (ev.credited_at || "") : "";
+    document.getElementById("lg-win-withdrawn-at").value = ev ? (ev.withdrawn_at || "") : "";
     document.getElementById("lg-win-note").value = ev ? (ev.win_note || "") : "";
+
+    state.armedModalDelete = false;
+    const delBtn = document.getElementById("lg-win-delete-btn");
+    if (delBtn) {
+      delBtn.style.display = ev ? "inline-block" : "none";
+      delBtn.classList.remove("is-armed");
+      delBtn.textContent = "행 삭제";
+    }
 
     const msgEl = document.getElementById("lg-win-modal-msg");
     if (msgEl) msgEl.textContent = "";
@@ -876,8 +1109,14 @@
   }
 
   function closeWinModal() {
+    state.armedModalDelete = false;
     const m = document.getElementById("lg-win-modal");
     if (m) m.classList.remove("open");
+  }
+
+  function setWonAtToday() {
+    const inp = document.getElementById("lg-win-won-at");
+    if (inp) inp.value = todayKST();
   }
 
   async function saveWinModal() {
@@ -889,12 +1128,22 @@
     const idRaw = (document.getElementById("lg-win-id") || {}).value || "";
     const title = ((document.getElementById("lg-win-title") || {}).value || "").trim();
     const org = ((document.getElementById("lg-win-org") || {}).value || "").trim();
-    const channel = (document.getElementById("lg-win-channel") || {}).value || "public_web";
+    const channel = (document.getElementById("lg-win-channel") || {}).value || "unknown";
     const prize = ((document.getElementById("lg-win-prize") || {}).value || "").trim();
     const listPrice = parseInt((document.getElementById("lg-win-list-price") || {}).value || "0", 10) || 0;
     const realizedKrw = parseInt((document.getElementById("lg-win-realized-krw") || {}).value || "0", 10) || 0;
     const settlementStatus = (document.getElementById("lg-win-settlement") || {}).value || "수령 대기";
-    const wonAt = (document.getElementById("lg-win-won-at") || {}).value || todayKST();
+    const wonAt = ((document.getElementById("lg-win-won-at") || {}).value || "").trim() || null;
+    const prizeExpiresAt = ((document.getElementById("lg-win-expires-at") || {}).value || "").trim() || null;
+    const eventUrl = normUrlJS((document.getElementById("lg-win-event-url") || {}).value || "");
+    const formUrl = normUrlJS((document.getElementById("lg-win-form-url") || {}).value || "");
+    const salePlatform = ((document.getElementById("lg-win-sale-platform") || {}).value || "").trim() || null;
+    const salePrice = parseInt((document.getElementById("lg-win-sale-price") || {}).value || "0", 10) || 0;
+    const saleConfirmedAt = ((document.getElementById("lg-win-sale-confirmed-at") || {}).value || "").trim() || null;
+    const pendingCreditKrw = parseInt((document.getElementById("lg-win-pending-credit") || {}).value || "0", 10) || 0;
+    const creditDueAt = ((document.getElementById("lg-win-credit-due-at") || {}).value || "").trim() || null;
+    const creditedAt = ((document.getElementById("lg-win-credited-at") || {}).value || "").trim() || null;
+    const withdrawnAt = ((document.getElementById("lg-win-withdrawn-at") || {}).value || "").trim() || null;
     const winNote = ((document.getElementById("lg-win-note") || {}).value || "").trim();
 
     if (!title) {
@@ -913,6 +1162,16 @@
       realized_krw: realizedKrw,
       settlement_status: settlementStatus,
       won_at: wonAt,
+      prize_expires_at: prizeExpiresAt,
+      event_url: eventUrl,
+      form_url: formUrl,
+      sale_platform: salePlatform,
+      sale_price: salePrice,
+      sale_confirmed_at: saleConfirmedAt,
+      pending_credit_krw: pendingCreditKrw,
+      credit_due_at: creditDueAt,
+      credited_at: creditedAt,
+      withdrawn_at: withdrawnAt,
       win_note: winNote || null,
       status: "won"
     };
@@ -920,20 +1179,28 @@
     if (msgEl) msgEl.textContent = "저장 중...";
     try {
       if (idRaw) {
+        const existing = state.events.find(e => e.id === Number(idRaw));
+        const prevStatus = existing ? existing.status : null;
         const { error } = await client.from("ssalmuk_events").update(patch).eq("id", Number(idRaw));
         if (error) throw error;
+        closeWinModal();
+        await loadLedgerDashboard(true);
+        if (prevStatus && prevStatus !== "won") {
+          showUndoToast("당첨 상태로 변경됨", { id: Number(idRaw), prevPatch: { status: prevStatus } });
+        }
       } else {
+        const detKey = formUrl || eventUrl || `manual:${await sha1ShortJS(`manual:${org}:${title}`)}`;
         const row = {
           ...patch,
           source: "manual",
-          applied_at: wonAt,
-          dedup_key: `manual-win://${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+          applied_at: wonAt || todayKST(),
+          dedup_key: detKey
         };
-        const { error } = await client.from("ssalmuk_events").insert([row]);
+        const { error } = await client.from("ssalmuk_events").upsert([row], { onConflict: "dedup_key" });
         if (error) throw error;
+        closeWinModal();
+        await loadLedgerDashboard(true);
       }
-      closeWinModal();
-      await loadLedgerDashboard(true);
     } catch (err) {
       console.error("[LEDGER saveWinModal error]", err);
       if (msgEl) msgEl.textContent = "저장 오류: " + (err.message || String(err));
@@ -1072,21 +1339,42 @@
       if (msgEl) msgEl.textContent = `${fmt(rawEntries.length)}건 정규화 중...`;
       const { rows, dupSkipped } = await normalizePickleEntriesJS(rawEntries);
 
+      // Protect existing won/lost or settled rows from being overwritten to 'applied'
+      const protectedByKey = new Map();
+      state.events.forEach(ev => {
+        if (!ev.dedup_key) return;
+        if (ev.status === "won" || ev.status === "lost" || (ev.settlement_status && String(ev.settlement_status).trim())) {
+          protectedByKey.set(ev.dedup_key, ev);
+        }
+      });
+
+      let preservedCount = 0;
+      const safeRows = rows.map(r => {
+        const existing = protectedByKey.get(r.dedup_key);
+        if (!existing) return r;
+        preservedCount++;
+        return {
+          ...r,
+          status: existing.status,
+          retail_price: Math.max(Number(existing.retail_price || 0), Number(r.retail_price || 0))
+        };
+      });
+
       const CHUNK = 200;
       let processed = 0;
-      for (let i = 0; i < rows.length; i += CHUNK) {
-        const chunk = rows.slice(i, i + CHUNK);
+      for (let i = 0; i < safeRows.length; i += CHUNK) {
+        const chunk = safeRows.slice(i, i + CHUNK);
         const { error } = await client
           .from("ssalmuk_events")
           .upsert(chunk, { onConflict: "dedup_key" });
         if (error) throw error;
         processed += chunk.length;
-        if (msgEl) msgEl.textContent = `${fmt(processed)} / ${fmt(rows.length)} 처리 중...`;
+        if (msgEl) msgEl.textContent = `${fmt(processed)} / ${fmt(safeRows.length)} 처리 중...`;
       }
 
       inp.value = "";
       if (msgEl) {
-        msgEl.textContent = `완료: ${fmt(rows.length)}건 병합 완료 (원본 ${fmt(rawEntries.length)}건 · 내부 중복 ${fmt(dupSkipped)}건).`;
+        msgEl.textContent = `완료: ${fmt(safeRows.length)}건 병합 완료 (원본 ${fmt(rawEntries.length)}건 · 내부 중복 ${fmt(dupSkipped)}건 · 기존 당첨/미당첨 보존 ${fmt(preservedCount)}건).`;
       }
       await loadLedgerDashboard(true);
     } catch (err) {
@@ -1104,6 +1392,10 @@
   window.ledgerTriggerRemoteBot = triggerRemoteBot;
   window.ledgerStopRemoteBot = stopRemoteBot;
   window.ledgerUpdateEventStatus = updateEventStatus;
+  window.ledgerDeleteEvent = deleteEventRow;
+  window.ledgerDeleteFromModal = deleteFromModal;
+  window.ledgerUndoLastStatus = undoLastStatus;
+  window.ledgerSetWonAtToday = setWonAtToday;
   window.ledgerOpenWinModal = openWinModal;
   window.ledgerCloseWinModal = closeWinModal;
   window.ledgerSaveWinModal = saveWinModal;

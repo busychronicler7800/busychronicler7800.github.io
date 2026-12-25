@@ -64,13 +64,81 @@
   display: block;
 }
 
-/* 1. TOP KPI 4-COLUMN GRID (MOBILE 2x2) */
+/* 1. TOP KPI 5-COLUMN GRID (MOBILE 2x2 + 5TH FULL WIDTH) */
 .lg-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 1px;
   background: var(--line);
   border: 1px solid var(--line);
+}
+
+/* 1-A. NEXT PENDING CREDIT BANNER */
+.lg-pending-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lg-pending-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  background: rgba(245, 158, 11, 0.045);
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.86);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+  text-align: left;
+  width: 100%;
+}
+
+.lg-pending-item:hover {
+  border-color: rgba(245, 158, 11, 0.52);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.lg-pending-item.is-overdue {
+  border-color: rgba(245, 158, 11, 0.58);
+  background: rgba(245, 158, 11, 0.09);
+}
+
+.lg-pending-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.lg-pending-kicker {
+  color: rgba(245, 158, 11, 0.9);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.lg-pending-amt {
+  color: rgba(245, 158, 11, 0.92);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-pending-due {
+  color: rgba(255, 255, 255, 0.68);
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-pending-overdue-tag {
+  font-size: 0.64rem;
+  padding: 2px 6px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.12);
+  color: rgba(245, 158, 11, 0.96);
+  font-weight: 600;
 }
 
 .lg-kpi-card {
@@ -552,6 +620,131 @@
   background: rgba(239, 68, 68, 0.05);
 }
 
+.lg-act-btn.is-del-act:hover,
+.lg-act-btn.is-del-act.is-armed {
+  border-color: rgba(239, 68, 68, 0.5);
+  color: rgba(248, 113, 113, 0.94);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.lg-status-cell {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lg-settle-sub {
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.62rem;
+  color: rgba(255, 255, 255, 0.54);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 1px 5px;
+}
+
+.lg-settle-sub.is-pending-credit {
+  border-color: rgba(245, 158, 11, 0.3);
+  color: rgba(245, 158, 11, 0.86);
+}
+
+.lg-settle-sub.is-cash-done {
+  border-color: rgba(248, 113, 113, 0.3);
+  color: rgba(248, 113, 113, 0.86);
+}
+
+.lg-money-cell {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.52);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.lg-money-chip {
+  white-space: nowrap;
+}
+
+.lg-money-chip.is-amber {
+  color: rgba(245, 158, 11, 0.86);
+}
+
+.lg-money-chip.is-red {
+  color: rgba(248, 113, 113, 0.88);
+}
+
+/* UNDO TOAST */
+.lg-undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%) translateY(16px);
+  z-index: 1200;
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #111113;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #f4f4f5;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.74rem;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.lg-undo-toast.visible {
+  display: flex;
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.lg-undo-btn {
+  background: transparent;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: rgba(245, 158, 11, 0.94);
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.lg-undo-btn:hover {
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.lg-win-modal-box {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.lg-date-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lg-textarea {
+  resize: vertical;
+  min-height: 82px;
+  line-height: 1.5;
+}
+
+.lg-win-section-divider {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid #222226;
+  font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #a1a1aa;
+  text-transform: uppercase;
+}
+
 .lg-table-foot {
   display: flex;
   justify-content: space-between;
@@ -591,6 +784,9 @@
 @media (max-width: 780px) {
   .lg-kpi-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+  .lg-kpi-card:nth-child(5) {
+    grid-column: 1 / -1;
   }
   .lg-kpi-card {
     padding: 12px;
@@ -931,4 +1127,50 @@
 
 [data-theme="light"] .lg-ch-summary-bar {
   border-top-color: #e4e4e7;
+}
+
+[data-theme="light"] .lg-pending-item {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(217, 119, 6, 0.06);
+  color: #18181b;
+}
+
+[data-theme="light"] .lg-pending-due {
+  color: #52525b;
+}
+
+[data-theme="light"] .lg-pending-kicker,
+[data-theme="light"] .lg-pending-amt,
+[data-theme="light"] .lg-pending-overdue-tag {
+  color: #b45309;
+}
+
+[data-theme="light"] .lg-settle-sub {
+  color: #52525b;
+  border-color: #d4d4d8;
+}
+
+[data-theme="light"] .lg-settle-sub.is-pending-credit {
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.35);
+}
+
+[data-theme="light"] .lg-settle-sub.is-cash-done {
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.32);
+}
+
+[data-theme="light"] .lg-money-cell {
+  color: #52525b;
+}
+
+[data-theme="light"] .lg-undo-toast {
+  background: #ffffff;
+  border-color: #111111;
+  color: #111111;
+}
+
+[data-theme="light"] .lg-win-section-divider {
+  border-top-color: #e4e4e7;
+  color: #52525b;
 }
