@@ -65,9 +65,19 @@
     return Number(n || 0).toLocaleString("ko-KR");
   }
 
-  // Stock-tab proportional alpha system (low-saturation red/blue RGB matching styles.css)
+  // Semantic monochrome + proportional alpha palette
   const RED_RGB = "229, 133, 133";
   const BLUE_RGB = "130, 169, 219";
+  const COLOR_AMBER_WIN = "rgba(245, 158, 11, 0.85)";
+  const COLOR_RED_CASH = "rgba(248, 113, 113, 0.88)";
+  const COLOR_ZERO_GRAY = "#777777";
+  const CHANNEL_RGB = {
+    naver_form: "3, 199, 90",
+    google_form: "139, 92, 246",
+    instagram: "225, 48, 108",
+    youtube: "239, 68, 68",
+    other: "160, 168, 180"
+  };
 
   function clamp01(v) {
     const n = Number(v);
@@ -80,10 +90,18 @@
     return +(minA + r * (maxA - minA)).toFixed(3);
   }
 
-  function propTintTextStyle(value, maxVal, minA = 0.55, maxA = 0.78) {
-    if (!value || value <= 0) return "";
-    const a = propAlpha(value, maxVal, minA, maxA);
-    return `color: rgba(${RED_RGB}, ${a});`;
+  function channelBarColor(key, ratio) {
+    const rgb = CHANNEL_RGB[key] || CHANNEL_RGB.other;
+    const alpha = Math.min(0.62, +(0.22 + clamp01(ratio) * 0.45).toFixed(3));
+    return `rgba(${rgb}, ${alpha})`;
+  }
+
+  function winMetricStyle(val) {
+    return Number(val || 0) > 0 ? `color: ${COLOR_AMBER_WIN};` : `color: ${COLOR_ZERO_GRAY};`;
+  }
+
+  function cashMetricStyle(val) {
+    return Number(val || 0) > 0 ? `color: ${COLOR_RED_CASH};` : `color: ${COLOR_ZERO_GRAY};`;
   }
 
   function showBanner(msg) {
@@ -224,29 +242,31 @@
     const el = document.getElementById("lg-kpi-grid");
     if (!el) return;
 
-    const wonStyle = propTintTextStyle(m.wonCount, Math.max(m.wonCount, 10), 0.55, 0.78);
-    const cashStyle = propTintTextStyle(m.realizedCash, Math.max(m.realizedCash, 50000), 0.55, 0.78);
+    const wonStyle = winMetricStyle(m.wonCount);
+    const winRateStyle = winMetricStyle(parseFloat(m.winRate));
+    const wonValStyle = winMetricStyle(m.totalWonValue);
+    const cashStyle = cashMetricStyle(m.realizedCash);
 
     el.innerHTML = `
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">누적 응모</div>
-        <div class="lg-kpi-val">${fmt(m.totalCount)}건</div>
+        <div class="lg-kpi-val" style="color:#f5f5f5;">${fmt(m.totalCount)}건</div>
         <div class="lg-kpi-sub">ALL TIME</div>
       </div>
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">오늘 응모</div>
-        <div class="lg-kpi-val">${fmt(m.todayCount)}건</div>
+        <div class="lg-kpi-val" style="color:#f5f5f5;">${fmt(m.todayCount)}건</div>
         <div class="lg-kpi-sub">${esc(m.today)}</div>
       </div>
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">당첨 건수</div>
         <div class="lg-kpi-val" style="${wonStyle}">${fmt(m.wonCount)}건</div>
-        <div class="lg-kpi-sub">당첨률 ${m.winRate}% (확정 ${fmt(m.confirmed)})</div>
+        <div class="lg-kpi-sub">당첨률 <span style="${winRateStyle}">${m.winRate}%</span> (확정 ${fmt(m.confirmed)})</div>
       </div>
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">확정 수익 (실현 현금)</div>
         <div class="lg-kpi-val" style="${cashStyle}">${fmt(m.realizedCash)}원</div>
-        <div class="lg-kpi-sub">총 당첨 가액 ${fmt(m.totalWonValue)}원 (현물 포함)</div>
+        <div class="lg-kpi-sub">총 당첨 가액 <span style="${wonValStyle}">${fmt(m.totalWonValue)}원</span> (현물 포함)</div>
       </div>
     `;
   }
@@ -357,26 +377,25 @@
     if (!barsEl || !sumEl) return;
 
     const groups = [
-      { label: "네이버폼", match: c => c === "naver_form" },
-      { label: "구글폼", match: c => c === "google_form" },
-      { label: "인스타그램", match: c => c === "instagram" },
-      { label: "유튜브", match: c => c === "youtube" },
-      { label: "기타 (웹/오픈)", match: c => !["naver_form", "google_form", "instagram", "youtube"].includes(c) }
+      { key: "naver_form", label: "네이버폼", match: c => c === "naver_form" },
+      { key: "google_form", label: "구글폼", match: c => c === "google_form" },
+      { key: "instagram", label: "인스타그램", match: c => c === "instagram" },
+      { key: "youtube", label: "유튜브", match: c => c === "youtube" },
+      { key: "other", label: "기타 (웹/오픈)", match: c => !["naver_form", "google_form", "instagram", "youtube"].includes(c) }
     ];
 
     const total = Math.max(state.events.length, 1);
     const counts = groups.map(g => {
       const cnt = state.events.filter(e => g.match(e.channel || "other")).length;
-      return { label: g.label, cnt, pct: ((cnt / total) * 100).toFixed(1) };
+      const ratio = state.events.length > 0 ? cnt / state.events.length : 0;
+      return { key: g.key, label: g.label, cnt, ratio, pct: ((cnt / total) * 100).toFixed(1) };
     });
 
     const maxCnt = Math.max(...counts.map(c => c.cnt), 1);
     barsEl.innerHTML = counts
       .map(c => {
-        const pctNum = parseFloat(c.pct) || 0;
         const w = c.cnt > 0 ? Math.max(3, Math.round((c.cnt / maxCnt) * 100)) : 0;
-        const barAlpha = propAlpha(pctNum, 45, 0.10, 0.48);
-        const barColor = pctNum < 8 ? `rgba(255, 255, 255, ${barAlpha})` : `rgba(${BLUE_RGB}, ${barAlpha})`;
+        const barColor = channelBarColor(c.key, c.ratio);
         return `
           <div class="lg-ch-row">
             <div class="lg-ch-top">
@@ -389,11 +408,12 @@
       })
       .join("");
 
-    const sumWinStyle = propTintTextStyle(m.wonCount, Math.max(m.wonCount, 10), 0.55, 0.78);
-    const sumCashStyle = propTintTextStyle(m.realizedCash, Math.max(m.realizedCash, 50000), 0.55, 0.78);
+    const sumWinStyle = winMetricStyle(parseFloat(m.winRate));
+    const sumWonValStyle = winMetricStyle(m.totalWonValue);
+    const sumCashStyle = cashMetricStyle(m.realizedCash);
     sumEl.innerHTML = `
       <span>당첨률 <strong style="${sumWinStyle}">${m.winRate}%</strong> (${fmt(m.wonCount)}/${fmt(m.confirmed)})</span>
-      <span>총 당첨 가액 <strong>${fmt(m.totalWonValue)}원</strong></span>
+      <span>총 당첨 가액 <strong style="${sumWonValStyle}">${fmt(m.totalWonValue)}원</strong></span>
       <span>실현 현금 <strong style="${sumCashStyle}">${fmt(m.realizedCash)}원</strong></span>
     `;
   }
@@ -499,7 +519,7 @@
         </div>
         <div class="lg-bar-track-main"><div class="lg-bar-fill-main" style="width:0%"></div></div>
         <div class="lg-live-strip">
-          <span class="lg-badge is-strong">${latest.status === "pending" ? "대기 중" : "시작 중"}</span>
+          <span class="lg-badge ${latest.status === "running" ? "is-running" : "is-strong"}">${latest.status === "pending" ? "대기 중" : "시작 중"}</span>
           <span class="lg-mono" style="color:#a1a1aa;">경과 ${formatElapsed(latest.started_at || latest.created_at, latest.finished_at, latest.status)}</span>
           <span class="lg-live-current">${esc(latest.result_summary || waitText)}</span>
         </div>
@@ -541,7 +561,7 @@
         <div class="lg-bar-track-sub"><div class="lg-bar-fill-sub" style="width:${scanPct}%;background:${scanBg};"></div></div>
       </div>
       <div class="lg-live-strip">
-        <span class="lg-badge ${latest.status === "done" ? "is-done" : latest.status === "failed" ? "is-failed" : "is-strong"}">${esc(phaseLabel)}</span>
+        <span class="lg-badge ${latest.status === "done" ? "is-done" : latest.status === "failed" ? "is-failed" : latest.status === "running" ? "is-running" : "is-strong"}">${esc(phaseLabel)}</span>
         <span class="lg-mono" style="color:#a1a1aa;">경과 ${esc(elapsed)}</span>
         ${parsed.last_action ? `<span class="lg-mono" style="color:#d4d4d8;">· ${esc(parsed.last_action)}</span>` : ""}
       </div>
@@ -608,7 +628,7 @@
         const p = c.params || {};
         const paramStr = `${p.max_days || 7}D / ${p.target_count || 20}건`;
         const st = String(c.status || "pending").toLowerCase();
-        const badgeCls = st === "done" ? "is-done" : st === "failed" ? "is-failed" : st === "running" || st === "pending" ? "is-strong" : "is-dim";
+        const badgeCls = st === "done" ? "is-done" : st === "failed" ? "is-failed" : st === "running" ? "is-running" : st === "pending" ? "is-strong" : "is-dim";
         const timeText = c.finished_at
           ? `${fmtKstShort(c.started_at || c.created_at)} → ${fmtKstShort(c.finished_at)}`
           : fmtKstShort(c.started_at || c.created_at);
@@ -781,13 +801,13 @@
       tbody.innerHTML = visible
         .map(e => {
           const srcLabel = e.source === "local_bot" ? "LOCAL BOT" : e.source === "pickle" ? "PICKLE" : (e.source || "MANUAL").toUpperCase();
-          const srcCls = e.source === "local_bot" ? "is-local" : e.source === "pickle" ? "is-pickle" : "";
+          const srcCls = e.source === "local_bot" ? "is-source is-local" : e.source === "pickle" ? "is-source is-pickle" : "is-source";
           const st = (e.status || "applied").toUpperCase();
           const stCls = e.status === "won" ? "is-won" : e.status === "lost" ? "is-lost" : "";
           const linkUrl = e.form_url || e.event_url || "";
           const winBtn = e.status === "won"
-            ? `<button type="button" class="lg-act-btn" onclick="window.ledgerOpenWinModal(${e.id})">정산/수정</button>`
-            : `<button type="button" class="lg-act-btn" onclick="window.ledgerOpenWinModal(${e.id})">당첨</button>`;
+            ? `<button type="button" class="lg-act-btn is-win-act" onclick="window.ledgerOpenWinModal(${e.id})">정산/수정</button>`
+            : `<button type="button" class="lg-act-btn is-win-act" onclick="window.ledgerOpenWinModal(${e.id})">당첨</button>`;
           return `
             <tr>
               <td><span class="lg-badge ${srcCls}">${esc(srcLabel)}</span></td>
@@ -800,7 +820,7 @@
               <td><span class="lg-badge ${stCls}">${esc(st)}</span></td>
               <td class="lg-num">
                 ${winBtn}
-                <button type="button" class="lg-act-btn" onclick="window.ledgerUpdateEventStatus(${e.id}, 'lost')">미당첨</button>
+                <button type="button" class="lg-act-btn is-lost-act" onclick="window.ledgerUpdateEventStatus(${e.id}, 'lost')">미당첨</button>
               </td>
             </tr>
           `;
