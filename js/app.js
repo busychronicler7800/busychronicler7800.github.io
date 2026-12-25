@@ -279,23 +279,26 @@ function ensureLeaflet() {
 }
 
 // =========================================================
-// 2. NAVIGATION & REPORT SUB-TABS
+// 2. NAVIGATION
 // =========================================================
 function switchTab(tabName) {
-  if ((tabName === "report" || tabName === "ledger") && (!currentUser || currentUser.email !== ADMIN_EMAIL)) {
+  const secEl = document.getElementById("sec-" + tabName);
+  const navEl = document.getElementById("nav-" + tabName);
+  if (!secEl || !navEl) {
     tabName = "anatomy3d";
   }
 
   document.querySelectorAll(".section").forEach(sec => sec.classList.remove("active"));
   document.querySelectorAll(".nav-btn").forEach(btn => btn.classList.remove("active"));
-  document.getElementById("sec-" + tabName).classList.add("active");
-  document.getElementById("nav-" + tabName).classList.add("active");
+  const targetSec = document.getElementById("sec-" + tabName);
+  const targetNav = document.getElementById("nav-" + tabName);
+  if (targetSec) targetSec.classList.add("active");
+  if (targetNav) targetNav.classList.add("active");
 
   if (tabName === "anatomy3d" && typeof window.resizeAnatomy3dViewer === "function") {
     window.resizeAnatomy3dViewer();
   }
   if (tabName === "anatomy") {
-    tabName = "anatomy3d";
     openKnotStudyModal();
     return;
   }
@@ -303,40 +306,10 @@ function switchTab(tabName) {
   if (tabName === "archive") loadArchives();
   if (tabName === "bio") updateBioTelemetry();
   if (tabName === "guestbook") loadGuestbook();
-  if (tabName === "report") switchReportSubTab(currentReportSubTab);
   if (tabName === "footprints") {
     if (typeof loadFootprintsHub === "function") {
       loadFootprintsHub();
     }
-  }
-  if (tabName === "ledger") {
-    if (typeof loadLedgerDashboard === "function") {
-      loadLedgerDashboard();
-    }
-  }
-}
-
-function switchReportSubTab(subName) {
-  if (!currentUser || currentUser.email !== ADMIN_EMAIL) return;
-  currentReportSubTab = subName;
-
-  document.querySelectorAll(".report-subpanel").forEach(el => el.classList.remove("active"));
-  document.querySelectorAll(".report-subnav .btn-outline").forEach(btn => {
-    if (btn.id !== "btn-toggle-report-config") {
-      btn.classList.remove("active");
-    }
-  });
-
-  document.getElementById("sub-" + subName).classList.add("active");
-  document.getElementById("subnav-" + subName).classList.add("active");
-
-  if (subName === "morningbrief") loadMorningBriefs();
-  if (subName === "dailyreview") loadDailyReviews();
-  if (subName === "worklog") loadWorkLogs();
-  if (subName === "stocks") {
-    ensureChartJs()
-      .then(() => loadStockReports())
-      .catch(err => console.warn("[REPORT] Chart.js load failed:", err));
   }
 }
 
@@ -386,7 +359,6 @@ async function updateAuthUI(user) {
   const badgePanel = document.getElementById("badge-panel");
   const adminGrantBox = document.getElementById("admin-badge-grant-box");
   const adminNavEls = document.querySelectorAll(".admin-only");
-  const reportConfigPanel = document.getElementById("report-config-panel");
 
   if (user) {
     const isAdmin = user.email === ADMIN_EMAIL;
@@ -396,16 +368,12 @@ async function updateAuthUI(user) {
     loggedInBox.style.display = "flex";
     userInfo.innerHTML = `SIGNED IN AS <strong>${escapeHtml(user.email)}</strong> ${isAdmin ? '<span class="badge-admin">ADMIN</span>' : ''}`;
     if (gbLoginPrompt) gbLoginPrompt.style.display = "none";
-    adminArchiveBox.style.display = isAdmin ? "block" : "none";
-    badgePanel.style.display = "block";
-    adminGrantBox.style.display = isAdmin ? "block" : "none";
+    if (adminArchiveBox) adminArchiveBox.style.display = isAdmin ? "block" : "none";
+    if (badgePanel) badgePanel.style.display = "block";
+    if (adminGrantBox) adminGrantBox.style.display = isAdmin ? "block" : "none";
     adminNavEls.forEach(el => {
       el.style.display = isAdmin ? (el.classList.contains("nav-divider") ? "inline-block" : "inline-flex") : "none";
     });
-    const fpAdminActions = document.getElementById("fp-admin-header-actions");
-    if (fpAdminActions) fpAdminActions.style.display = isAdmin ? "flex" : "none";
-    const fpVisBadge = document.getElementById("fp-visibility-badge");
-    if (fpVisBadge) fpVisBadge.innerText = isAdmin ? "PUBLIC + ADMIN" : "PUBLIC";
 
     const arcDateEl = document.getElementById("arc-date");
     if (isAdmin && arcDateEl && !arcDateEl.value) {
@@ -418,9 +386,6 @@ async function updateAuthUI(user) {
     }
 
     await syncUserProfileAndBadges(user);
-    if (isAdmin && typeof preloadReportDataForUnreadBadges === "function") {
-      await preloadReportDataForUnreadBadges();
-    }
   } else {
     currentUserProfile = null;
     headerStatus.classList.remove("signed-in");
@@ -428,25 +393,10 @@ async function updateAuthUI(user) {
     loggedOutBox.style.display = "block";
     loggedInBox.style.display = "none";
     if (gbLoginPrompt) gbLoginPrompt.style.display = "flex";
-    adminArchiveBox.style.display = "none";
-    badgePanel.style.display = "none";
-    adminGrantBox.style.display = "none";
-    if (reportConfigPanel) reportConfigPanel.style.display = "none";
-    const fpAdminActions = document.getElementById("fp-admin-header-actions");
-    if (fpAdminActions) fpAdminActions.style.display = "none";
-    const fpUploadPanel = document.getElementById("fp-upload-panel");
-    if (fpUploadPanel) fpUploadPanel.style.display = "none";
-    const fpDetailPanel = document.getElementById("fp-detail-admin-panel");
-    if (fpDetailPanel) fpDetailPanel.style.display = "none";
-    const fpVisBadge = document.getElementById("fp-visibility-badge");
-    if (fpVisBadge) fpVisBadge.innerText = "PUBLIC";
+    if (adminArchiveBox) adminArchiveBox.style.display = "none";
+    if (badgePanel) badgePanel.style.display = "none";
+    if (adminGrantBox) adminGrantBox.style.display = "none";
     adminNavEls.forEach(el => el.style.display = "none");
-    if (typeof resetReportViewState === "function") {
-      resetReportViewState();
-    }
-    if (typeof resetFootprintsViewState === "function") {
-      resetFootprintsViewState();
-    }
   }
 }
 
