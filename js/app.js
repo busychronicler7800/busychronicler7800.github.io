@@ -2510,16 +2510,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   await updateAuthUI(data?.session?.user || null);
 
   const rawHash = (window.location.hash || "").replace(/^#/, "").toLowerCase();
-  if (rawHash === "report-stocks") {
-    currentReportSubTab = "stocks";
-    switchTab("report");
-  } else if (rawHash === "report-livepulse") {
-    currentReportSubTab = "livepulse";
-    switchTab("report");
-  } else if (rawHash === "sculpture" || rawHash === "anatomy") {
+  if (rawHash === "sculpture" || rawHash === "anatomy") {
     switchTab("anatomy3d");
     openKnotStudyModal();
-  } else if (["anatomy3d", "archive", "bio", "guestbook", "report", "footprints", "ledger"].includes(rawHash)) {
+  } else if (["anatomy3d", "archive", "bio", "guestbook", "footprints"].includes(rawHash)) {
     switchTab(rawHash);
   }
 
