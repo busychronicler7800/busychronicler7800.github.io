@@ -456,36 +456,51 @@
   font-size: 0.62rem;
   letter-spacing: 0.05em;
   padding: 2px 6px;
-  border: 1px solid #3a3a40;
-  color: #a1a1aa;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.55);
   text-transform: uppercase;
 }
 
-.lg-badge.is-local {
-  background: rgba(229, 133, 133, 0.08);
-  border-color: rgba(229, 133, 133, 0.24);
-  color: rgba(229, 133, 133, 0.8);
-}
-
+.lg-badge.is-source,
+.lg-badge.is-local,
 .lg-badge.is-pickle {
-  background: rgba(130, 169, 219, 0.07);
-  border-color: rgba(130, 169, 219, 0.2);
-  color: rgba(130, 169, 219, 0.76);
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.62);
 }
 
-.lg-badge.is-won,
+.lg-badge.is-lost {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.55);
+}
+
 .lg-badge.is-done {
-  background: rgba(229, 133, 133, 0.09);
-  border-color: rgba(229, 133, 133, 0.26);
-  color: rgba(229, 133, 133, 0.82);
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.lg-badge.is-won {
+  background: rgba(245, 158, 11, 0.05);
+  border-color: rgba(245, 158, 11, 0.32);
+  color: rgba(245, 158, 11, 0.9);
   font-weight: 600;
 }
 
-.lg-badge.is-lost,
+.lg-badge.is-running {
+  background: rgba(59, 130, 246, 0.05);
+  border-color: rgba(59, 130, 246, 0.32);
+  color: rgba(96, 165, 250, 0.88);
+  font-weight: 600;
+}
+
 .lg-badge.is-failed {
-  background: rgba(130, 169, 219, 0.06);
-  border-color: rgba(130, 169, 219, 0.18);
-  color: rgba(130, 169, 219, 0.72);
+  background: rgba(239, 68, 68, 0.05);
+  border-color: rgba(239, 68, 68, 0.28);
+  color: rgba(248, 113, 113, 0.82);
+  font-weight: 600;
 }
 
 .lg-badge.is-solid {
@@ -496,29 +511,45 @@
 }
 
 .lg-badge.is-strong {
-  border-color: #d4d4d8;
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .lg-badge.is-dim {
-  border-color: #27272a;
-  color: #6b6b74;
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.45);
 }
 
 .lg-act-btn {
   background: transparent;
-  color: #d4d4d8;
-  border: 1px solid #333338;
+  color: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   font-family: "IBM Plex Mono", "IBM Plex Sans KR", sans-serif;
   font-size: 0.66rem;
   padding: 3px 7px;
   cursor: pointer;
   margin-left: 3px;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .lg-act-btn:hover {
-  border-color: var(--fg);
-  color: var(--fg);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.lg-act-btn.is-win-act:hover {
+  border-color: rgba(245, 158, 11, 0.42);
+  color: rgba(245, 158, 11, 0.92);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.lg-act-btn.is-lost-act:hover {
+  border-color: rgba(248, 113, 113, 0.34);
+  color: rgba(248, 113, 113, 0.85);
+  background: rgba(239, 68, 68, 0.05);
 }
 
 .lg-table-foot {
@@ -645,7 +676,7 @@
 .lg-ch-track {
   width: 100%;
   height: 6px;
-  background: #17171a;
+  background: rgba(255, 255, 255, 0.06);
   overflow: hidden;
 }
 
