@@ -461,6 +461,33 @@
   text-transform: uppercase;
 }
 
+.lg-badge.is-local {
+  background: rgba(229, 133, 133, 0.08);
+  border-color: rgba(229, 133, 133, 0.24);
+  color: rgba(229, 133, 133, 0.8);
+}
+
+.lg-badge.is-pickle {
+  background: rgba(130, 169, 219, 0.07);
+  border-color: rgba(130, 169, 219, 0.2);
+  color: rgba(130, 169, 219, 0.76);
+}
+
+.lg-badge.is-won,
+.lg-badge.is-done {
+  background: rgba(229, 133, 133, 0.09);
+  border-color: rgba(229, 133, 133, 0.26);
+  color: rgba(229, 133, 133, 0.82);
+  font-weight: 600;
+}
+
+.lg-badge.is-lost,
+.lg-badge.is-failed {
+  background: rgba(130, 169, 219, 0.06);
+  border-color: rgba(130, 169, 219, 0.18);
+  color: rgba(130, 169, 219, 0.72);
+}
+
 .lg-badge.is-solid {
   background: var(--fg);
   color: var(--bg);

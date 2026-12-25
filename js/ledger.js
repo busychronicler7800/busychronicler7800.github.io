@@ -65,6 +65,27 @@
     return Number(n || 0).toLocaleString("ko-KR");
   }
 
+  // Stock-tab proportional alpha system (low-saturation red/blue RGB matching styles.css)
+  const RED_RGB = "229, 133, 133";
+  const BLUE_RGB = "130, 169, 219";
+
+  function clamp01(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return Math.min(1, Math.max(0, n));
+  }
+
+  function propAlpha(value, maxVal, minA, maxA) {
+    const r = maxVal > 0 ? clamp01(value / maxVal) : 0;
+    return +(minA + r * (maxA - minA)).toFixed(3);
+  }
+
+  function propTintTextStyle(value, maxVal, minA = 0.55, maxA = 0.78) {
+    if (!value || value <= 0) return "";
+    const a = propAlpha(value, maxVal, minA, maxA);
+    return `color: rgba(${RED_RGB}, ${a});`;
+  }
+
   function showBanner(msg) {
     const el = document.getElementById("lg-error-banner");
     if (!el) return;
@@ -203,6 +224,9 @@
     const el = document.getElementById("lg-kpi-grid");
     if (!el) return;
 
+    const wonStyle = propTintTextStyle(m.wonCount, Math.max(m.wonCount, 10), 0.55, 0.78);
+    const cashStyle = propTintTextStyle(m.realizedCash, Math.max(m.realizedCash, 50000), 0.55, 0.78);
+
     el.innerHTML = `
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">누적 응모</div>
@@ -216,12 +240,12 @@
       </div>
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">당첨 건수</div>
-        <div class="lg-kpi-val">${fmt(m.wonCount)}건</div>
+        <div class="lg-kpi-val" style="${wonStyle}">${fmt(m.wonCount)}건</div>
         <div class="lg-kpi-sub">당첨률 ${m.winRate}% (확정 ${fmt(m.confirmed)})</div>
       </div>
       <div class="lg-kpi-card">
         <div class="lg-kpi-label">확정 수익 (실현 현금)</div>
-        <div class="lg-kpi-val">${fmt(m.realizedCash)}원</div>
+        <div class="lg-kpi-val" style="${cashStyle}">${fmt(m.realizedCash)}원</div>
         <div class="lg-kpi-sub">총 당첨 가액 ${fmt(m.totalWonValue)}원 (현물 포함)</div>
       </div>
     `;
@@ -258,7 +282,14 @@
 
     const localData = dates.map(d => localMap[d] || 0);
     const pickleData = dates.map(d => pickleMap[d] || 0);
-    const sum14d = localData.reduce((a, b) => a + b, 0) + pickleData.reduce((a, b) => a + b, 0);
+    const dailyTotals = dates.map((_, i) => localData[i] + pickleData[i]);
+    const maxDaily = Math.max(...dailyTotals, 1);
+    const sum14d = dailyTotals.reduce((a, b) => a + b, 0);
+
+    const localBg = dailyTotals.map((tot, i) => `rgba(${RED_RGB}, ${localData[i] > 0 ? propAlpha(tot, maxDaily, 0.12, 0.55) : 0.12})`);
+    const localBd = dailyTotals.map((tot, i) => `rgba(${RED_RGB}, ${localData[i] > 0 ? Math.min(0.67, +(propAlpha(tot, maxDaily, 0.12, 0.55) + 0.12).toFixed(3)) : 0.24})`);
+    const pickleBg = dailyTotals.map((tot, i) => `rgba(${BLUE_RGB}, ${pickleData[i] > 0 ? propAlpha(tot, maxDaily, 0.12, 0.55) : 0.12})`);
+    const pickleBd = dailyTotals.map((tot, i) => `rgba(${BLUE_RGB}, ${pickleData[i] > 0 ? Math.min(0.67, +(propAlpha(tot, maxDaily, 0.12, 0.55) + 0.12).toFixed(3)) : 0.24})`);
 
     const metaEl = document.getElementById("lg-meta-14d");
     if (metaEl) metaEl.textContent = `14D TOTAL ${fmt(sum14d)}건`;
@@ -271,13 +302,17 @@
           {
             label: "LOCAL BOT",
             data: localData,
-            backgroundColor: "#ffffff",
+            backgroundColor: localBg,
+            borderColor: localBd,
+            borderWidth: 1,
             maxBarThickness: 18
           },
           {
             label: "PICKLE/MANUAL",
             data: pickleData,
-            backgroundColor: "#52525b",
+            backgroundColor: pickleBg,
+            borderColor: pickleBd,
+            borderWidth: 1,
             maxBarThickness: 18
           }
         ]
@@ -338,23 +373,28 @@
     const maxCnt = Math.max(...counts.map(c => c.cnt), 1);
     barsEl.innerHTML = counts
       .map(c => {
+        const pctNum = parseFloat(c.pct) || 0;
         const w = c.cnt > 0 ? Math.max(3, Math.round((c.cnt / maxCnt) * 100)) : 0;
+        const barAlpha = propAlpha(pctNum, 45, 0.10, 0.48);
+        const barColor = pctNum < 8 ? `rgba(255, 255, 255, ${barAlpha})` : `rgba(${BLUE_RGB}, ${barAlpha})`;
         return `
           <div class="lg-ch-row">
             <div class="lg-ch-top">
               <span>${esc(c.label)}</span>
               <span>${fmt(c.cnt)}건 (${c.pct}%)</span>
             </div>
-            <div class="lg-ch-track"><div class="lg-ch-fill" style="width:${w}%"></div></div>
+            <div class="lg-ch-track"><div class="lg-ch-fill" style="width:${w}%;background:${barColor};"></div></div>
           </div>
         `;
       })
       .join("");
 
+    const sumWinStyle = propTintTextStyle(m.wonCount, Math.max(m.wonCount, 10), 0.55, 0.78);
+    const sumCashStyle = propTintTextStyle(m.realizedCash, Math.max(m.realizedCash, 50000), 0.55, 0.78);
     sumEl.innerHTML = `
-      <span>당첨률 <strong>${m.winRate}%</strong> (${fmt(m.wonCount)}/${fmt(m.confirmed)})</span>
+      <span>당첨률 <strong style="${sumWinStyle}">${m.winRate}%</strong> (${fmt(m.wonCount)}/${fmt(m.confirmed)})</span>
       <span>총 당첨 가액 <strong>${fmt(m.totalWonValue)}원</strong></span>
-      <span>실현 현금 <strong>${fmt(m.realizedCash)}원</strong></span>
+      <span>실현 현금 <strong style="${sumCashStyle}">${fmt(m.realizedCash)}원</strong></span>
     `;
   }
 
@@ -412,9 +452,12 @@
     return null;
   }
 
-  function formatElapsed(startedAtIso) {
+  function formatElapsed(startedAtIso, finishedAtIso, status) {
     if (!startedAtIso) return "00분 00초";
-    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(startedAtIso).getTime()) / 1000));
+    const startMs = new Date(startedAtIso).getTime();
+    const isFinished = (status === "done" || status === "failed") && finishedAtIso;
+    const endMs = isFinished ? new Date(finishedAtIso).getTime() : Date.now();
+    const diffSec = Math.max(0, Math.floor((endMs - startMs) / 1000));
     const mm = String(Math.floor(diffSec / 60)).padStart(2, "0");
     const ss = String(diffSec % 60).padStart(2, "0");
     return `${mm}분 ${ss}초`;
@@ -457,7 +500,7 @@
         <div class="lg-bar-track-main"><div class="lg-bar-fill-main" style="width:0%"></div></div>
         <div class="lg-live-strip">
           <span class="lg-badge is-strong">${latest.status === "pending" ? "대기 중" : "시작 중"}</span>
-          <span class="lg-mono" style="color:#a1a1aa;">경과 ${formatElapsed(latest.started_at || latest.created_at)}</span>
+          <span class="lg-mono" style="color:#a1a1aa;">경과 ${formatElapsed(latest.started_at || latest.created_at, latest.finished_at, latest.status)}</span>
           <span class="lg-live-current">${esc(latest.result_summary || waitText)}</span>
         </div>
       `;
@@ -474,25 +517,31 @@
 
     const phaseKey = parsed.phase || (latest.status === "done" ? "done" : "applying");
     const phaseLabel = PHASE_LABELS[phaseKey] || phaseKey;
-    const elapsed = formatElapsed(latest.started_at || latest.created_at);
+    const elapsed = formatElapsed(latest.started_at || latest.created_at, latest.finished_at, latest.status);
     const stalled = latest.status === "running" && isStalledUpdate(parsed.updated_at);
     const recent = Array.isArray(parsed.recent) ? parsed.recent.slice(-4) : [];
+
+    const mainAlpha = propAlpha(applied, target, 0.18, 0.55);
+    const mainBg = `rgba(${RED_RGB}, ${mainAlpha})`;
+    const mainBd = `rgba(${RED_RGB}, ${Math.min(0.67, +(mainAlpha + 0.12).toFixed(3))})`;
+    const scanAlpha = propAlpha(attempted, Math.max(totalForms, 1), 0.15, 0.32);
+    const scanBg = `rgba(${BLUE_RGB}, ${scanAlpha})`;
 
     box.innerHTML = `
       <div class="lg-live-main-head">
         <span class="lg-live-big-num">${fmt(applied)} / ${fmt(target)}건 완료</span>
         <span class="lg-live-pct">${pct}%</span>
       </div>
-      <div class="lg-bar-track-main"><div class="lg-bar-fill-main" style="width:${pct}%"></div></div>
+      <div class="lg-bar-track-main"><div class="lg-bar-fill-main" style="width:${pct}%;background:${mainBg};border-right:1px solid ${mainBd};"></div></div>
       <div>
         <div class="lg-live-sub-head">
           <span>전체 폼 스캔: ${fmt(attempted)} / ${fmt(totalForms)}건 (${scanPct}%)</span>
           <span>스킵 ${fmt(skipped)}건</span>
         </div>
-        <div class="lg-bar-track-sub"><div class="lg-bar-fill-sub" style="width:${scanPct}%"></div></div>
+        <div class="lg-bar-track-sub"><div class="lg-bar-fill-sub" style="width:${scanPct}%;background:${scanBg};"></div></div>
       </div>
       <div class="lg-live-strip">
-        <span class="lg-badge ${latest.status === "done" ? "is-solid" : "is-strong"}">${esc(phaseLabel)}</span>
+        <span class="lg-badge ${latest.status === "done" ? "is-done" : latest.status === "failed" ? "is-failed" : "is-strong"}">${esc(phaseLabel)}</span>
         <span class="lg-mono" style="color:#a1a1aa;">경과 ${esc(elapsed)}</span>
         ${parsed.last_action ? `<span class="lg-mono" style="color:#d4d4d8;">· ${esc(parsed.last_action)}</span>` : ""}
       </div>
@@ -559,7 +608,7 @@
         const p = c.params || {};
         const paramStr = `${p.max_days || 7}D / ${p.target_count || 20}건`;
         const st = String(c.status || "pending").toLowerCase();
-        const badgeCls = st === "done" ? "is-solid" : st === "running" || st === "pending" ? "is-strong" : "is-dim";
+        const badgeCls = st === "done" ? "is-done" : st === "failed" ? "is-failed" : st === "running" || st === "pending" ? "is-strong" : "is-dim";
         const timeText = c.finished_at
           ? `${fmtKstShort(c.started_at || c.created_at)} → ${fmtKstShort(c.finished_at)}`
           : fmtKstShort(c.started_at || c.created_at);
@@ -732,15 +781,16 @@
       tbody.innerHTML = visible
         .map(e => {
           const srcLabel = e.source === "local_bot" ? "LOCAL BOT" : e.source === "pickle" ? "PICKLE" : (e.source || "MANUAL").toUpperCase();
+          const srcCls = e.source === "local_bot" ? "is-local" : e.source === "pickle" ? "is-pickle" : "";
           const st = (e.status || "applied").toUpperCase();
-          const stCls = e.status === "won" ? "is-solid" : e.status === "lost" ? "is-dim" : "";
+          const stCls = e.status === "won" ? "is-won" : e.status === "lost" ? "is-lost" : "";
           const linkUrl = e.form_url || e.event_url || "";
           const winBtn = e.status === "won"
             ? `<button type="button" class="lg-act-btn" onclick="window.ledgerOpenWinModal(${e.id})">정산/수정</button>`
             : `<button type="button" class="lg-act-btn" onclick="window.ledgerOpenWinModal(${e.id})">당첨</button>`;
           return `
             <tr>
-              <td><span class="lg-badge ${e.source === "local_bot" ? "is-strong" : ""}">${esc(srcLabel)}</span></td>
+              <td><span class="lg-badge ${srcCls}">${esc(srcLabel)}</span></td>
               <td class="lg-title-cell">${
                 linkUrl
                   ? `<a href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">${esc(e.title)}</a>`
@@ -1068,250 +1118,3 @@
     if (m) m.classList.remove("open");
   };
 })();
-
-// === LEDGER_STOCK_ACCENT_JS_START ===
-(function () {
-  const RED_TXT = "rgba(248, 113, 113, 0.92)";
-  const RED_BG = "rgba(239, 68, 68, 0.12)";
-  const RED_BG_HOVER = "rgba(239, 68, 68, 0.24)";
-  const RED_BD = "rgba(239, 68, 68, 0.36)";
-  const BLUE_TXT = "rgba(96, 165, 250, 0.92)";
-  const BLUE_BG = "rgba(59, 130, 246, 0.12)";
-  const BLUE_BG_HOVER = "rgba(59, 130, 246, 0.24)";
-  const BLUE_BD = "rgba(59, 130, 246, 0.36)";
-
-  function ensureStyleTag() {
-    let st = document.getElementById("ld-stock-accent-style");
-    if (!st) {
-      st = document.createElement("style");
-      st.id = "ld-stock-accent-style";
-      document.head.appendChild(st);
-    }
-    st.textContent = `
-      .ld-pill-red {
-        color: ${RED_TXT} !important;
-        background-color: ${RED_BG} !important;
-        border-color: ${RED_BD} !important;
-      }
-      .ld-pill-blue {
-        color: ${BLUE_TXT} !important;
-        background-color: ${BLUE_BG} !important;
-        border-color: ${BLUE_BD} !important;
-      }
-      .ld-text-red { color: ${RED_TXT} !important; }
-      .ld-text-blue { color: ${BLUE_TXT} !important; }
-      .ld-hover-red:hover {
-        color: ${RED_TXT} !important;
-        background-color: ${RED_BG_HOVER} !important;
-        border-color: ${RED_BD} !important;
-      }
-      .ld-hover-blue:hover {
-        color: ${BLUE_TXT} !important;
-        background-color: ${BLUE_BG_HOVER} !important;
-        border-color: ${BLUE_BD} !important;
-      }
-      .ld-fill-red {
-        background: linear-gradient(90deg, rgba(239, 68, 68, 0.32), rgba(239, 68, 68, 0.80)) !important;
-      }
-      .ld-fill-blue {
-        background: linear-gradient(90deg, rgba(59, 130, 246, 0.28), rgba(59, 130, 246, 0.72)) !important;
-      }
-      .ld-vseg-red {
-        background: linear-gradient(180deg, rgba(239, 68, 68, 0.85), rgba(239, 68, 68, 0.42)) !important;
-      }
-      .ld-vseg-blue {
-        background: linear-gradient(180deg, rgba(59, 130, 246, 0.72), rgba(59, 130, 246, 0.32)) !important;
-      }
-    `;
-  }
-
-  function parseRgb(str) {
-    const m = (str || "").match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\)/);
-    if (!m) return null;
-    return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
-  }
-
-  function findLedgerRoot() {
-    const cands = Array.from(document.querySelectorAll("section, main, div")).filter((el) => {
-      if (el.closest("nav, header")) return false;
-      const idCls = ((el.id || "") + " " + (typeof el.className === "string" ? el.className : "")).toLowerCase();
-      return idCls.includes("ledger") && el.querySelectorAll("*").length > 15;
-    });
-    if (cands.length > 0) {
-      const exact = cands.find((el) => (el.textContent || "").includes("SSALMUK LEDGER"));
-      return exact || cands[cands.length - 1];
-    }
-    const sections = Array.from(document.querySelectorAll("section, main, div")).filter(
-      (el) => !el.closest("nav, header") && (el.textContent || "").includes("SSALMUK LEDGER")
-    );
-    return sections.length ? sections[sections.length - 1] : null;
-  }
-
-  function applyLedgerStockAccents() {
-    ensureStyleTag();
-    const root = findLedgerRoot();
-    if (!root) return;
-
-    // 1) 상단 KPI 카드: '당첨 건수' / '확정 수익' 숫자만 빨강 텍스트
-    root.querySelectorAll("div, section, article").forEach((card) => {
-      if (card.children.length === 0 || card.children.length > 8) return;
-      const ct = (card.textContent || "").trim();
-      if (ct.length > 120) return;
-      if (ct.includes("당첨 건수") || ct.includes("확정 수익") || ct.includes("실현 현금")) {
-        card.querySelectorAll("div, span, strong, h2, h3, p").forEach((el) => {
-          if (el.children.length > 0) return;
-          const t = (el.textContent || "").trim();
-          if (/^\d[\d,]*\s*(건|원|%)$/.test(t)) el.classList.add("ld-text-red");
-        });
-      }
-    });
-
-    // 2) 배지 · 상태 · 테이블 액션 버튼 (필터 툴바 버튼은 건드리지 않음)
-    root.querySelectorAll("span, div, button, td").forEach((el) => {
-      if (el.children.length > 0) return;
-      const txt = (el.textContent || "").trim();
-      if (!txt || txt.length > 24) return;
-      const tag = el.tagName.toLowerCase();
-
-      if (tag === "button") {
-        if (el.closest("tr, tbody")) {
-          if (/^(당첨|정산\/수정|정산)$/.test(txt)) el.classList.add("ld-hover-red");
-          else if (/^(미당첨)$/.test(txt)) el.classList.add("ld-hover-blue");
-        } else if (txt.includes("당첨 수동")) {
-          el.classList.add("ld-pill-red", "ld-hover-red");
-        } else if (/^(실행 중단|중단 요청 중\.\.\.)$/.test(txt)) {
-          el.classList.add("ld-hover-blue");
-        }
-        return;
-      }
-
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 160 || rect.height > 36) return;
-
-      if (/^(WON|DONE|당첨|정산 완료|수령 완료|LOCAL BOT)$/i.test(txt)) {
-        el.classList.add("ld-pill-red");
-      } else if (/^(LOST|FAILED|미당첨|실패|중단|PICKLE|RUNNING|진행 중)$/i.test(txt)) {
-        el.classList.add("ld-pill-blue");
-      } else if (/^\+\d/.test(txt) || /\(\+\d/.test(txt)) {
-        el.classList.add("ld-text-red");
-      } else if (/^-\d/.test(txt) || /\(-\d/.test(txt)) {
-        el.classList.add("ld-text-blue");
-      }
-    });
-
-    // 3) '최근 14일 일별 응모 추이' 차트 카드만 정밀 타겟팅
-    const chartCard = Array.from(root.querySelectorAll("div, section, article")).find((el) => {
-      const t = el.textContent || "";
-      return t.includes("최근 14일 일별 응모 추이") && !t.includes("REMOTE BOT RUNNER") && !t.includes("채널별 응모 비중");
-    });
-
-    if (chartCard) {
-      // 3-a) SVG 막대
-      chartCard.querySelectorAll("svg").forEach((svg) => {
-        const sb = svg.getBoundingClientRect();
-        svg.querySelectorAll("rect").forEach((rect) => {
-          const rb = rect.getBoundingClientRect();
-          if (rb.width <= 0 || rb.height <= 0) return;
-          if (sb.width > 0 && rb.width > sb.width * 0.45) return;
-          const fill = parseRgb(window.getComputedStyle(rect).fill);
-          if (!fill || fill.a === 0) return;
-          const lum = (fill.r + fill.g + fill.b) / 3;
-          if (lum >= 185) {
-            rect.style.setProperty("fill", "rgba(239, 68, 68, 0.80)", "important");
-          } else if (lum >= 45) {
-            rect.style.setProperty("fill", "rgba(59, 130, 246, 0.58)", "important");
-          }
-        });
-      });
-
-      // 3-b) DIV 기반 세로 막대 & 범례 스와치 (텍스트 없는 순수 빈 요소만)
-      chartCard.querySelectorAll("div, span").forEach((el) => {
-        if (el.children.length > 0 || (el.textContent || "").trim() !== "") return;
-        const r = el.getBoundingClientRect();
-        if (r.width < 2 || r.width > 42 || r.height < 2 || r.height > 260) return;
-        const bg = parseRgb(window.getComputedStyle(el).backgroundColor);
-        if (!bg || bg.a === 0) return;
-        const lum = (bg.r + bg.g + bg.b) / 3;
-        const isLegend = r.width <= 14 && r.height <= 14;
-        if (lum >= 185) {
-          el.classList.add(isLegend ? "ld-fill-red" : "ld-vseg-red");
-        } else if (lum >= 45) {
-          el.classList.add(isLegend ? "ld-fill-blue" : "ld-vseg-blue");
-        }
-      });
-
-      // 3-c) Chart.js 캔버스 사용 시
-      if (window.Chart && window.Chart.instances) {
-        const insts = Array.isArray(window.Chart.instances) ? window.Chart.instances : Object.values(window.Chart.instances);
-        insts.forEach((ch) => {
-          if (!ch || !ch.canvas || !chartCard.contains(ch.canvas) || ch._ldStockStyledV4) return;
-          (ch.data.datasets || []).forEach((d, idx) => {
-            const lbl = (d.label || "").toLowerCase();
-            const isRed = lbl.includes("bot") || lbl.includes("local") || idx === 0;
-            d.backgroundColor = isRed ? "rgba(239, 68, 68, 0.78)" : "rgba(59, 130, 246, 0.58)";
-            d.borderColor = isRed ? "rgba(239, 68, 68, 0.95)" : "rgba(59, 130, 246, 0.85)";
-          });
-          ch._ldStockStyledV4 = true;
-          try { ch.update("none"); } catch (_) {}
-        });
-      }
-    }
-
-    // 4) '채널별 응모 비중' 카드: 오직 텍스트 없는 얇은 채움 바(높이 2~12px)만 파랑 투명도 적용
-    const channelCard = Array.from(root.querySelectorAll("div, section, article")).find((el) => {
-      const t = el.textContent || "";
-      return t.includes("채널별 응모 비중") && !t.includes("최근 14일 일별 응모 추이") && !t.includes("REMOTE BOT RUNNER");
-    });
-
-    if (channelCard) {
-      channelCard.querySelectorAll("div, span").forEach((el) => {
-        if (el.children.length > 0 || (el.textContent || "").trim() !== "") return;
-        const r = el.getBoundingClientRect();
-        if (r.width < 2 || r.height < 2 || r.height > 12) return;
-        const bg = parseRgb(window.getComputedStyle(el).backgroundColor);
-        if (!bg || bg.a === 0) return;
-        const lum = (bg.r + bg.g + bg.b) / 3;
-        if (lum >= 60) el.classList.add("ld-fill-blue");
-      });
-    }
-
-    // 5) REMOTE BOT RUNNER 실시간 진행률 바 (텍스트 없는 얇은 빈 채움 바만)
-    const runnerCard = Array.from(root.querySelectorAll("div, section, article")).find((el) => {
-      const t = el.textContent || "";
-      return t.includes("REMOTE BOT RUNNER") && !t.includes("최근 14일 일별 응모 추이");
-    });
-    if (runnerCard) {
-      runnerCard.querySelectorAll("div, span").forEach((el) => {
-        if (el.children.length > 0 || (el.textContent || "").trim() !== "") return;
-        const r = el.getBoundingClientRect();
-        if (r.width < 2 || r.height < 2 || r.height > 14) return;
-        const bg = parseRgb(window.getComputedStyle(el).backgroundColor);
-        if (!bg || bg.a === 0) return;
-        const lum = (bg.r + bg.g + bg.b) / 3;
-        if (lum >= 140) el.classList.add("ld-fill-red");
-        else if (lum >= 50) el.classList.add("ld-fill-blue");
-      });
-    }
-  }
-
-  let _t = null;
-  function schedule() {
-    if (_t) clearTimeout(_t);
-    _t = setTimeout(applyLedgerStockAccents, 80);
-  }
-
-  const obs = new MutationObserver(schedule);
-  function boot() {
-    applyLedgerStockAccents();
-    obs.observe(document.body, { childList: true, subtree: true });
-    setTimeout(applyLedgerStockAccents, 400);
-    setTimeout(applyLedgerStockAccents, 1200);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", boot);
-  } else {
-    boot();
-  }
-})();
-// === LEDGER_STOCK_ACCENT_JS_END ===
