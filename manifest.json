@@ -1,8 +1,8 @@
 {
   "name": "BUSYCHRONICLER7800",
   "short_name": "BC7800",
-  "description": "Minimal Monochrome Archive & Command Report Hub",
-  "start_url": "/#report-stocks",
+  "description": "Minimal Monochrome Portfolio & Archive",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#000000",
