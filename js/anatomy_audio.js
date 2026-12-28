@@ -1,49 +1,59 @@
 // =========================================================
-// PROCEDURAL WEB AUDIO ENGINE (DEEP BASS & ELECTRONIC FREQ)
-// Zero external assets · Unified A1 (55Hz) harmonic tuning
+// RYOJI IKEDA SUB-BASS & STEPPED FREQUENCY AUDIO ENGINE
+// Zero external assets · Zero rotation wind/filter sweep
+// Pure sine beating · Stepped harmonic FM · Soft-limited sub
 // =========================================================
 
-export function createAnatomyAudioEngine() {
+export function createAnatomyAudioEngine(initialEnabled = true) {
   let ctx = null;
   let masterGain = null;
   let compressor = null;
+  let softLimiter = null;
+  let streamDest = null;
 
-  // 1) Base Sub-Bass Drone (55Hz A1 + 110Hz A2)
-  let droneOsc = null;
-  let droneSubOsc = null;
-  let droneFilter = null;
-  let droneGain = null;
+  // 1) Sub-Bass Architecture (Pure Sine Drone + Phase Beating)
+  let subMainOsc = null;   // 55.0Hz (A1)
+  let subDeepOsc = null;   // 41.20Hz (E1) / 27.5Hz ultra-sub
+  let subBeatOsc = null;   // 55.25Hz + angularVel * 0.45Hz (pure beating on rotation)
+  let subGain = null;
 
-  // 2) Rotation Harmonic Bass Sweep (replaces noisy friction)
-  let rotOscA = null;
-  let rotOscB = null;
-  let rotFilter = null;
-  let rotGain = null;
+  // 2) Stepped Frequency Carrier + Subtle FM (Zoom / FLOW / NUM / Mode)
+  let carrierOsc = null;
+  let fmModOsc = null;
+  let fmDepthGain = null;
+  let carrierFilter = null;
+  let carrierGain = null;
 
-  // 3) Close-up Electronic Frequency Harmonic Bed (220Hz / 330Hz)
-  let macroOscA = null;
-  let macroOscB = null;
-  let macroFilter = null;
-  let macroGain = null;
-
-  let enabled = false;
+  let enabled = Boolean(initialEnabled);
   let sectionVisible = true;
   let initialized = false;
+  let unlocked = false;
 
   let lastHoverTs = 0;
   let lastFlowStep = -1;
   let lastNumTick = -1;
   let lastMacroPulseTs = 0;
+  let lastZoomStep = -1;
 
-  const MASTER_MAX = 0.16;
+  const MASTER_MAX = 0.22;
 
-  // Dark minimal electronic scale rooted at A1 (55Hz)
-  const BASS_SCALE_HZ = [55.0, 82.41, 110.0, 123.47, 130.81, 164.81, 196.0, 220.0];
+  // Pure harmonic steps rooted at A1 (55Hz) — no piercing >3kHz highs
+  const HARMONIC_STEPS_HZ = [55.0, 82.41, 110.0, 164.81, 220.0];
+  const HOVER_STEPS_HZ = [110.0, 130.81, 146.83, 164.81, 196.0, 220.0];
 
-  function quantizeBassFreq(normY) {
+  function quantizeHoverFreq(normY) {
     const y = Math.max(0, Math.min(1, normY));
-    const idx = Math.min(BASS_SCALE_HZ.length - 1, Math.floor(y * BASS_SCALE_HZ.length));
-    return BASS_SCALE_HZ[idx];
+    const idx = Math.min(HOVER_STEPS_HZ.length - 1, Math.floor(y * HOVER_STEPS_HZ.length));
+    return HOVER_STEPS_HZ[idx];
+  }
+
+  function makeSoftClipCurve(samples = 1024) {
+    const curve = new Float32Array(samples);
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / (samples - 1) - 1;
+      curve[i] = Math.tanh(x * 1.45);
+    }
+    return curve;
   }
 
   function ensureContext() {
@@ -53,108 +63,107 @@ export function createAnatomyAudioEngine() {
 
     ctx = new AudioCtx();
 
+    // Output stage: DynamicsCompressor -> Soft Limiter -> Destination (+ MediaStream for Reel capture)
     compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -14;
-    compressor.knee.value = 14;
-    compressor.ratio.value = 5;
-    compressor.attack.value = 0.003;
-    compressor.release.value = 0.10;
-    compressor.connect(ctx.destination);
+    compressor.threshold.value = -12;
+    compressor.knee.value = 10;
+    compressor.ratio.value = 6;
+    compressor.attack.value = 0.002;
+    compressor.release.value = 0.08;
+
+    softLimiter = ctx.createWaveShaper();
+    softLimiter.curve = makeSoftClipCurve(1024);
+    softLimiter.oversample = "2x";
 
     masterGain = ctx.createGain();
     masterGain.gain.value = 0.0001;
+
     masterGain.connect(compressor);
+    compressor.connect(softLimiter);
+    softLimiter.connect(ctx.destination);
 
-    // 1) Base Sub-Bass Drone (55Hz + 110Hz)
-    droneFilter = ctx.createBiquadFilter();
-    droneFilter.type = "lowpass";
-    droneFilter.frequency.value = 190;
-    droneFilter.Q.value = 1.1;
+    if (typeof ctx.createMediaStreamDestination === "function") {
+      streamDest = ctx.createMediaStreamDestination();
+      softLimiter.connect(streamDest);
+    }
 
-    droneGain = ctx.createGain();
-    droneGain.gain.value = 0.0001;
+    // 1) Sub-Bass Architecture (Pure Sine: 55Hz + 41.2Hz + 55.25Hz Beating)
+    subGain = ctx.createGain();
+    subGain.gain.value = 0.0001;
+    subGain.connect(masterGain);
 
-    droneOsc = ctx.createOscillator();
-    droneOsc.type = "sine";
-    droneOsc.frequency.value = 55.0;
+    const subMainMix = ctx.createGain();
+    subMainMix.gain.value = 0.52;
+    subMainMix.connect(subGain);
 
-    droneSubOsc = ctx.createOscillator();
-    droneSubOsc.type = "sine";
-    droneSubOsc.frequency.value = 110.0;
-    const subHarmGain = ctx.createGain();
-    subHarmGain.gain.value = 0.24;
+    const subDeepMix = ctx.createGain();
+    subDeepMix.gain.value = 0.28;
+    subDeepMix.connect(subGain);
 
-    droneOsc.connect(droneFilter);
-    droneSubOsc.connect(subHarmGain);
-    subHarmGain.connect(droneFilter);
-    droneFilter.connect(droneGain);
-    droneGain.connect(masterGain);
-    droneOsc.start();
-    droneSubOsc.start();
+    const subBeatMix = ctx.createGain();
+    subBeatMix.gain.value = 0.36;
+    subBeatMix.connect(subGain);
 
-    // 2) Rotation Electronic Bass Resonance (detuned saw + triangle fifth through resonant LPF)
-    rotFilter = ctx.createBiquadFilter();
-    rotFilter.type = "lowpass";
-    rotFilter.frequency.value = 110;
-    rotFilter.Q.value = 3.2;
+    subMainOsc = ctx.createOscillator();
+    subMainOsc.type = "sine";
+    subMainOsc.frequency.value = 55.0;
+    subMainOsc.connect(subMainMix);
 
-    rotGain = ctx.createGain();
-    rotGain.gain.value = 0.0001;
+    subDeepOsc = ctx.createOscillator();
+    subDeepOsc.type = "sine";
+    subDeepOsc.frequency.value = 41.2;
+    subDeepOsc.connect(subDeepMix);
 
-    rotOscA = ctx.createOscillator();
-    rotOscA.type = "sawtooth";
-    rotOscA.frequency.value = 55.0;
+    subBeatOsc = ctx.createOscillator();
+    subBeatOsc.type = "sine";
+    subBeatOsc.frequency.value = 55.25;
+    subBeatOsc.connect(subBeatMix);
 
-    rotOscB = ctx.createOscillator();
-    rotOscB.type = "triangle";
-    rotOscB.frequency.value = 82.41; // E2 (perfect fifth)
-    const rotMixB = ctx.createGain();
-    rotMixB.gain.value = 0.55;
+    subMainOsc.start();
+    subDeepOsc.start();
+    subBeatOsc.start();
 
-    rotOscA.connect(rotFilter);
-    rotOscB.connect(rotMixB);
-    rotMixB.connect(rotFilter);
-    rotFilter.connect(rotGain);
-    rotGain.connect(masterGain);
-    rotOscA.start();
-    rotOscB.start();
+    // 2) Stepped Frequency Carrier + Subtle FM (Pure Sine -> Lowpass safety cap)
+    carrierFilter = ctx.createBiquadFilter();
+    carrierFilter.type = "lowpass";
+    carrierFilter.frequency.value = 680;
+    carrierFilter.Q.value = 0.8;
 
-    // 3) Close-up Macro Harmonic Frequency Bed (220Hz A3 + 329.63Hz E4, pure & warm)
-    macroFilter = ctx.createBiquadFilter();
-    macroFilter.type = "lowpass";
-    macroFilter.frequency.value = 520;
-    macroFilter.Q.value = 1.4;
+    carrierGain = ctx.createGain();
+    carrierGain.gain.value = 0.0001;
 
-    macroGain = ctx.createGain();
-    macroGain.gain.value = 0.0001;
+    carrierOsc = ctx.createOscillator();
+    carrierOsc.type = "sine";
+    carrierOsc.frequency.value = 110.0;
 
-    macroOscA = ctx.createOscillator();
-    macroOscA.type = "sine";
-    macroOscA.frequency.value = 220.0;
+    fmModOsc = ctx.createOscillator();
+    fmModOsc.type = "sine";
+    fmModOsc.frequency.value = 55.0;
 
-    macroOscB = ctx.createOscillator();
-    macroOscB.type = "triangle";
-    macroOscB.frequency.value = 329.63;
-    const macroMixB = ctx.createGain();
-    macroMixB.gain.value = 0.30;
+    fmDepthGain = ctx.createGain();
+    fmDepthGain.gain.value = 0.0;
 
-    macroOscA.connect(macroFilter);
-    macroOscB.connect(macroMixB);
-    macroMixB.connect(macroFilter);
-    macroFilter.connect(macroGain);
-    macroGain.connect(masterGain);
-    macroOscA.start();
-    macroOscB.start();
+    fmModOsc.connect(fmDepthGain);
+    fmDepthGain.connect(carrierOsc.frequency);
+
+    carrierOsc.connect(carrierFilter);
+    carrierFilter.connect(carrierGain);
+    carrierGain.connect(masterGain);
+
+    carrierOsc.start();
+    fmModOsc.start();
 
     initialized = true;
     return true;
   }
 
   function isAudible() {
-    return Boolean(enabled && sectionVisible && !document.hidden && ctx && ctx.state === "running");
+    return Boolean(
+      enabled && sectionVisible && !document.hidden && ctx && ctx.state === "running"
+    );
   }
 
-  function syncMasterState() {
+  function syncMasterState(fadeTimeConstant = 0.06) {
     if (!ctx || !masterGain) return;
     const now = ctx.currentTime;
     const shouldPlay = enabled && sectionVisible && !document.hidden;
@@ -163,63 +172,79 @@ export function createAnatomyAudioEngine() {
         ctx.resume().catch(() => {});
       }
       masterGain.gain.cancelScheduledValues(now);
-      masterGain.gain.setTargetAtTime(MASTER_MAX, now, 0.05);
+      masterGain.gain.setTargetAtTime(MASTER_MAX, now, fadeTimeConstant);
     } else {
       masterGain.gain.cancelScheduledValues(now);
-      masterGain.gain.setTargetAtTime(0.0001, now, 0.04);
+      masterGain.gain.setTargetAtTime(0.0001, now, 0.035);
     }
   }
 
   function createPanner(panVal) {
-    if (typeof ctx.createStereoPanner === "function") {
+    if (ctx && typeof ctx.createStereoPanner === "function") {
       const p = ctx.createStereoPanner();
-      p.pan.value = Math.max(-0.75, Math.min(0.75, panVal || 0));
+      p.pan.value = Math.max(-0.65, Math.min(0.65, panVal || 0));
       p.connect(masterGain);
       return p;
     }
     return masterGain;
   }
 
-  // Filtered electronic bass/frequency pulse (no harsh high-frequency beeps)
-  function emitFreqPulse({
+  // Ultra-clean pure sine sub/low-mid impulse (strictly <= 880Hz, zero harsh highs)
+  function emitSineImpulse({
     freq = 110,
     freqEnd = null,
-    type = "sine",
-    durSec = 0.08,
-    amp = 0.22,
+    durSec = 0.045,
+    amp = 0.2,
     pan = 0,
-    cutoffStart = 680,
-    cutoffEnd = 140,
-    q = 1.6,
+    attackSec = 0.0025,
   }) {
     if (!isAudible()) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
-    const filt = ctx.createBiquadFilter();
     const g = ctx.createGain();
 
-    osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(36, Math.min(1800, freq)), now);
+    const startHz = Math.max(27.5, Math.min(880, freq));
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(startHz, now);
     if (freqEnd !== null) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(36, Math.min(1800, freqEnd)), now + durSec);
+      const endHz = Math.max(27.5, Math.min(880, freqEnd));
+      osc.frequency.exponentialRampToValueAtTime(endHz, now + durSec);
     }
 
-    filt.type = "lowpass";
-    filt.Q.value = q;
-    filt.frequency.setValueAtTime(cutoffStart, now);
-    filt.frequency.exponentialRampToValueAtTime(Math.max(60, cutoffEnd), now + durSec);
-
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(amp, now + Math.min(0.005, durSec * 0.18));
+    g.gain.linearRampToValueAtTime(amp, now + Math.min(attackSec, durSec * 0.25));
     g.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
 
     const dest = createPanner(pan);
-    osc.connect(filt);
-    filt.connect(g);
+    osc.connect(g);
     g.connect(dest);
 
     osc.start(now);
-    osc.stop(now + durSec + 0.012);
+    osc.stop(now + durSec + 0.01);
+  }
+
+  // Called on first user gesture (pointerdown/touchstart/wheel/keydown) for default-ON autoplay unlock
+  function unlockFromGesture(onUnlocked) {
+    if (!enabled) return false;
+    if (unlocked && ctx && ctx.state === "running") {
+      if (typeof onUnlocked === "function") onUnlocked();
+      return true;
+    }
+    if (!ensureContext()) return false;
+    const fadeIn = () => {
+      if (!ctx || ctx.state !== "running") return;
+      unlocked = true;
+      if (typeof onUnlocked === "function") onUnlocked();
+      if (!enabled) return;
+      // Smooth 0.6s fade-in (~3 * 0.20s time constant)
+      syncMasterState(0.20);
+    };
+    if (ctx.state === "suspended") {
+      ctx.resume().then(fadeIn).catch(() => {});
+    } else {
+      fadeIn();
+    }
+    return unlocked;
   }
 
   function setEnabled(nextEnabled) {
@@ -229,17 +254,19 @@ export function createAnatomyAudioEngine() {
         enabled = false;
         return false;
       }
+      unlocked = true;
       if (ctx.state === "suspended") {
         ctx.resume().then(() => {
-          syncMasterState();
+          if (!enabled) return;
+          syncMasterState(0.14);
           triggerSwitch("audio_on");
         }).catch(() => {});
       } else {
-        syncMasterState();
+        syncMasterState(0.14);
         triggerSwitch("audio_on");
       }
     } else {
-      syncMasterState();
+      syncMasterState(0.03);
     }
     return enabled;
   }
@@ -248,73 +275,61 @@ export function createAnatomyAudioEngine() {
     const next = Boolean(visible);
     if (next === sectionVisible) return;
     sectionVisible = next;
-    syncMasterState();
+    syncMasterState(0.06);
   }
 
-  // Soft muted electronic bass pluck on hover
+  // Hover: ultra-short, solid low-mid sine impulse (110Hz~220Hz)
   function triggerHover(normY = 0.5, pan = 0) {
     if (!isAudible()) return;
     const nowMs = performance.now();
-    if (nowMs - lastHoverTs < 55) return;
+    if (nowMs - lastHoverTs < 65) return;
     lastHoverTs = nowMs;
 
-    const f = quantizeBassFreq(normY);
-    emitFreqPulse({
+    const f = quantizeHoverFreq(normY);
+    emitSineImpulse({
       freq: f,
-      type: "triangle",
-      durSec: 0.055,
-      amp: 0.13,
-      pan: pan * 0.6,
-      cutoffStart: f * 3.4,
-      cutoffEnd: Math.max(90, f * 1.1),
-      q: 1.4,
+      durSec: 0.028,
+      amp: 0.14,
+      pan: pan * 0.55,
+      attackSec: 0.002,
     });
   }
 
-  // Deep 808/modular sub-punch + harmonic bass lock-on on click/touch
+  // Click Select: deep sub-punch (95Hz -> 48Hz) + short pure sine harmonic lock-on
   function triggerSelect(normY = 0.5, pan = 0, pointCount = 8000) {
     if (!isAudible()) return;
-    const f = quantizeBassFreq(normY);
-    const weight = Math.max(0.18, Math.min(0.36, 0.18 + (pointCount / 65000) * 0.18));
+    const f = quantizeHoverFreq(normY);
+    const weight = Math.max(0.24, Math.min(0.42, 0.24 + (pointCount / 65000) * 0.18));
 
-    // 1) Crisp sub-bass kick drop (115Hz -> 55Hz)
-    emitFreqPulse({
-      freq: 115,
-      freqEnd: 55,
-      type: "sine",
-      durSec: 0.11,
+    // 1) Heavy sub-bass punch (95Hz -> 48Hz)
+    emitSineImpulse({
+      freq: 95,
+      freqEnd: 48,
+      durSec: 0.115,
       amp: weight,
-      pan: pan * 0.35,
-      cutoffStart: 280,
-      cutoffEnd: 95,
-      q: 0.9,
+      pan: pan * 0.25,
+      attackSec: 0.002,
     });
 
-    // 2) Filtered electronic bass harmonic stab
-    emitFreqPulse({
+    // 2) Short pure sine harmonic lock-on
+    emitSineImpulse({
       freq: f,
-      type: "sawtooth",
-      durSec: 0.13,
-      amp: 0.14,
-      pan: pan * 0.7,
-      cutoffStart: Math.min(900, f * 4.2),
-      cutoffEnd: Math.max(110, f * 1.15),
-      q: 2.2,
+      durSec: 0.075,
+      amp: 0.15,
+      pan: pan * 0.6,
+      attackSec: 0.003,
     });
   }
 
   function triggerDeselect() {
     if (!isAudible()) return;
-    emitFreqPulse({
-      freq: 110,
-      freqEnd: 55,
-      type: "triangle",
-      durSec: 0.09,
-      amp: 0.15,
+    emitSineImpulse({
+      freq: 82.41,
+      freqEnd: 48,
+      durSec: 0.085,
+      amp: 0.18,
       pan: 0,
-      cutoffStart: 320,
-      cutoffEnd: 90,
-      q: 1.2,
+      attackSec: 0.002,
     });
   }
 
@@ -323,14 +338,14 @@ export function createAnatomyAudioEngine() {
     const freqMap = {
       audio_on: 110.0,
       typo: 164.81,
-      mesh: 110.0,
+      mesh: 82.41,
       eng: 110.0,
       ko: 130.81,
       hanja: 146.83,
       ascii: 164.81,
       num: 220.0,
-      color: 196.0,
-      invert_on: 220.0,
+      color: 164.81,
+      invert_on: 164.81,
       invert_off: 110.0,
       flow_on: 164.81,
       flow_off: 82.41,
@@ -338,29 +353,23 @@ export function createAnatomyAudioEngine() {
       isolate: 196.0,
     };
     const f = freqMap[kind] || 110.0;
-    emitFreqPulse({
+    emitSineImpulse({
       freq: f,
-      type: "triangle",
-      durSec: 0.07,
+      durSec: 0.045,
       amp: 0.16,
       pan: 0,
-      cutoffStart: f * 3.8,
-      cutoffEnd: f * 1.1,
-      q: 1.8,
+      attackSec: 0.002,
     });
     if (kind === "audio_on") {
       setTimeout(() => {
-        emitFreqPulse({
+        emitSineImpulse({
           freq: 164.81,
-          type: "sine",
-          durSec: 0.14,
-          amp: 0.15,
+          durSec: 0.09,
+          amp: 0.14,
           pan: 0,
-          cutoffStart: 520,
-          cutoffEnd: 160,
-          q: 1.2,
+          attackSec: 0.003,
         });
-      }, 65);
+      }, 60);
     }
   }
 
@@ -378,53 +387,65 @@ export function createAnatomyAudioEngine() {
     const now = ctx.currentTime;
     const nowMs = performance.now();
 
-    // 1) Base Sub-Bass Drone (55Hz dark / 82.41Hz light invert)
-    const closeFactor = Math.max(0, Math.min(1, (0.78 - dist) / 0.65));
-    const rootFreq = invert ? 82.41 : 55.0;
-    const velNorm = Math.max(0, Math.min(1, (angularVel - 0.02) / 2.6));
+    const closeFactor = Math.max(0, Math.min(1, (0.95 - dist) / 0.80));
+    const rootFreq = invert ? 65.41 : 55.0; // A1 (55Hz) dark / C2 (65.41Hz) light
+    const deepSubFreq = invert ? 32.70 : 41.20; // E1 (41.2Hz) / C1 (32.7Hz)
 
-    droneOsc.frequency.setTargetAtTime(rootFreq, now, 0.08);
-    droneSubOsc.frequency.setTargetAtTime(rootFreq * 2.0, now, 0.08);
-    droneFilter.frequency.setTargetAtTime(
-      (invert ? 260 : 185) + velNorm * 140 + closeFactor * 80,
-      now,
-      0.08
+    // 1) Pure Sine Sub-Bass & Rotation Phase-Shift Beating (ZERO filter sweep / wind!)
+    // At rest: gentle 0.25Hz hypnotic beating; on rotate: shifts smoothly up to +2.2Hz
+    const rotBeatDelta = Math.min(2.2, Math.max(0, angularVel) * 0.45);
+    subMainOsc.frequency.setTargetAtTime(rootFreq, now, 0.08);
+    subDeepOsc.frequency.setTargetAtTime(deepSubFreq, now, 0.10);
+    subBeatOsc.frequency.setTargetAtTime(rootFreq + 0.25 + rotBeatDelta, now, 0.06);
+
+    const targetSubGain = (0.44 - closeFactor * 0.05) * (isolated ? 0.82 : 1.0);
+    subGain.gain.setTargetAtTime(Math.max(0.0001, targetSubGain), now, 0.09);
+
+    // 2) Stepped Frequency Carrier + Subtle FM Modulation (Discrete Harmonic Steps)
+    const zoomStep = Math.min(
+      HARMONIC_STEPS_HZ.length - 1,
+      Math.max(0, Math.floor(closeFactor * HARMONIC_STEPS_HZ.length))
     );
-    const targetDroneGain = (0.32 - closeFactor * 0.06) * (isolated ? 0.78 : 1.0);
-    droneGain.gain.setTargetAtTime(Math.max(0.0001, targetDroneGain), now, 0.09);
+    const stepFreq = HARMONIC_STEPS_HZ[zoomStep] * (invert ? 1.1892 : 1.0);
+    carrierOsc.frequency.setTargetAtTime(stepFreq, now, 0.03);
+    fmModOsc.frequency.setTargetAtTime(rootFreq * (flow ? 2.0 : 1.0), now, 0.05);
+    fmDepthGain.gain.setTargetAtTime(
+      closeFactor * 6.5 + (flow ? 4.0 : 0.0) + Math.min(3.5, angularVel * 1.1),
+      now,
+      0.05
+    );
+    const targetCarrierGain =
+      closeFactor > 0.08 || flow ? 0.045 + closeFactor * 0.095 : 0.0001;
+    carrierGain.gain.setTargetAtTime(targetCarrierGain, now, 0.07);
 
-    // 2) Rotation Harmonic Bass Filter Sweep (smooth modular synth feel, zero noise)
-    rotOscA.frequency.setTargetAtTime(rootFreq, now, 0.06);
-    rotOscB.frequency.setTargetAtTime(rootFreq * 1.5 + velNorm * 0.6, now, 0.06);
-    rotFilter.frequency.setTargetAtTime(110 + velNorm * 530, now, 0.055);
-    rotGain.gain.setTargetAtTime(velNorm > 0.01 ? velNorm * 0.15 : 0.0001, now, 0.065);
+    // Subtle discrete low-mid step impulse when crossing zoom harmonic boundary
+    if (lastZoomStep !== -1 && zoomStep !== lastZoomStep) {
+      emitSineImpulse({
+        freq: stepFreq,
+        durSec: 0.032,
+        amp: 0.10,
+        pan: 0,
+        attackSec: 0.002,
+      });
+    }
+    lastZoomStep = zoomStep;
 
-    // 3) Close-up Macro Electronic Frequency Bed (pure 220Hz/330Hz warm harmonics)
-    macroOscA.frequency.setTargetAtTime(rootFreq * 4.0, now, 0.07);
-    macroOscB.frequency.setTargetAtTime(rootFreq * 6.0, now, 0.07);
-    macroFilter.frequency.setTargetAtTime(320 + closeFactor * 480, now, 0.06);
-    const targetMacroGain = closeFactor > 0.04 ? closeFactor * closeFactor * 0.11 : 0.0001;
-    macroGain.gain.setTargetAtTime(targetMacroGain, now, 0.07);
-
-    // Subtle deep sub-pulse when inspecting glyphs very closely
-    if (closeFactor > 0.45) {
-      const intervalMs = introActive ? 150 : Math.max(120, 260 - closeFactor * 120);
+    // 3) Close-up Precision Sub-Impulse (Ryoji Ikeda micro-pulse, low-mid only)
+    if (closeFactor > 0.48) {
+      const intervalMs = introActive ? 160 : Math.max(135, 290 - closeFactor * 140);
       if (nowMs - lastMacroPulseTs >= intervalMs) {
         lastMacroPulseTs = nowMs;
-        emitFreqPulse({
-          freq: rootFreq * 4.0,
-          type: "sine",
-          durSec: 0.035,
-          amp: 0.055 * closeFactor,
-          pan: (Math.random() - 0.5) * 0.35,
-          cutoffStart: 620,
-          cutoffEnd: 180,
-          q: 1.2,
+        emitSineImpulse({
+          freq: stepFreq,
+          durSec: 0.022,
+          amp: 0.065 * closeFactor,
+          pan: (Math.random() - 0.5) * 0.3,
+          attackSec: 0.0018,
         });
       }
     }
 
-    // 4) FLOW 128 BPM minimal electronic bass pulse (117.1875ms per 16th note)
+    // 4) FLOW 128 BPM minimal sub-bass pulse (117.1875ms per 16th)
     if (flow) {
       const step = Math.floor(nowMs / 117.1875);
       if (step !== lastFlowStep) {
@@ -432,27 +453,21 @@ export function createAnatomyAudioEngine() {
         const downbeat = step % 4 === 0;
         const offbeat = step % 4 === 2;
         if (downbeat) {
-          emitFreqPulse({
+          emitSineImpulse({
             freq: rootFreq * 2.0,
             freqEnd: rootFreq,
-            type: "sine",
-            durSec: 0.065,
-            amp: 0.14,
+            durSec: 0.072,
+            amp: 0.22,
             pan: 0,
-            cutoffStart: 320,
-            cutoffEnd: 95,
-            q: 1.1,
+            attackSec: 0.002,
           });
         } else if (offbeat) {
-          emitFreqPulse({
+          emitSineImpulse({
             freq: rootFreq * 3.0,
-            type: "triangle",
-            durSec: 0.032,
-            amp: 0.065,
+            durSec: 0.024,
+            amp: 0.08,
             pan: step % 8 === 2 ? -0.25 : 0.25,
-            cutoffStart: 480,
-            cutoffEnd: 150,
-            q: 1.5,
+            attackSec: 0.0018,
           });
         }
       }
@@ -460,33 +475,38 @@ export function createAnatomyAudioEngine() {
       lastFlowStep = -1;
     }
 
-    // 5) NUM mode rhythmic electronic frequency step
+    // 5) NUM mode stepped frequency tick
     if (scriptMode === "num" && numTick !== lastNumTick) {
       lastNumTick = numTick;
       const hi = numTick % 4 === 0;
-      emitFreqPulse({
+      emitSineImpulse({
         freq: hi ? rootFreq * 4.0 : rootFreq * 2.0,
-        type: "triangle",
-        durSec: 0.04,
-        amp: hi ? 0.09 : 0.06,
+        durSec: 0.028,
+        amp: hi ? 0.11 : 0.075,
         pan: hi ? 0.2 : -0.2,
-        cutoffStart: 540,
-        cutoffEnd: 140,
-        q: 1.6,
+        attackSec: 0.0018,
       });
     }
   }
 
-  document.addEventListener("visibilitychange", syncMasterState);
+  function getAudioStream() {
+    if (!ctx && enabled) ensureContext();
+    return streamDest ? streamDest.stream : null;
+  }
+
+  document.addEventListener("visibilitychange", () => syncMasterState(0.05));
 
   return {
     setEnabled,
+    unlockFromGesture,
     setSectionVisible,
     triggerHover,
     triggerSelect,
     triggerDeselect,
     triggerSwitch,
     updateFrame,
+    getAudioStream,
     isEnabled: () => enabled,
+    isUnlocked: () => unlocked,
   };
 }

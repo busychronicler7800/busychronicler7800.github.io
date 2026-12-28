@@ -267,13 +267,56 @@
 
 .av-hud {
   position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 16px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 28px 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.84) 0%,
+    rgba(0, 0, 0, 0.52) 56%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  z-index: 6;
+}
+
+.av-layout.av-invert .av-hud {
+  background: linear-gradient(
+    to top,
+    rgba(246, 246, 246, 0.90) 0%,
+    rgba(246, 246, 246, 0.56) 56%,
+    rgba(246, 246, 246, 0) 100%
+  );
+}
+
+.av-rec-toast {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 30;
+  padding: 5px 10px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.av-rec-toast.visible {
+  opacity: 1;
+}
+
+.av-rec-toast.is-rec {
+  border-color: rgba(240, 68, 82, 0.85);
+  color: #ff6b78;
 }
 
 .av-controls {
