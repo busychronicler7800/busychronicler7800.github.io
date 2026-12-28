@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
-import { createAnatomyAudioEngine } from "./anatomy_audio.js?v=2";
+import { createAnatomyAudioEngine } from "./anatomy_audio.js?v=3";
 
 // =========================================================
 // CONFIG & STORAGE CONSTANTS
@@ -243,7 +243,8 @@ const state = {
   colorEnabled: false,   // false (default strict monochrome) | true
   invertMode: document.documentElement.dataset.theme === "light",     // false (DARK #000000) | true (LIGHT #F6F6F6)
   flowEnabled: false,    // false | true (Ryoji Ikeda GPU micro-text flow)
-  audioEnabled: false,   // false | true (Ryoji Ikeda Web Audio procedural synth)
+  audioEnabled: true,    // true | false (Ryoji Ikeda Sub-Bass Web Audio synth, unlocks on first gesture)
+  reelAnim: null,        // Shift+V 10s 9:16 Instagram Reel cinematic sweep
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
   atlasInfo: null,       // { tex, gridSize, charMap, digitBase, chars }
   phraseData: null,      // Uint8Array(64 * 256 * 4)
@@ -456,10 +457,29 @@ if (hostEl) {
   const btnInvert = document.getElementById("btn-av-invert");
   const btnFlow = document.getElementById("btn-av-flow");
   const btnAudio = document.getElementById("btn-av-audio");
-  const audioEngine = createAnatomyAudioEngine();
+  const audioEngine = createAnatomyAudioEngine(true);
   let prevCamAzimuth = null;
   let prevCamPolar = null;
   let prevAudioFrameTs = performance.now();
+
+  // Global gesture unlock for Autoplay Policy (removes listeners only after AudioContext actually runs)
+  const removeUnlockListeners = () => {
+    window.removeEventListener("pointerdown", unlockAudioOnce, true);
+    window.removeEventListener("touchstart", unlockAudioOnce, true);
+    window.removeEventListener("wheel", unlockAudioOnce, true);
+    window.removeEventListener("keydown", unlockAudioOnce, true);
+  };
+  const unlockAudioOnce = () => {
+    if (!state.audioEnabled) {
+      removeUnlockListeners();
+      return;
+    }
+    audioEngine.unlockFromGesture(removeUnlockListeners);
+  };
+  window.addEventListener("pointerdown", unlockAudioOnce, { capture: true, passive: true });
+  window.addEventListener("touchstart", unlockAudioOnce, { capture: true, passive: true });
+  window.addEventListener("wheel", unlockAudioOnce, { capture: true, passive: true });
+  window.addEventListener("keydown", unlockAudioOnce, { capture: true, passive: true });
 
   function getMeshAudioSpatial(mesh) {
     if (!mesh) return { normY: 0.5, pan: 0, pointCount: 8000 };
@@ -2209,8 +2229,15 @@ if (hostEl) {
         }
 
         void main() {
-          float edgeFade = smoothstep(-0.08, 0.20, vFacing);
+          float closeAmt = smoothstep(5.5, 13.0, vRawPxCss);
+          float edgeFade = smoothstep(
+            mix(-0.08, 0.06, closeAmt),
+            mix(0.20, 0.36, closeAmt),
+            vFacing
+          );
           if (edgeFade <= 0.0008) discard;
+          // Close-up sculptural depth: keep front-facing glyphs crisp while grazing sides recede naturally
+          float closeDepthShade = mix(1.0, mix(0.32, 1.08, smoothstep(0.05, 0.72, vFacing)), closeAmt * 0.75);
 
           float isIkedaNum = step(3.5, uScriptMode);
           float shadeEff = isIkedaNum > 0.5 ? pow(vShade, 1.15) : vShade;
@@ -2340,9 +2367,12 @@ if (hostEl) {
             }
           }
 
-          float ink = glyph * edgeFade * vEnergyAtten * opacityWeight;
+          float closeInkFactor = uInvert > 0.5 ? mix(1.0, closeDepthShade, 0.35) : 1.0;
+          float closeColFactor = uInvert > 0.5 ? 1.0 : closeDepthShade;
+          float ink = glyph * edgeFade * vEnergyAtten * opacityWeight * closeInkFactor;
           if (ink < 0.0006) discard;
-          gl_FragColor = vec4(clamp(outCol * (uFlow > 0.5 ? vFlowMod : 1.0), 0.0, 1.0) * ink, ink) * uAccumScale;
+          vec3 finalCol = clamp(outCol * closeColFactor * (uFlow > 0.5 ? vFlowMod : 1.0), 0.0, 1.0);
+          gl_FragColor = vec4(finalCol * ink, ink) * uAccumScale;
         }
       `,
       transparent: true,
@@ -4496,6 +4526,7 @@ if (hostEl) {
   }
 
   function resizeRenderer() {
+    if (promoRec && promoRec.active) return;
     const w = hostEl.clientWidth;
     const h = hostEl.clientHeight;
     if (!w || !h) return;
@@ -4565,7 +4596,26 @@ if (hostEl) {
     }
     audioEngine.setSectionVisible(true);
 
-    if (state.introAnim) {
+    if (state.reelAnim) {
+      const ra = state.reelAnim;
+      const rawT = Math.min(1, (performance.now() - ra.startTs) / ra.durationMs);
+      const ease = rawT < 0.5
+        ? 4 * rawT * rawT * rawT
+        : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+      controls.target.lerpVectors(ra.startTarget, ra.endTarget, ease);
+      const curAz = ra.startAz + (ra.endAz - ra.startAz) * ease;
+      const curR = ra.startR + (ra.endR - ra.startR) * ease;
+      const curYOff = ra.startYOff + (ra.endYOff - ra.startYOff) * ease;
+      camera.position.set(
+        controls.target.x + Math.sin(curAz) * curR,
+        controls.target.y + curYOff,
+        controls.target.z + Math.cos(curAz) * curR
+      );
+      if (rawT >= 1) {
+        if (typeof ra.onComplete === "function") ra.onComplete();
+        state.reelAnim = null;
+      }
+    } else if (state.introAnim) {
       const ia = state.introAnim;
       const elapsed = performance.now() - ia.startTs;
       if (elapsed >= 0) {
@@ -4662,6 +4712,9 @@ if (hostEl) {
     }
 
     const totalDrawCalls = renderFrame();
+    if (promoRec && promoRec.active) {
+      promoRec.drawFrame();
+    }
 
     perfFrameCount++;
     const now = performance.now();
@@ -4680,6 +4733,254 @@ if (hostEl) {
       perfLastSample = now;
     }
   }
+  // =========================================================
+  // INSTAGRAM PROMO CAPTURE (Shift+P: 2x PNG / Shift+V: 10s 9:16 REEL)
+  // =========================================================
+  let recToastEl = null;
+  let recToastTimer = null;
+  function showRecToast(text, isRec = false, autoHideMs = 2400) {
+    if (!recToastEl) {
+      recToastEl = document.createElement("div");
+      recToastEl.className = "av-rec-toast";
+      const stageParent = hostEl.parentElement || hostEl;
+      stageParent.appendChild(recToastEl);
+    }
+    if (recToastTimer) {
+      clearTimeout(recToastTimer);
+      recToastTimer = null;
+    }
+    recToastEl.textContent = text;
+    recToastEl.classList.toggle("is-rec", Boolean(isRec));
+    recToastEl.classList.add("visible");
+    if (autoHideMs > 0) {
+      recToastTimer = setTimeout(() => {
+        if (recToastEl) recToastEl.classList.remove("visible");
+      }, autoHideMs);
+    }
+  }
+
+  function fillStudioBackdrop(ctx2d, w, h) {
+    if (state.invertMode) {
+      ctx2d.fillStyle = "#f6f6f6";
+      ctx2d.fillRect(0, 0, w, h);
+    } else {
+      const grad = ctx2d.createRadialGradient(w * 0.5, h * 0.44, 0, w * 0.5, h * 0.5, Math.max(w, h) * 0.65);
+      grad.addColorStop(0, "#121214");
+      grad.addColorStop(0.55, "#050506");
+      grad.addColorStop(1, "#000000");
+      ctx2d.fillStyle = grad;
+      ctx2d.fillRect(0, 0, w, h);
+    }
+  }
+
+  function downloadBlobUrl(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  function syncShaderProjectionForSize(wCss, hCss, dpr) {
+    if (state.mergedPoints && state.mergedPoints.material && state.mergedPoints.material.uniforms) {
+      const pu = state.mergedPoints.material.uniforms;
+      const projScale = (hCss * dpr) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
+      pu.uProjectionScale.value = projScale;
+      pu.uDpr.value = dpr;
+      if (pu.uMaxPointSize) pu.uMaxPointSize.value = getMaxPointSizePx(dpr);
+    }
+  }
+
+  function capturePromoStill2x() {
+    if (promoRec && promoRec.active) return;
+    const baseW = Math.max(1, hostEl.clientWidth || 1280);
+    const baseH = Math.max(1, hostEl.clientHeight || 720);
+    const outW = Math.min(3840, Math.round(baseW * 2));
+    const outH = Math.min(2160, Math.round(baseH * 2));
+
+    const prevPr = renderer.getPixelRatio();
+    renderer.setPixelRatio(1);
+    renderer.setSize(outW, outH, false);
+    accumRT.setSize(outW, outH);
+    camera.aspect = outW / outH;
+    camera.updateProjectionMatrix();
+    syncShaderProjectionForSize(outW, outH, 1);
+
+    renderFrame();
+
+    const outCanvas = document.createElement("canvas");
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    const ctx2d = outCanvas.getContext("2d");
+    fillStudioBackdrop(ctx2d, outW, outH);
+    ctx2d.drawImage(renderer.domElement, 0, 0, outW, outH);
+
+    // Restore live viewport immediately
+    renderer.setPixelRatio(prevPr);
+    resizeRenderer();
+
+    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    outCanvas.toBlob((blob) => {
+      if (blob) {
+        downloadBlobUrl(blob, `anatomical-boy-still-${ts}.png`);
+        showRecToast("SAVED PNG", false, 2400);
+      }
+    }, "image/png");
+  }
+
+  let promoRec = null;
+
+  function startPromoReelRecording() {
+    if (promoRec && promoRec.active) return;
+    if (typeof MediaRecorder === "undefined") {
+      showRecToast("REC UNSUPPORTED", false, 2600);
+      return;
+    }
+
+    // Ensure Ryoji Ikeda sub-bass audio is active for the recording if enabled
+    if (state.audioEnabled) {
+      audioEngine.unlockFromGesture();
+    }
+
+    const REEL_W = 1080;
+    const REEL_H = 1920;
+    const DURATION_MS = 10000;
+
+    const savedCamPos = camera.position.clone();
+    const savedTarget = controls.target.clone();
+    const savedDamp = controls.enableDamping;
+    const savedAutoRot = controls.autoRotate;
+    const savedPr = renderer.getPixelRatio();
+
+    state.introAnim = null;
+    state.camAnim = null;
+    controls.enableDamping = false;
+    controls.autoRotate = false;
+
+    // Resize drawing buffer to crisp 9:16 (1080x1920) without breaking page CSS
+    renderer.setPixelRatio(1);
+    renderer.setSize(REEL_W, REEL_H, false);
+    accumRT.setSize(REEL_W, REEL_H);
+    camera.aspect = REEL_W / REEL_H;
+    camera.updateProjectionMatrix();
+    syncShaderProjectionForSize(REEL_W, REEL_H, 1);
+
+    const recCanvas = document.createElement("canvas");
+    recCanvas.width = REEL_W;
+    recCanvas.height = REEL_H;
+    const recCtx = recCanvas.getContext("2d");
+
+    const drawFrame = () => {
+      fillStudioBackdrop(recCtx, REEL_W, REEL_H);
+      recCtx.drawImage(renderer.domElement, 0, 0, REEL_W, REEL_H);
+    };
+
+    const videoStream = recCanvas.captureStream(60);
+    const tracks = [...videoStream.getVideoTracks()];
+    const audioStream = audioEngine.getAudioStream();
+    if (audioStream) {
+      audioStream.getAudioTracks().forEach((t) => tracks.push(t));
+    }
+    const combinedStream = new MediaStream(tracks);
+
+    const mimeCandidates = [
+      "video/webm;codecs=vp9,opus",
+      "video/webm;codecs=vp8,opus",
+      "video/webm;codecs=vp9",
+      "video/webm"
+    ];
+    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+    const recorder = new MediaRecorder(
+      combinedStream,
+      mimeType ? { mimeType, videoBitsPerSecond: 12000000 } : { videoBitsPerSecond: 12000000 }
+    );
+    const chunks = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+
+    let countdownTimer = null;
+    const cleanupAndRestore = () => {
+      if (countdownTimer) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+      }
+      if (promoRec) promoRec.active = false;
+      promoRec = null;
+      renderer.setPixelRatio(savedPr);
+      controls.enableDamping = savedDamp;
+      controls.autoRotate = savedAutoRot;
+      camera.position.copy(savedCamPos);
+      controls.target.copy(savedTarget);
+      resizeRenderer();
+      controls.update();
+    };
+
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+      const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      downloadBlobUrl(blob, `anatomical-boy-reel-9x16-${ts}.webm`);
+      cleanupAndRestore();
+      showRecToast("SAVED REEL", false, 2800);
+    };
+
+    promoRec = { active: true, drawFrame };
+
+    // 10s cinematic low-angle pectoral close-up -> upward sweep to face
+    const startTs = performance.now();
+    state.reelAnim = {
+      startTs,
+      durationMs: DURATION_MS,
+      startTarget: new THREE.Vector3(0.0, 1.24, 0.04),
+      endTarget: new THREE.Vector3(0.0, 1.63, 0.02),
+      startAz: -0.22,
+      endAz: 0.16,
+      startR: 0.36,
+      endR: 0.56,
+      startYOff: -0.14,
+      endYOff: -0.02,
+      onComplete: () => {
+        if (recorder.state !== "inactive") recorder.stop();
+      },
+    };
+
+    try {
+      recorder.start(250);
+    } catch (err) {
+      state.reelAnim = null;
+      cleanupAndRestore();
+      showRecToast("REC FAILED", false, 2600);
+      return;
+    }
+    showRecToast("REC 10s...", true, 0);
+    countdownTimer = setInterval(() => {
+      const rem = Math.max(0, Math.ceil((DURATION_MS - (performance.now() - startTs)) / 1000));
+      if (promoRec && promoRec.active) {
+        showRecToast(`REC ${rem}s...`, true, 0);
+      }
+    }, 300);
+  }
+
+  window.addEventListener("keydown", (ev) => {
+    if (!ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const parentSec = hostEl.closest(".section");
+    if (parentSec && !parentSec.classList.contains("active")) return;
+
+    const code = ev.code || "";
+    if (code === "KeyP") {
+      ev.preventDefault();
+      capturePromoStill2x();
+    } else if (code === "KeyV") {
+      ev.preventDefault();
+      startPromoReelRecording();
+    }
+  });
+
   animate();
 
   if (IS_LOCAL_HOST) {
