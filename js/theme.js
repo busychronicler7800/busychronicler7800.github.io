@@ -8,11 +8,15 @@
 (function (root) {
   "use strict";
 
-  const STORAGE_KEY = "bc_theme";
+  const STORAGE_KEY = "bc_theme_v2";
+  const LEGACY_STORAGE_KEY = "bc_theme";
   const VALID_THEMES = { dark: true, light: true };
 
   function readStoredTheme() {
     try {
+      if (root.localStorage.getItem(LEGACY_STORAGE_KEY) !== null) {
+        root.localStorage.removeItem(LEGACY_STORAGE_KEY);
+      }
       const saved = root.localStorage.getItem(STORAGE_KEY);
       if (saved && VALID_THEMES[saved]) return saved;
     } catch (_) {}
@@ -74,6 +78,7 @@
   };
 
   // Sync UI state as soon as DOM is ready (FOUC prevention script already set dataset.theme)
+  document.documentElement.dataset.theme = getTheme();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => syncThemeControls(getTheme()), { once: true });
   } else {

@@ -199,6 +199,9 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
     attackSec = 0.0025,
   }) {
     if (!isAudible()) return;
+    if (!subMainOsc || !subDeepOsc || !subBeatOsc || !subGain || !carrierOsc || !fmModOsc || !fmDepthGain || !carrierGain) {
+      return;
+    }
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
@@ -384,6 +387,9 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
     introActive = false,
   }) {
     if (!isAudible()) return;
+    if (!subMainOsc || !subDeepOsc || !subBeatOsc || !subGain || !carrierOsc || !fmModOsc || !fmDepthGain || !carrierGain) {
+      return;
+    }
     const now = ctx.currentTime;
     const nowMs = performance.now();
 

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
-import { createAnatomyAudioEngine } from "./anatomy_audio.js?v=3";
+import { createAnatomyAudioEngine } from "./anatomy_audio.js?v=4";
 
 // =========================================================
 // CONFIG & STORAGE CONSTANTS
@@ -458,6 +458,7 @@ if (hostEl) {
   const btnFlow = document.getElementById("btn-av-flow");
   const btnAudio = document.getElementById("btn-av-audio");
   const audioEngine = createAnatomyAudioEngine(true);
+  let promoRec = null;
   let prevCamAzimuth = null;
   let prevCamPolar = null;
   let prevAudioFrameTs = performance.now();
@@ -474,7 +475,12 @@ if (hostEl) {
       removeUnlockListeners();
       return;
     }
-    audioEngine.unlockFromGesture(removeUnlockListeners);
+    try {
+      audioEngine.unlockFromGesture(removeUnlockListeners);
+    } catch (err) {
+      console.warn("[ANATOMY AUDIO] Gesture unlock failed:", err);
+      removeUnlockListeners();
+    }
   };
   window.addEventListener("pointerdown", unlockAudioOnce, { capture: true, passive: true });
   window.addEventListener("touchstart", unlockAudioOnce, { capture: true, passive: true });
@@ -3604,7 +3610,7 @@ if (hostEl) {
     };
 
     try {
-      const worker = new Worker("js/anatomy_worker.js?v=8");
+      const worker = new Worker("js/anatomy_worker.js?v=9");
       state.activeWorker = worker;
 
       const transferables = [sheet.glyphAlphas.buffer];
@@ -4591,10 +4597,10 @@ if (hostEl) {
     requestAnimationFrame(animate);
     const parentSec = hostEl.closest(".section");
     if (parentSec && !parentSec.classList.contains("active")) {
-      audioEngine.setSectionVisible(false);
+      try { audioEngine.setSectionVisible(false); } catch (_err) {}
       return;
     }
-    audioEngine.setSectionVisible(true);
+    try { audioEngine.setSectionVisible(true); } catch (_err) {}
 
     if (state.reelAnim) {
       const ra = state.reelAnim;
@@ -4699,16 +4705,20 @@ if (hostEl) {
       prevCamAzimuth = az;
       prevCamPolar = pol;
       const numTick = Math.floor(nowAud / 320) % 1000;
-      audioEngine.updateFrame({
-        dist,
-        angularVel: angVel,
-        flow: state.flowEnabled,
-        invert: state.invertMode,
-        scriptMode: state.scriptMode,
-        numTick,
-        isolated: state.isIsolated,
-        introActive: Boolean(state.introAnim),
-      });
+      try {
+        audioEngine.updateFrame({
+          dist,
+          angularVel: angVel,
+          flow: state.flowEnabled,
+          invert: state.invertMode,
+          scriptMode: state.scriptMode,
+          numTick,
+          isolated: state.isIsolated,
+          introActive: Boolean(state.introAnim),
+        });
+      } catch (err) {
+        console.warn("[ANATOMY AUDIO] Frame update failed:", err);
+      }
     }
 
     const totalDrawCalls = renderFrame();
@@ -4830,8 +4840,6 @@ if (hostEl) {
       }
     }, "image/png");
   }
-
-  let promoRec = null;
 
   function startPromoReelRecording() {
     if (promoRec && promoRec.active) return;

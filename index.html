@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,7 +7,7 @@
   <meta name="description" content="SIHOO KANG — Physical Therapy, 3D WebGL Sculpture & Minimal Monochrome Digital Archive." />
   <meta name="theme-color" content="#000000" />
   <script>
-    (function(){try{var t=localStorage.getItem('bc_theme');document.documentElement.dataset.theme=(t==='light'||t==='dark')?t:'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();
+    (function(){try{localStorage.removeItem('bc_theme');var t=localStorage.getItem('bc_theme_v2');document.documentElement.dataset.theme=(t==='light'||t==='dark')?t:'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();
   </script>
   <link rel="manifest" href="/manifest.json" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -36,9 +36,9 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=4a" />
+  <link rel="stylesheet" href="styles.css?v=5" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=16" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=17" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -804,13 +804,13 @@
     <span>MINIMAL MONOCHROME ARCHIVE</span>
   </footer>
 
-  <script src="js/theme.js?v=1"></script>
+  <script src="js/theme.js?v=2"></script>
   <script src="js/app.js?v=3a"></script>
   <script src="js/korea_dot_grid.js?v=4"></script>
   <script src="js/footprints.js?v=4a"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=38"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=39"></script>
 </body>
 </html>
 
