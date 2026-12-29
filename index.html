@@ -36,7 +36,7 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
   <link rel="stylesheet" href="anatomy_viewer.css?v=17" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -53,15 +53,16 @@
   <header>
     <div class="brand" onclick="switchTab('anatomy3d')">BUSYCHRONICLER7800</div>
     <nav>
-      <button class="nav-btn active" id="nav-anatomy3d" onclick="switchTab('anatomy3d')">01. ANATOMY</button>
-      <button class="nav-btn" id="nav-archive" onclick="switchTab('archive')">02. ARCHIVE</button>
-      <button class="nav-btn" id="nav-bio" onclick="switchTab('bio')">03. BIO</button>
-      <button class="nav-btn" id="nav-guestbook" onclick="switchTab('guestbook')">04. GUESTBOOK</button>
+      <button class="nav-btn active" id="nav-anatomy3d" onclick="switchTab('anatomy3d')">ANATOMY</button>
+      <button class="nav-btn" id="nav-archive" onclick="switchTab('archive')">ARCHIVE</button>
+      <button class="nav-btn" id="nav-bio" onclick="switchTab('bio')">BIO</button>
       <button class="nav-btn" id="nav-footprints" onclick="switchTab('footprints')">
-        <span>05. FOOTPRINTS</span>
+        <span>FOOTPRINTS</span>
       </button>
     </nav>
     <div class="header-actions">
+      <button type="button" class="header-status header-gb-btn nav-btn" id="nav-guestbook" onclick="switchTab('guestbook')">GUESTBOOK</button>
+      <span class="header-util-sep" aria-hidden="true"></span>
       <a href="https://bc-assistant-alpha.vercel.app" target="_blank" rel="noopener noreferrer" class="header-status admin-only" id="header-assistant-link" style="display:none; text-decoration:none;">BC ASSISTANT ↗</a>
       <button type="button" class="header-status header-theme-btn" id="header-theme-toggle" data-theme-toggle onclick="window.BCTheme && window.BCTheme.toggle()" aria-label="테마 전환" aria-pressed="false">DARK</button>
       <button type="button" class="header-status header-auth-btn" id="header-auth-status" onclick="openAuthModal()">SIGN IN</button>
@@ -269,7 +270,7 @@
 
       <div class="box">
         <div class="arc-header-bar">
-          <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">02. ARCHIVE</h2>
+          <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">ARCHIVE</h2>
           <span id="arc-count-label" style="font-size:0.74rem; color:var(--muted); letter-spacing:0.06em;"></span>
         </div>
 
@@ -507,7 +508,7 @@
       <div class="box">
         <div class="fp-header-bar">
           <div class="fp-title-wrap">
-            <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">05. FOOTPRINTS — KOREA DOT MATRIX</h2>
+            <h2 style="margin-bottom:0; padding-bottom:0; border-bottom:none;">FOOTPRINTS — KOREA DOT MATRIX</h2>
             <span class="fp-visibility-badge" id="fp-visibility-badge">PUBLIC</span>
           </div>
         </div>
@@ -810,7 +811,7 @@
   <script src="js/footprints.js?v=4a"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=39"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=41"></script>
 </body>
 </html>
 

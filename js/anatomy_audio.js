@@ -11,10 +11,12 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
   let softLimiter = null;
   let streamDest = null;
 
-  // 1) Sub-Bass Architecture (Pure Sine Drone + Phase Beating)
-  let subMainOsc = null;   // 55.0Hz (A1)
-  let subDeepOsc = null;   // 41.20Hz (E1) / 27.5Hz ultra-sub
-  let subBeatOsc = null;   // 55.25Hz + angularVel * 0.45Hz (pure beating on rotation)
+  // 1) Sub-Bass Architecture (Pure Sine Drone + Phase Beating + Audible 2nd Harmonic)
+  let subMainOsc = null;   // 55.0Hz (A1) -> lowers smoothly to ~45Hz on zoom-in
+  let subDeepOsc = null;   // 41.20Hz (E1) -> lowers smoothly to ~36.7Hz on zoom-in
+  let subBeatOsc = null;   // rootEff + 0.25Hz + angularVel * 0.45Hz (pure beating on rotation)
+  let subHarm2Osc = null;  // 2x fundamental (~90~110Hz) keeps bass weight audible on phone/laptop speakers
+  let subHarm2Mix = null;
   let subGain = null;
 
   // 2) Stepped Frequency Carrier + Subtle FM (Zoom / FLOW / NUM / Mode)
@@ -34,11 +36,14 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
   let lastNumTick = -1;
   let lastMacroPulseTs = 0;
   let lastZoomStep = -1;
+  let breathPhase = 0;
+  let lastBreathTs = performance.now();
+  let currentBeatHz = 0.25;
 
   const MASTER_MAX = 0.22;
 
-  // Pure harmonic steps rooted at A1 (55Hz) — no piercing >3kHz highs
-  const HARMONIC_STEPS_HZ = [55.0, 82.41, 110.0, 164.81, 220.0];
+  // Pure harmonic steps rooted at A1 (55Hz) — deeper ceiling on close-up, zero harsh highs
+  const HARMONIC_STEPS_HZ = [55.0, 73.42, 82.41, 110.0, 146.83];
   const HOVER_STEPS_HZ = [110.0, 130.81, 146.83, 164.81, 196.0, 220.0];
 
   function quantizeHoverFreq(normY) {
@@ -104,6 +109,10 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
     subBeatMix.gain.value = 0.36;
     subBeatMix.connect(subGain);
 
+    subHarm2Mix = ctx.createGain();
+    subHarm2Mix.gain.value = 0.12;
+    subHarm2Mix.connect(subGain);
+
     subMainOsc = ctx.createOscillator();
     subMainOsc.type = "sine";
     subMainOsc.frequency.value = 55.0;
@@ -119,9 +128,15 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
     subBeatOsc.frequency.value = 55.25;
     subBeatOsc.connect(subBeatMix);
 
+    subHarm2Osc = ctx.createOscillator();
+    subHarm2Osc.type = "sine";
+    subHarm2Osc.frequency.value = 110.0;
+    subHarm2Osc.connect(subHarm2Mix);
+
     subMainOsc.start();
     subDeepOsc.start();
     subBeatOsc.start();
+    subHarm2Osc.start();
 
     // 2) Stepped Frequency Carrier + Subtle FM (Pure Sine -> Lowpass safety cap)
     carrierFilter = ctx.createBiquadFilter();
@@ -393,18 +408,25 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
     const now = ctx.currentTime;
     const nowMs = performance.now();
 
-    const closeFactor = Math.max(0, Math.min(1, (0.95 - dist) / 0.80));
-    const rootFreq = invert ? 65.41 : 55.0; // A1 (55Hz) dark / C2 (65.41Hz) light
-    const deepSubFreq = invert ? 32.70 : 41.20; // E1 (41.2Hz) / C1 (32.7Hz)
+    const closeFactor = Math.max(0, Math.min(1, (1.15 - dist) / 0.95));
+    const baseRoot = invert ? 65.41 : 55.0; // A1 (55Hz) dark / C2 (65.41Hz) light
+    const baseDeep = invert ? 43.65 : 41.20;
+
+    // Smooth downward bass shift on zoom-in while staying within speaker-audible 36~46Hz floor
+    const rootFreq = Math.max(43.65, baseRoot * (1.0 - closeFactor * 0.175));
+    const deepSubFreq = Math.max(36.71, baseDeep * (1.0 - closeFactor * 0.11));
 
     // 1) Pure Sine Sub-Bass & Rotation Phase-Shift Beating (ZERO filter sweep / wind!)
     // At rest: gentle 0.25Hz hypnotic beating; on rotate: shifts smoothly up to +2.2Hz
     const rotBeatDelta = Math.min(2.2, Math.max(0, angularVel) * 0.45);
+    currentBeatHz = 0.25 + rotBeatDelta;
     subMainOsc.frequency.setTargetAtTime(rootFreq, now, 0.08);
     subDeepOsc.frequency.setTargetAtTime(deepSubFreq, now, 0.10);
     subBeatOsc.frequency.setTargetAtTime(rootFreq + 0.25 + rotBeatDelta, now, 0.06);
+    subHarm2Osc.frequency.setTargetAtTime(rootFreq * 2.0, now, 0.08);
+    subHarm2Mix.gain.setTargetAtTime(0.11 + closeFactor * 0.08, now, 0.08);
 
-    const targetSubGain = (0.44 - closeFactor * 0.05) * (isolated ? 0.82 : 1.0);
+    const targetSubGain = (0.44 + closeFactor * 0.06) * (isolated ? 0.82 : 1.0);
     subGain.gain.setTargetAtTime(Math.max(0.0001, targetSubGain), now, 0.09);
 
     // 2) Stepped Frequency Carrier + Subtle FM Modulation (Discrete Harmonic Steps)
@@ -495,6 +517,16 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
     }
   }
 
+  // Subtle 3.2% luminance breathing synced to sub-bass beating phase (zero flashing)
+  function getBreathFactor() {
+    if (!isAudible()) return 1.0;
+    const nowMs = performance.now();
+    const dt = Math.min(0.1, Math.max(0, (nowMs - lastBreathTs) * 0.001));
+    lastBreathTs = nowMs;
+    breathPhase = (breathPhase + Math.PI * 2 * currentBeatHz * dt) % (Math.PI * 2);
+    return 1.0 + 0.032 * Math.sin(breathPhase);
+  }
+
   function getAudioStream() {
     if (!ctx && enabled) ensureContext();
     return streamDest ? streamDest.stream : null;
@@ -511,6 +543,7 @@ export function createAnatomyAudioEngine(initialEnabled = true) {
     triggerDeselect,
     triggerSwitch,
     updateFrame,
+    getBreathFactor,
     getAudioStream,
     isEnabled: () => enabled,
     isUnlocked: () => unlocked,
