@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
-import { createAnatomyAudioEngine } from "./anatomy_audio.js?v=4";
+import { createAnatomyAudioEngine } from "./anatomy_audio.js?v=6";
 
 // =========================================================
 // CONFIG & STORAGE CONSTANTS
@@ -245,6 +245,8 @@ const state = {
   flowEnabled: false,    // false | true (Ryoji Ikeda GPU micro-text flow)
   audioEnabled: true,    // true | false (Ryoji Ikeda Sub-Bass Web Audio synth, unlocks on first gesture)
   reelAnim: null,        // Shift+V 10s 9:16 Instagram Reel cinematic sweep
+  mountFadeStartTs: 0,   // Smooth initial fade-in timestamp
+  contextLost: false,    // WebGL context-lost guard
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
   atlasInfo: null,       // { tex, gridSize, charMap, digitBase, chars }
   phraseData: null,      // Uint8Array(64 * 256 * 4)
@@ -531,6 +533,25 @@ if (hostEl) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   hostEl.appendChild(renderer.domElement);
+
+  renderer.domElement.addEventListener(
+    "webglcontextlost",
+    (ev) => {
+      ev.preventDefault();
+      state.contextLost = true;
+      showRecToast("WEBGL CONTEXT LOST — RECOVERING...", true, 0);
+    },
+    false
+  );
+  renderer.domElement.addEventListener(
+    "webglcontextrestored",
+    () => {
+      state.contextLost = false;
+      resizeRenderer();
+      showRecToast("WEBGL RESTORED", false, 2200);
+    },
+    false
+  );
 
   const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
 
@@ -2031,6 +2052,8 @@ if (hostEl) {
         uDigitBase: { value: digitBase },
         uTick: { value: 0.0 },
         uAccumScale: { value: ACCUM_SCALE },
+        uMountFade: { value: preserveCamera ? 1.0 : 0.0 },
+        uAudioBreath: { value: 1.0 },
       },
       vertexShader: `
         attribute vec3 aNormal;
@@ -2187,6 +2210,8 @@ if (hostEl) {
         uniform float uInvert;
         uniform float uFlow;
         uniform float uAccumScale;
+        uniform float uMountFade;
+        uniform float uAudioBreath;
 
         varying vec3 vCharIdx;
         varying vec3 vColor;
@@ -2375,9 +2400,12 @@ if (hostEl) {
 
           float closeInkFactor = uInvert > 0.5 ? mix(1.0, closeDepthShade, 0.35) : 1.0;
           float closeColFactor = uInvert > 0.5 ? 1.0 : closeDepthShade;
-          float ink = glyph * edgeFade * vEnergyAtten * opacityWeight * closeInkFactor;
+          float ink = glyph * edgeFade * vEnergyAtten * opacityWeight * closeInkFactor * uMountFade;
           if (ink < 0.0006) discard;
-          vec3 finalCol = clamp(outCol * closeColFactor * (uFlow > 0.5 ? vFlowMod : 1.0), 0.0, 1.0);
+          vec3 rawCol = outCol * closeColFactor * (uFlow > 0.5 ? vFlowMod : 1.0) * (uInvert > 0.5 ? 1.0 : uAudioBreath);
+          // Soft highlight shoulder prevents close-up specular white clipping while preserving crisp legibility
+          vec3 softCol = uInvert > 0.5 ? rawCol : (rawCol / (1.0 + max(vec3(0.0), rawCol - 0.86) * 0.65));
+          vec3 finalCol = clamp(softCol, 0.0, 1.0);
           gl_FragColor = vec4(finalCol * ink, ink) * uAccumScale;
         }
       `,
@@ -2395,6 +2423,9 @@ if (hostEl) {
     mergedPoints.renderOrder = 2;
     mergedPoints.frustumCulled = false;
     state.mergedPoints = mergedPoints;
+    if (!preserveCamera) {
+      state.mountFadeStartTs = performance.now();
+    }
     pointsRoot.add(mergedPoints);
 
     resizeRenderer();
@@ -4595,6 +4626,7 @@ if (hostEl) {
 
   function animate() {
     requestAnimationFrame(animate);
+    if (state.contextLost) return;
     const parentSec = hostEl.closest(".section");
     if (parentSec && !parentSec.classList.contains("active")) {
       try { audioEngine.setSectionVisible(false); } catch (_err) {}
@@ -4681,6 +4713,13 @@ if (hostEl) {
       }
       if (state.flowEnabled && pu.uTime) {
         pu.uTime.value = performance.now() * 0.001;
+      }
+      if (pu.uMountFade && pu.uMountFade.value < 0.999) {
+        const ft = Math.min(1, (performance.now() - state.mountFadeStartTs) / 550);
+        pu.uMountFade.value = 1 - Math.pow(1 - ft, 3);
+      }
+      if (pu.uAudioBreath) {
+        pu.uAudioBreath.value = state.audioEnabled ? audioEngine.getBreathFactor() : 1.0;
       }
     }
 
@@ -4937,19 +4976,19 @@ if (hostEl) {
 
     promoRec = { active: true, drawFrame };
 
-    // 10s cinematic low-angle pectoral close-up -> upward sweep to face
+    // 10s cinematic low-angle pectoral close-up -> upward sweep to face (verified museum framing)
     const startTs = performance.now();
     state.reelAnim = {
       startTs,
       durationMs: DURATION_MS,
-      startTarget: new THREE.Vector3(0.0, 1.24, 0.04),
-      endTarget: new THREE.Vector3(0.0, 1.63, 0.02),
+      startTarget: new THREE.Vector3(0.0, 1.28, 0.05),
+      endTarget: new THREE.Vector3(0.0, 1.48, 0.02),
       startAz: -0.22,
-      endAz: 0.16,
-      startR: 0.36,
-      endR: 0.56,
-      startYOff: -0.14,
-      endYOff: -0.02,
+      endAz: 0.14,
+      startR: 0.38,
+      endR: 0.80,
+      startYOff: -0.15,
+      endYOff: -0.22,
       onComplete: () => {
         if (recorder.state !== "inactive") recorder.stop();
       },
@@ -4998,6 +5037,8 @@ if (hostEl) {
       camera,
       controls,
       renderer,
+      accumRT,
+      syncShaderProjectionForSize,
       state,
       renderFrame,
       timing: window.__avBootTiming,

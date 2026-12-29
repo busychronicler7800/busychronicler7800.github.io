@@ -129,6 +129,39 @@ nav {
   transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
+.header-gb-btn {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  padding: 5px 10px;
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.header-gb-btn:hover,
+.header-gb-btn.active {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.header-gb-btn.active {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.header-util-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
 .header-theme-btn:hover {
   border-color: var(--fg);
   color: var(--fg);
@@ -2608,14 +2641,32 @@ html, body {
     white-space: nowrap;
   }
 
-  .header-status {
+  .header-actions {
     grid-area: status;
-    font-size: 0.62rem;
+    gap: 5px;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+
+  .header-util-sep {
+    height: 12px;
+  }
+
+  .header-status {
+    font-size: 0.60rem;
     text-align: right;
-    max-width: 145px;
+    max-width: 112px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .header-gb-btn,
+  .header-theme-btn {
+    padding: 4px 7px;
+    font-size: 0.60rem;
+    letter-spacing: 0.04em;
   }
 
   header nav {

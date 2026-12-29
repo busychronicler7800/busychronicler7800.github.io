@@ -20,3 +20,4 @@ __pycache__/
 *.pyc
 _preview*
 STOCK_UPDATE_REPORT.md
+_insta_exports/
