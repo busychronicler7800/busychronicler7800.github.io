@@ -1511,3 +1511,13 @@ body.av-body.av-invert .header-auth-btn {
     height: 78dvh;
   }
 }
+
+
+/* Mobile 3D touch lock: prevent browser scroll/bounce while rotating or pinching */
+.av-canvas-host,
+.av-canvas-host canvas {
+  touch-action: none;
+  overscroll-behavior: contain;
+  -webkit-user-select: none;
+  user-select: none;
+}

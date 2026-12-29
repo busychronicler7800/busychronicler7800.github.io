@@ -247,6 +247,9 @@ const state = {
   reelAnim: null,        // Shift+V 10s 9:16 Instagram Reel cinematic sweep
   mountFadeStartTs: 0,   // Smooth initial fade-in timestamp
   contextLost: false,    // WebGL context-lost guard
+  flowMix: 0.0,          // Smooth 0->1 water-flow blend (0.6s ramp)
+  flowTime: 0.0,         // Continuous water-flow phase clock
+  lastFlowTs: 0,         // Last timestamp for flow dt
   panelOpen: false,      // false (gallery-first full stage) | true (drawer / bottom sheet)
   atlasInfo: null,       // { tex, gridSize, charMap, digitBase, chars }
   phraseData: null,      // Uint8Array(64 * 256 * 4)
@@ -2048,6 +2051,8 @@ if (hostEl) {
         uColorEnabled: { value: state.colorEnabled ? 1.0 : 0.0 },
         uInvert: { value: state.invertMode ? 1.0 : 0.0 },
         uFlow: { value: state.flowEnabled ? 1.0 : 0.0 },
+        uFlowMix: { value: state.flowMix },
+        uFlowTime: { value: state.flowTime },
         uTime: { value: 0.0 },
         uDigitBase: { value: digitBase },
         uTick: { value: 0.0 },
@@ -2070,6 +2075,8 @@ if (hostEl) {
         uniform float uDpr;
         uniform float uMaxPointSize;
         uniform float uFlow;
+        uniform float uFlowMix;
+        uniform float uFlowTime;
         uniform float uTime;
         uniform float uDigitBase;
         uniform float uTick;
@@ -2088,9 +2095,7 @@ if (hostEl) {
         varying float vBandTone;
         varying float vRawPxCss;
         varying float vPtSizePhys;
-        varying float vFlowCharIdx;
-        varying float vFlowCharNext;
-        varying float vFlowBlend;
+        varying float vFlowEnv;
         varying float vFlowMod;
 
         void main() {
@@ -2104,7 +2109,29 @@ if (hostEl) {
           }
 
           vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
-          vec3 liftedPos = position + Nobj * 0.00035;
+          vec3 flowOffset = vec3(0.0);
+          float flowEnv = 1.0;
+          float flowMod = 1.0;
+          if (uFlowMix > 0.001) {
+            // Surface-following water flow: steepest-descent gravity tangent + orthogonal contour curl
+            vec3 downRef = abs(Nobj.y) > 0.94 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0);
+            vec3 tDown = normalize(downRef - Nobj * dot(downRef, Nobj));
+            vec3 tCross = normalize(cross(Nobj, tDown));
+
+            float seed = fract(sin(dot(position.xz * 47.3 + position.y * 29.1, vec2(12.9898, 78.233))) * 43758.5453);
+            float speed = mix(0.22, 0.36, seed);
+            float phase = fract(seed + aFlowCol * 0.017 + position.y * 1.4 + uFlowTime * speed);
+            float glide = (phase - 0.5) * 0.056;
+            float curl = sin(phase * 6.2831853 + position.y * 16.0 + seed * 6.2831853) * 0.0072;
+
+            flowOffset = (tDown * glide + tCross * curl) * uFlowMix;
+            // Smooth fade-in/out at wrap boundaries -> zero teleport or flicker
+            float env = smoothstep(0.0, 0.18, phase) * smoothstep(1.0, 0.82, phase);
+            flowEnv = mix(1.0, env, uFlowMix);
+            float wave = 0.5 + 0.5 * sin(position.y * 7.0 - uFlowTime * 1.9);
+            flowMod = mix(1.0, mix(0.92, 1.08, wave), uFlowMix);
+          }
+          vec3 liftedPos = position + flowOffset + Nobj * 0.00035;
           vec3 Nraw = normalMatrix * Nobj;
           vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
@@ -2178,28 +2205,9 @@ if (hostEl) {
           vDigitIdx = uDigitBase + rawDigit;
           vBandTone = mix(0.86, 1.08, step(0.48, fract(band * 0.25)));
 
-          // Smooth, flicker-free marquee FLOW along muscle contours
-          vFlowCharIdx = 0.0;
-          vFlowCharNext = 0.0;
-          vFlowBlend = 0.0;
-          vFlowMod = 1.0;
-          if (uFlow > 0.5) {
-            float rowU = (meshId + 0.5) / 256.0;
-            float pLen = floor(texture2D(uPhraseTex, vec2(0.5 / 64.0, rowU)).r * 255.0 + 0.5);
-            if (pLen >= 1.0) {
-              float phase = aFlowCol - uTime * 3.4;
-              float idxBase = floor(phase);
-              vFlowBlend = smoothstep(0.84, 1.0, fract(phase));
-              float idx0 = mod(mod(idxBase, pLen) + pLen, pLen);
-              float idx1 = mod(mod(idxBase + 1.0, pLen) + pLen, pLen);
-              vec4 enc0 = texture2D(uPhraseTex, vec2((idx0 + 1.5) / 64.0, rowU));
-              vec4 enc1 = texture2D(uPhraseTex, vec2((idx1 + 1.5) / 64.0, rowU));
-              vFlowCharIdx = floor(enc0.r * 255.0 + 0.5) + floor(enc0.g * 255.0 + 0.5) * 256.0;
-              vFlowCharNext = floor(enc1.r * 255.0 + 0.5) + floor(enc1.g * 255.0 + 0.5) * 256.0;
-            }
-            float gentleWave = 0.5 + 0.5 * sin(position.y * 6.0 - uTime * 1.6);
-            vFlowMod = mix(0.88, 1.12, gentleWave);
-          }
+          // Pure continuous surface-following FLOW (glyph keeps its own static character, zero swap flicker)
+          vFlowEnv = flowEnv;
+          vFlowMod = flowMod;
         }
       `,
       fragmentShader: `
@@ -2227,9 +2235,7 @@ if (hostEl) {
         varying float vBandTone;
         varying float vRawPxCss;
         varying float vPtSizePhys;
-        varying float vFlowCharIdx;
-        varying float vFlowCharNext;
-        varying float vFlowBlend;
+        varying float vFlowEnv;
         varying float vFlowMod;
 
         vec4 sampleGlyphCell(float idx, vec2 localCoord) {
@@ -2291,20 +2297,10 @@ if (hostEl) {
             texel = mix(t0, t1, blend);
             glyph = mix(g0, g1, blend);
           } else {
-            float staticIdx = uScriptMode > 1.5 ? vCharIdx.z : (uScriptMode > 0.5 ? vCharIdx.y : vCharIdx.x);
-            if (uFlow > 0.5 && vFlowCharIdx >= 0.5 && vFlowCharNext >= 0.5) {
-              vec4 t0 = sampleGlyphCell(vFlowCharIdx, localCoord);
-              vec4 t1 = sampleGlyphCell(vFlowCharNext, localCoord);
-              float g0 = evalNyquistLodGlyph(t0, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
-              float g1 = evalNyquistLodGlyph(t1, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
-              texel = mix(t0, t1, vFlowBlend);
-              glyph = mix(g0, g1, vFlowBlend);
-            } else {
-              float charIdx = (uFlow > 0.5 && vFlowCharIdx >= 0.5) ? vFlowCharIdx : staticIdx;
-              if (charIdx < 0.5) discard;
-              texel = sampleGlyphCell(charIdx, localCoord);
-              glyph = evalNyquistLodGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
-            }
+            float charIdx = uScriptMode > 1.5 ? vCharIdx.z : (uScriptMode > 0.5 ? vCharIdx.y : vCharIdx.x);
+            if (charIdx < 0.5) discard;
+            texel = sampleGlyphCell(charIdx, localCoord);
+            glyph = evalNyquistLodGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
           }
 
           float isSelected = step(0.5, vMeshState.g);
@@ -2400,9 +2396,9 @@ if (hostEl) {
 
           float closeInkFactor = uInvert > 0.5 ? mix(1.0, closeDepthShade, 0.35) : 1.0;
           float closeColFactor = uInvert > 0.5 ? 1.0 : closeDepthShade;
-          float ink = glyph * edgeFade * vEnergyAtten * opacityWeight * closeInkFactor * uMountFade;
+          float ink = glyph * edgeFade * vEnergyAtten * opacityWeight * closeInkFactor * uMountFade * vFlowEnv;
           if (ink < 0.0006) discard;
-          vec3 rawCol = outCol * closeColFactor * (uFlow > 0.5 ? vFlowMod : 1.0) * (uInvert > 0.5 ? 1.0 : uAudioBreath);
+          vec3 rawCol = outCol * closeColFactor * vFlowMod * (uInvert > 0.5 ? 1.0 : uAudioBreath);
           // Soft highlight shoulder prevents close-up specular white clipping while preserving crisp legibility
           vec3 softCol = uInvert > 0.5 ? rawCol : (rawCol / (1.0 + max(vec3(0.0), rawCol - 0.86) * 0.65));
           vec3 finalCol = clamp(softCol, 0.0, 1.0);
@@ -4711,8 +4707,23 @@ if (hostEl) {
       if (state.scriptMode === "num") {
         pu.uTick.value = Math.floor(performance.now() / 320) % 1000;
       }
+      const nowFlowTs = performance.now();
+      const dtFlow = state.lastFlowTs ? Math.min(0.05, Math.max(0.001, (nowFlowTs - state.lastFlowTs) * 0.001)) : 0.016;
+      state.lastFlowTs = nowFlowTs;
+      const targetFlowMix = state.flowEnabled ? 1.0 : 0.0;
+      const mixStep = dtFlow / 0.6; // smooth 0.6s transition ON/OFF
+      if (state.flowMix < targetFlowMix) {
+        state.flowMix = Math.min(targetFlowMix, state.flowMix + mixStep);
+      } else if (state.flowMix > targetFlowMix) {
+        state.flowMix = Math.max(targetFlowMix, state.flowMix - mixStep);
+      }
+      if (state.flowMix > 0.001) {
+        state.flowTime += dtFlow;
+      }
+      if (pu.uFlowMix) pu.uFlowMix.value = state.flowMix;
+      if (pu.uFlowTime) pu.uFlowTime.value = state.flowTime;
       if (state.flowEnabled && pu.uTime) {
-        pu.uTime.value = performance.now() * 0.001;
+        pu.uTime.value = nowFlowTs * 0.001;
       }
       if (pu.uMountFade && pu.uMountFade.value < 0.999) {
         const ft = Math.min(1, (performance.now() - state.mountFadeStartTs) / 550);
@@ -4783,8 +4794,28 @@ if (hostEl) {
     }
   }
   // =========================================================
-  // INSTAGRAM PROMO CAPTURE (Shift+P: 2x PNG / Shift+V: 10s 9:16 REEL)
+  // INSTAGRAM PROMO CAPTURE (Shift+P: 2x PNG / Shift+V: 9s 9:16 FLOW REEL / Shift+C: Copy Cam)
   // =========================================================
+  // Diagonal steep low-angle preset: left ~40% pure black, bottom-right PECTORALIS MAJOR -> upper-center jaw/face
+  const PROMO_CAMERA_PRESET = {
+    position: [0.24, 1.19, 0.29],
+    target: [-0.14, 1.53, 0.01],
+    fov: 42,
+  };
+
+  function copyCurrentCameraPreset() {
+    const payload = {
+      position: camera.position.toArray().map((n) => Number(n.toFixed(4))),
+      target: controls.target.toArray().map((n) => Number(n.toFixed(4))),
+      fov: camera.fov,
+    };
+    const json = JSON.stringify(payload);
+    console.log("[PROMO_CAMERA_PRESET]", json);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(json).catch(() => {});
+    }
+    showRecToast("COPIED CAM", false, 2200);
+  }
   let recToastEl = null;
   let recToastTimer = null;
   function showRecToast(text, isRec = false, autoHideMs = 2400) {
@@ -4976,20 +5007,33 @@ if (hostEl) {
 
     promoRec = { active: true, drawFrame };
 
-    // 10s cinematic low-angle pectoral close-up -> upward sweep to face (verified museum framing)
+    // 9s subtle 5-8 deg breathing drift starting from exact PROMO_CAMERA_PRESET with FLOW ON
+    const prevFlow = state.flowEnabled;
+    state.flowEnabled = true;
+    state.flowMix = 1.0;
+    applyVisualState();
+
     const startTs = performance.now();
+    const p0 = new THREE.Vector3(...PROMO_CAMERA_PRESET.position);
+    const t0 = new THREE.Vector3(...PROMO_CAMERA_PRESET.target);
+    const off0 = p0.clone().sub(t0);
+    const startR = Math.hypot(off0.x, off0.z);
+    const startAz = Math.atan2(off0.x, off0.z);
+    const startYOff = off0.y;
     state.reelAnim = {
       startTs,
       durationMs: DURATION_MS,
-      startTarget: new THREE.Vector3(0.0, 1.28, 0.05),
-      endTarget: new THREE.Vector3(0.0, 1.48, 0.02),
-      startAz: -0.22,
-      endAz: 0.14,
-      startR: 0.38,
-      endR: 0.80,
-      startYOff: -0.15,
-      endYOff: -0.22,
+      startTarget: t0.clone(),
+      endTarget: t0.clone().add(new THREE.Vector3(0.015, 0.035, 0.0)),
+      startAz,
+      endAz: startAz - 0.11, // ~6.3 deg subtle cinematic drift
+      startR,
+      endR: startR * 1.06,
+      startYOff,
+      endYOff: startYOff + 0.03,
       onComplete: () => {
+        state.flowEnabled = prevFlow;
+        applyVisualState();
         if (recorder.state !== "inactive") recorder.stop();
       },
     };
@@ -5025,6 +5069,9 @@ if (hostEl) {
     } else if (code === "KeyV") {
       ev.preventDefault();
       startPromoReelRecording();
+    } else if (code === "KeyC") {
+      ev.preventDefault();
+      copyCurrentCameraPreset();
     }
   });
 
@@ -5039,6 +5086,7 @@ if (hostEl) {
       renderer,
       accumRT,
       syncShaderProjectionForSize,
+      PROMO_CAMERA_PRESET,
       state,
       renderFrame,
       timing: window.__avBootTiming,

@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>&lt;anatomical boy&gt; — BUSYCHRONICLER7800</title>
   <meta name="description" content="<anatomical boy> — Interactive Monochrome 3D Typography Anatomy Sculpture." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="BUSYCHRONICLER7800" />
+  <meta property="og:title" content="<anatomical boy> — 3D Typography Anatomy Sculpture" />
+  <meta property="og:description" content="Interactive Monochrome 3D Typography Anatomy Sculpture & Ryoji Ikeda-inspired Sub-Bass Study." />
+  <meta property="og:url" content="https://busychronicler7800.github.io/anatomy.html" />
+  <meta property="og:image" content="https://busychronicler7800.github.io/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="<anatomical boy> — 3D Typography Anatomy Sculpture" />
+  <meta name="twitter:description" content="Interactive Monochrome 3D Typography Anatomy Sculpture." />
+  <meta name="twitter:image" content="https://busychronicler7800.github.io/og-image.png" />
   <meta name="theme-color" content="#000000" />
   <script>
     (function(){try{localStorage.removeItem('bc_theme');var t=localStorage.getItem('bc_theme_v2');document.documentElement.dataset.theme=(t==='light'||t==='dark')?t:'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();
@@ -16,8 +26,8 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=6" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=17" />
+  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=18" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -38,7 +48,7 @@
       <a class="nav-btn" href="index.html#footprints" style="text-decoration:none;">FOOTPRINTS</a>
     </nav>
     <div class="header-actions">
-      <a class="header-status header-gb-btn nav-btn" href="index.html#guestbook" style="text-decoration:none;">GUESTBOOK</a>
+      <a class="header-status header-gb-btn nav-btn" href="index.html#guestbook" data-tab="guestbook" style="text-decoration:none;">방명록</a>
       <span class="header-util-sep" aria-hidden="true"></span>
       <button type="button" class="header-status header-theme-btn" id="av-theme-toggle" data-theme-toggle onclick="window.BCTheme && window.BCTheme.toggle()" aria-label="테마 전환" aria-pressed="false">DARK</button>
       <button type="button" class="header-status header-auth-btn" id="av-auth-btn">SIGN IN</button>
@@ -188,6 +198,6 @@
   </div>
 
   <script src="js/theme.js?v=2"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=41"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=42"></script>
 </body>
 </html>
