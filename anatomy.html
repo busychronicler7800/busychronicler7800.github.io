@@ -26,8 +26,8 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=7" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=19" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -53,14 +53,58 @@
       <button type="button" class="header-status header-theme-btn" id="av-theme-toggle" data-theme-toggle onclick="window.BCTheme && window.BCTheme.toggle()" aria-label="테마 전환" aria-pressed="false">DARK</button>
       <button type="button" class="header-status header-auth-btn" id="av-auth-btn">SIGN IN</button>
     </div>
+    <button
+      type="button"
+      class="header-menu-btn"
+      id="mobile-menu-toggle"
+      aria-label="메뉴 열기"
+      aria-expanded="false"
+      aria-controls="mobile-nav-drawer"
+    >
+      <span></span>
+      <span></span>
+      <span></span>
+    </button>
   </header>
 
-  <main class="av-main">
-    <div class="av-status-bar">
-      <div class="av-status-left">
-        <span class="av-work-title">&lt;anatomical boy&gt;</span>
+  <div class="mobile-nav-backdrop" id="mobile-nav-backdrop" aria-hidden="true"></div>
+  <aside class="mobile-nav-drawer" id="mobile-nav-drawer" aria-label="모바일 내비게이션" aria-hidden="true">
+    <div class="mobile-drawer-head">
+      <span class="mobile-drawer-kicker">MENU</span>
+      <button type="button" class="mobile-drawer-close" id="mobile-menu-close" aria-label="메뉴 닫기">✕</button>
+    </div>
+    <nav class="mobile-drawer-nav" aria-label="메인 섹션">
+      <a class="mobile-drawer-link active" href="anatomy.html" style="text-decoration:none;">ANATOMY</a>
+      <a class="mobile-drawer-link" href="index.html#archive" style="text-decoration:none;">ARCHIVE</a>
+      <a class="mobile-drawer-link" href="index.html#bio" style="text-decoration:none;">BIO</a>
+      <a class="mobile-drawer-link" href="index.html#footprints" style="text-decoration:none;">FOOTPRINTS</a>
+    </nav>
+    <div class="mobile-drawer-sep" aria-hidden="true"></div>
+    <div class="mobile-drawer-utils">
+      <a class="mobile-drawer-util-btn" href="index.html#guestbook" data-tab="guestbook" style="text-decoration:none;">방명록</a>
+      <div class="mobile-drawer-row">
+        <span class="mobile-drawer-label">THEME</span>
+        <button type="button" class="header-status header-theme-btn" id="av-mobile-theme-toggle" data-theme-toggle onclick="window.BCTheme && window.BCTheme.toggle()" aria-label="테마 전환" aria-pressed="false">DARK</button>
       </div>
-      <div class="av-status-wrap">
+      <button type="button" class="mobile-drawer-util-btn mobile-drawer-auth-btn" id="av-mobile-auth-btn">SIGN IN</button>
+    </div>
+  </aside>
+
+  <main class="av-main" id="av-root-shell">
+    <div class="av-status-bar">
+      <div class="av-status-bar-head">
+        <div class="av-status-left">
+          <span class="av-work-title">&lt;anatomical boy&gt;</span>
+        </div>
+        <button
+          type="button"
+          class="btn-outline av-top-btn av-controls-toggle-btn"
+          id="btn-av-controls-toggle"
+          aria-expanded="true"
+          aria-controls="av-status-wrap"
+        >HIDE UI</button>
+      </div>
+      <div class="av-status-wrap" id="av-status-wrap">
         <div class="av-top-controls" role="group" aria-label="렌더링 모드, 표기 방식 및 컬러 제어">
           <button type="button" class="btn-outline av-top-btn active" id="btn-av-mode-typo">TYPO</button>
           <button type="button" class="btn-outline av-top-btn" id="btn-av-mode-mesh">MESH</button>
@@ -198,6 +242,6 @@
   </div>
 
   <script src="js/theme.js?v=2"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=42"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=43"></script>
 </body>
 </html>

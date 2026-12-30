@@ -279,8 +279,77 @@ function ensureLeaflet() {
 }
 
 // =========================================================
-// 2. NAVIGATION
+// 2. NAVIGATION & MOBILE HAMBURGER DRAWER
 // =========================================================
+function setMobileMenuOpen(open) {
+  const toggleBtn = document.getElementById("mobile-menu-toggle");
+  const drawer = document.getElementById("mobile-nav-drawer");
+  const backdrop = document.getElementById("mobile-nav-backdrop");
+  if (!drawer || !backdrop) return;
+
+  const next = Boolean(open);
+  drawer.classList.toggle("is-open", next);
+  backdrop.classList.toggle("is-open", next);
+  drawer.setAttribute("aria-hidden", next ? "false" : "true");
+  backdrop.setAttribute("aria-hidden", next ? "false" : "true");
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("is-open", next);
+    toggleBtn.setAttribute("aria-expanded", next ? "true" : "false");
+    toggleBtn.setAttribute("aria-label", next ? "메뉴 닫기" : "메뉴 열기");
+  }
+  document.body.classList.toggle("mobile-nav-open", next);
+}
+
+function openMobileMenu() {
+  setMobileMenuOpen(true);
+}
+
+function closeMobileMenu() {
+  setMobileMenuOpen(false);
+}
+
+function toggleMobileMenu() {
+  const drawer = document.getElementById("mobile-nav-drawer");
+  setMobileMenuOpen(!(drawer && drawer.classList.contains("is-open")));
+}
+
+window.openMobileMenu = openMobileMenu;
+window.closeMobileMenu = closeMobileMenu;
+window.toggleMobileMenu = toggleMobileMenu;
+
+(function initMobileNavDrawer() {
+  const bind = () => {
+    const toggleBtn = document.getElementById("mobile-menu-toggle");
+    const closeBtn = document.getElementById("mobile-menu-close");
+    const backdrop = document.getElementById("mobile-nav-backdrop");
+    if (toggleBtn && !toggleBtn.dataset.mobileBound) {
+      toggleBtn.dataset.mobileBound = "1";
+      toggleBtn.addEventListener("click", toggleMobileMenu);
+    }
+    if (closeBtn && !closeBtn.dataset.mobileBound) {
+      closeBtn.dataset.mobileBound = "1";
+      closeBtn.addEventListener("click", closeMobileMenu);
+    }
+    if (backdrop && !backdrop.dataset.mobileBound) {
+      backdrop.dataset.mobileBound = "1";
+      backdrop.addEventListener("click", closeMobileMenu);
+    }
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bind, { once: true });
+  } else {
+    bind();
+  }
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      const drawer = document.getElementById("mobile-nav-drawer");
+      if (drawer && drawer.classList.contains("is-open")) {
+        closeMobileMenu();
+      }
+    }
+  });
+})();
+
 function switchTab(tabName) {
   const secEl = document.getElementById("sec-" + tabName);
   const navEl = document.getElementById("nav-" + tabName);
@@ -294,6 +363,10 @@ function switchTab(tabName) {
   const targetNav = document.getElementById("nav-" + tabName);
   if (targetSec) targetSec.classList.add("active");
   if (targetNav) targetNav.classList.add("active");
+  document.querySelectorAll("[data-mobile-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-mobile-tab") === tabName);
+  });
+  closeMobileMenu();
 
   if (tabName === "anatomy3d" && typeof window.resizeAnatomy3dViewer === "function") {
     window.resizeAnatomy3dViewer();
@@ -351,6 +424,7 @@ function setAuthMode(mode) {
 async function updateAuthUI(user) {
   currentUser = user;
   const headerStatus = document.getElementById("header-auth-status");
+  const mobileAuthStatus = document.getElementById("mobile-auth-status");
   const loggedOutBox = document.getElementById("auth-logged-out");
   const loggedInBox = document.getElementById("auth-logged-in");
   const userInfo = document.getElementById("auth-user-info");
@@ -364,6 +438,10 @@ async function updateAuthUI(user) {
     const isAdmin = user.email === ADMIN_EMAIL;
     headerStatus.classList.add("signed-in");
     headerStatus.innerHTML = `${escapeHtml(user.email)} ${isAdmin ? '<span class="badge-admin">ADMIN</span>' : ''}`;
+    if (mobileAuthStatus) {
+      mobileAuthStatus.classList.add("signed-in");
+      mobileAuthStatus.innerHTML = `${escapeHtml(user.email)} ${isAdmin ? '<span class="badge-admin">ADMIN</span>' : ''}`;
+    }
     loggedOutBox.style.display = "none";
     loggedInBox.style.display = "flex";
     userInfo.innerHTML = `SIGNED IN AS <strong>${escapeHtml(user.email)}</strong> ${isAdmin ? '<span class="badge-admin">ADMIN</span>' : ''}`;
@@ -390,6 +468,10 @@ async function updateAuthUI(user) {
     currentUserProfile = null;
     headerStatus.classList.remove("signed-in");
     headerStatus.innerText = "SIGN IN";
+    if (mobileAuthStatus) {
+      mobileAuthStatus.classList.remove("signed-in");
+      mobileAuthStatus.innerText = "SIGN IN";
+    }
     loggedOutBox.style.display = "block";
     loggedInBox.style.display = "none";
     if (gbLoginPrompt) gbLoginPrompt.style.display = "flex";

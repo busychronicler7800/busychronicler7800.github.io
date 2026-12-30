@@ -515,6 +515,75 @@ if (hostEl) {
   const btnPanelClose = document.getElementById("btn-av-panel-close");
   const sheetBackdropEl = document.getElementById("av-sheet-backdrop");
   const panelEl = layoutEl ? layoutEl.querySelector(".av-panel") : null;
+  const avRootShell =
+    document.getElementById("av-root-shell") ||
+    document.querySelector(".av-embedded-wrap") ||
+    document.querySelector(".av-main");
+  const btnControlsToggle = document.getElementById("btn-av-controls-toggle");
+  const mobileAuthBtnEl = document.getElementById("av-mobile-auth-btn");
+
+  let controlsCollapsed = window.innerWidth <= 768;
+  function setControlsCollapsed(collapsed) {
+    controlsCollapsed = Boolean(collapsed);
+    const isMobileViewport = window.innerWidth <= 768;
+    if (avRootShell) {
+      avRootShell.classList.toggle("av-controls-collapsed", controlsCollapsed);
+    }
+    if (btnControlsToggle) {
+      btnControlsToggle.setAttribute("aria-expanded", controlsCollapsed ? "false" : "true");
+      btnControlsToggle.classList.toggle("is-open", !controlsCollapsed);
+      if (controlsCollapsed) {
+        btnControlsToggle.textContent = "CONTROLS ▾";
+      } else {
+        btnControlsToggle.textContent = isMobileViewport ? "닫기 ✕" : "HIDE UI";
+      }
+    }
+    setTimeout(() => {
+      if (typeof resizeRenderer === "function") resizeRenderer();
+    }, 45);
+  }
+  setControlsCollapsed(controlsCollapsed);
+  if (btnControlsToggle) {
+    btnControlsToggle.addEventListener("click", () => {
+      setControlsCollapsed(!controlsCollapsed);
+    });
+  }
+
+  // Standalone anatomy.html mobile hamburger drawer binding (when app.js is not loaded)
+  if (typeof window.closeMobileMenu !== "function") {
+    const mToggle = document.getElementById("mobile-menu-toggle");
+    const mClose = document.getElementById("mobile-menu-close");
+    const mDrawer = document.getElementById("mobile-nav-drawer");
+    const mBackdrop = document.getElementById("mobile-nav-backdrop");
+    const setStandaloneMenu = (open) => {
+      if (!mDrawer || !mBackdrop) return;
+      const next = Boolean(open);
+      mDrawer.classList.toggle("is-open", next);
+      mBackdrop.classList.toggle("is-open", next);
+      mDrawer.setAttribute("aria-hidden", next ? "false" : "true");
+      mBackdrop.setAttribute("aria-hidden", next ? "false" : "true");
+      if (mToggle) {
+        mToggle.classList.toggle("is-open", next);
+        mToggle.setAttribute("aria-expanded", next ? "true" : "false");
+        mToggle.setAttribute("aria-label", next ? "메뉴 닫기" : "메뉴 열기");
+      }
+      document.body.classList.toggle("mobile-nav-open", next);
+    };
+    if (mToggle) mToggle.addEventListener("click", () => setStandaloneMenu(!(mDrawer && mDrawer.classList.contains("is-open"))));
+    if (mClose) mClose.addEventListener("click", () => setStandaloneMenu(false));
+    if (mBackdrop) mBackdrop.addEventListener("click", () => setStandaloneMenu(false));
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && mDrawer && mDrawer.classList.contains("is-open")) {
+        setStandaloneMenu(false);
+      }
+    });
+    if (mobileAuthBtnEl) {
+      mobileAuthBtnEl.addEventListener("click", () => {
+        setStandaloneMenu(false);
+        openAuthModal();
+      });
+    }
+  }
 
   // =========================================================
   // THREE.JS SCENE SETUP (GALLERY SPOTLIGHT STAGE)
@@ -4254,12 +4323,20 @@ if (hostEl) {
       if (state.user) {
         authBtnEl.classList.add("signed-in");
         authBtnEl.innerHTML = `${escHtml(state.user.email)} ${admin ? '<span class="badge-admin">ADMIN</span>' : ""}`;
+        if (mobileAuthBtnEl) {
+          mobileAuthBtnEl.classList.add("signed-in");
+          mobileAuthBtnEl.innerHTML = `${escHtml(state.user.email)} ${admin ? '<span class="badge-admin">ADMIN</span>' : ""}`;
+        }
         authLoggedOutEl.style.display = "none";
         authLoggedInEl.style.display = "block";
         authUserInfoEl.innerHTML = `SIGNED IN AS <strong>${escHtml(state.user.email)}</strong> ${admin ? '<span class="badge-admin">ADMIN</span>' : ""}`;
       } else {
         authBtnEl.classList.remove("signed-in");
         authBtnEl.textContent = "SIGN IN";
+        if (mobileAuthBtnEl) {
+          mobileAuthBtnEl.classList.remove("signed-in");
+          mobileAuthBtnEl.textContent = "SIGN IN";
+        }
         authLoggedOutEl.style.display = "block";
         authLoggedInEl.style.display = "none";
         authUserInfoEl.textContent = "";
@@ -4377,9 +4454,14 @@ if (hostEl) {
     const hit = raycastFromEvent(ev);
     if (hit) {
       selectMesh(hit, { focus: true, scrollMobile: true });
-    } else if (state.selectedMesh || state.panelOpen) {
-      selectMesh(null, { focus: false, scrollMobile: false });
-      setPanelOpen(false);
+    } else {
+      if (state.selectedMesh || state.panelOpen) {
+        selectMesh(null, { focus: false, scrollMobile: false });
+        setPanelOpen(false);
+      }
+      if (window.innerWidth <= 768 && !controlsCollapsed) {
+        setControlsCollapsed(true);
+      }
     }
   });
 
@@ -4538,9 +4620,13 @@ if (hostEl) {
     mo.observe(layoutEl, { attributes: true, attributeFilter: ["class"] });
   }
   window.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && state.panelOpen) {
-      selectMesh(null, { focus: false, scrollMobile: false });
-      setPanelOpen(false);
+    if (ev.key === "Escape") {
+      if (state.panelOpen) {
+        selectMesh(null, { focus: false, scrollMobile: false });
+        setPanelOpen(false);
+      } else if (window.innerWidth <= 768 && !controlsCollapsed) {
+        setControlsCollapsed(true);
+      }
     }
   });
   if (btnWireframe) {
