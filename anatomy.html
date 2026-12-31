@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>&lt;anatomical boy&gt; — BUSYCHRONICLER7800</title>
-  <meta name="description" content="<anatomical boy> — Interactive Monochrome 3D Typography Anatomy Sculpture." />
+  <title>anatomic boy — BUSYCHRONICLER7800</title>
+  <meta name="description" content="anatomic boy — Interactive Monochrome 3D Typography Anatomy Sculpture." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="BUSYCHRONICLER7800" />
-  <meta property="og:title" content="<anatomical boy> — 3D Typography Anatomy Sculpture" />
+  <meta property="og:title" content="anatomic boy — 3D Typography Anatomy Sculpture" />
   <meta property="og:description" content="Interactive Monochrome 3D Typography Anatomy Sculpture & Ryoji Ikeda-inspired Sub-Bass Study." />
   <meta property="og:url" content="https://busychronicler7800.github.io/anatomy.html" />
   <meta property="og:image" content="https://busychronicler7800.github.io/og-image.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="<anatomical boy> — 3D Typography Anatomy Sculpture" />
+  <meta name="twitter:title" content="anatomic boy — 3D Typography Anatomy Sculpture" />
   <meta name="twitter:description" content="Interactive Monochrome 3D Typography Anatomy Sculpture." />
   <meta name="twitter:image" content="https://busychronicler7800.github.io/og-image.png" />
   <meta name="theme-color" content="#000000" />
@@ -26,8 +26,8 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=8" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=19" />
+  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=20" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -94,7 +94,7 @@
     <div class="av-status-bar">
       <div class="av-status-bar-head">
         <div class="av-status-left">
-          <span class="av-work-title">&lt;anatomical boy&gt;</span>
+          <span class="av-work-title">anatomic boy</span>
         </div>
         <button
           type="button"
@@ -144,7 +144,14 @@
             <button type="button" class="btn-outline" id="btn-av-wireframe">WIREFRAME : OFF</button>
             <button type="button" class="btn-outline" id="btn-av-autorotate">ROTATE : OFF</button>
           </div>
-          <div class="av-hint">DRAG : ROTATE · RIGHT-DRAG : PAN · SCROLL : ZOOM · CLICK MESH : INSPECT</div>
+        </div>
+
+        <div class="av-guide-bar" id="av-guide-bar" aria-hidden="true">
+          <span class="av-guide-text" id="av-guide-text">DRAG 회전 · SCROLL 확대 · CLICK 근육 정보</span>
+          <span class="av-sound-hint" id="av-sound-hint">
+            <span class="av-sound-dot"></span>
+            <span>TAP FOR SOUND</span>
+          </span>
         </div>
 
         <!-- NON-ADMIN / LICENSE PROTECTION OVERLAY -->
@@ -242,6 +249,6 @@
   </div>
 
   <script src="js/theme.js?v=2"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=43"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=44"></script>
 </body>
 </html>

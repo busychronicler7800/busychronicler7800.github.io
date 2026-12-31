@@ -343,7 +343,7 @@ if (hostEl) {
         </div>
         <div class="av-loader-foot">
           <span id="av-loader-stage">초기화 중 · INITIALIZING</span>
-          <span>&lt;anatomical boy&gt;</span>
+          <span>anatomic boy</span>
         </div>
       </div>
     `;
@@ -468,6 +468,33 @@ if (hostEl) {
   let prevCamPolar = null;
   let prevAudioFrameTs = performance.now();
 
+  const guideBarEl = document.getElementById("av-guide-bar");
+  const guideTextEl = document.getElementById("av-guide-text");
+  const soundHintEl = document.getElementById("av-sound-hint");
+  let audioUnlocked = false;
+
+  const isTouchDevice =
+    (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
+    "ontouchstart" in window ||
+    window.innerWidth <= 768;
+  if (guideTextEl) {
+    guideTextEl.textContent = isTouchDevice
+      ? "드래그 회전 · 두 손가락 확대 · 탭 근육 선택"
+      : "DRAG 회전 · SCROLL 확대 · CLICK 근육 정보";
+  }
+
+  function syncSoundHint() {
+    if (!soundHintEl) return;
+    soundHintEl.hidden = audioUnlocked || !state.audioEnabled;
+  }
+  syncSoundHint();
+
+  function markGuideInteracted() {
+    if (guideBarEl && !guideBarEl.classList.contains("is-interacted")) {
+      guideBarEl.classList.add("is-interacted");
+    }
+  }
+
   // Global gesture unlock for Autoplay Policy (removes listeners only after AudioContext actually runs)
   const removeUnlockListeners = () => {
     window.removeEventListener("pointerdown", unlockAudioOnce, true);
@@ -475,13 +502,19 @@ if (hostEl) {
     window.removeEventListener("wheel", unlockAudioOnce, true);
     window.removeEventListener("keydown", unlockAudioOnce, true);
   };
+  const onAudioUnlocked = () => {
+    audioUnlocked = true;
+    removeUnlockListeners();
+    syncSoundHint();
+  };
   const unlockAudioOnce = () => {
     if (!state.audioEnabled) {
       removeUnlockListeners();
+      syncSoundHint();
       return;
     }
     try {
-      audioEngine.unlockFromGesture(removeUnlockListeners);
+      audioEngine.unlockFromGesture(onAudioUnlocked);
     } catch (err) {
       console.warn("[ANATOMY AUDIO] Gesture unlock failed:", err);
       removeUnlockListeners();
@@ -3474,13 +3507,14 @@ if (hostEl) {
     const h = Math.max(size.y, 1.5);
     const w = Math.max(size.x, 0.55);
 
-    // 머리 꼭대기(1.00H, 상단 HUD 여백 포함) ~ 허벅지 중간(~0.33H)이 한 화면에 들어오도록 프레이밍
-    const targetY = box.min.y + h * 0.67;
-    const desiredVisibleH = h * 0.72;
-    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad((camera.fov || 42) * 0.5));
     const aspect = Math.max(camera.aspect || (hostEl.clientWidth / Math.max(1, hostEl.clientHeight)) || 1, 0.45);
+    const isPortraitMobile = aspect < 0.85;
+    // 모바일 세로형 캔버스에서는 머리~하단 전체가 중앙에 여유 있게 들어오도록 보정
+    const targetY = isPortraitMobile ? box.min.y + h * 0.56 : box.min.y + h * 0.67;
+    const desiredVisibleH = isPortraitMobile ? h * 0.96 : h * 0.72;
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad((camera.fov || 42) * 0.5));
     const distV = (desiredVisibleH * 0.5) / tanHalfFov;
-    const distH = (w * 1.25 * 0.5) / (tanHalfFov * aspect);
+    const distH = ((isPortraitMobile ? w * 1.32 : w * 1.25) * 0.5) / (tanHalfFov * aspect);
     const dist = Math.max(distV, distH);
 
     state.defaultTarget.set(center.x, targetY, center.z);
@@ -4422,7 +4456,9 @@ if (hostEl) {
   renderer.domElement.addEventListener("pointerdown", (ev) => {
     isPointerDragging = true;
     pointerDownPos = { x: ev.clientX, y: ev.clientY };
+    markGuideInteracted();
   });
+  renderer.domElement.addEventListener("wheel", markGuideInteracted, { passive: true });
 
   window.addEventListener("pointerup", () => {
     isPointerDragging = false;
@@ -4567,6 +4603,8 @@ if (hostEl) {
   if (btnAudio) {
     btnAudio.addEventListener("click", () => {
       state.audioEnabled = audioEngine.setEnabled(!state.audioEnabled);
+      if (state.audioEnabled) audioUnlocked = true;
+      syncSoundHint();
       applyVisualState();
     });
   }
@@ -4669,6 +4707,9 @@ if (hostEl) {
 
   window.resizeAnatomy3dViewer = resizeRenderer;
   window.addEventListener("resize", resizeRenderer);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", resizeRenderer);
+  }
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(resizeRenderer).observe(hostEl);
   }

@@ -1,5 +1,5 @@
 // =========================================================
-// <anatomical boy> WEB WORKER — OFF-THREAD SDF ATLAS +
+// anatomic boy WEB WORKER — OFF-THREAD SDF ATLAS +
 // TAUBIN/LAPLACIAN SMOOTHING + CONTOUR-ROW POINT SAMPLER
 // =========================================================
 "use strict";

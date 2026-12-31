@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BUSYCHRONICLER7800</title>
-  <meta name="description" content="<anatomical boy> — Interactive Monochrome 3D Typography Anatomy Sculpture & Digital Archive by Sihoo Kang." />
+  <meta name="description" content="anatomic boy — Interactive Monochrome 3D Typography Anatomy Sculpture & Digital Archive by Sihoo Kang." />
   <meta name="theme-color" content="#000000" />
   <script>
     (function(){try{localStorage.removeItem('bc_theme');var t=localStorage.getItem('bc_theme_v2');document.documentElement.dataset.theme=(t==='light'||t==='dark')?t:'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();
@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="/og-image.png" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="BUSYCHRONICLER7800" />
-  <meta property="og:title" content="<anatomical boy> — BUSYCHRONICLER7800" />
+  <meta property="og:title" content="anatomic boy — BUSYCHRONICLER7800" />
   <meta property="og:description" content="Interactive Monochrome 3D Typography Anatomy Sculpture & Digital Archive by Sihoo Kang." />
   <meta property="og:url" content="https://busychronicler7800.github.io/" />
   <meta property="og:image" content="https://busychronicler7800.github.io/og-image.png" />
@@ -24,9 +24,9 @@
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="675" />
-  <meta property="og:image:alt" content="<anatomical boy> 3D Typography Anatomy Sculpture — BUSYCHRONICLER7800" />
+  <meta property="og:image:alt" content="anatomic boy 3D Typography Anatomy Sculpture — BUSYCHRONICLER7800" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="<anatomical boy> — BUSYCHRONICLER7800" />
+  <meta name="twitter:title" content="anatomic boy — BUSYCHRONICLER7800" />
   <meta name="twitter:description" content="Interactive Monochrome 3D Typography Anatomy Sculpture & Digital Archive." />
   <meta name="twitter:image" content="https://busychronicler7800.github.io/og-image.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23000000'/%3E%3Crect x='6' y='6' width='52' height='52' fill='none' stroke='%23ffffff' stroke-width='3'/%3E%3Ctext x='32' y='41' text-anchor='middle' fill='%23ffffff' font-family='monospace' font-size='26' font-weight='700'%3EBC%3C/text%3E%3C/svg%3E" />
@@ -36,9 +36,9 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=19" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=20" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -49,7 +49,7 @@
     }
   </script>
 </head>
-<body>
+<body class="tab-anatomy-active">
   <header>
     <div class="brand" onclick="switchTab('anatomy3d')">BUSYCHRONICLER7800</div>
     <nav>
@@ -112,7 +112,7 @@
         <div class="av-status-bar">
           <div class="av-status-bar-head">
             <div class="av-status-left">
-              <span class="av-work-title">&lt;anatomical boy&gt;</span>
+              <span class="av-work-title">anatomic boy</span>
             </div>
             <button
               type="button"
@@ -154,14 +154,6 @@
               <div class="av-telemetry" id="av-telemetry" hidden></div>
             </div>
 
-            <button
-              type="button"
-              class="av-knot-study-btn"
-              id="btn-av-knot-study"
-              onclick="openKnotStudyModal()"
-              title="초기 프로토타입: 토러스 매듭 ASCII 조형 예시"
-            >STUDY 00 · KNOT</button>
-
             <div class="av-hud">
               <div class="av-controls">
                 <button type="button" class="btn-outline" id="btn-av-isolate" disabled>ISOLATE : OFF</button>
@@ -170,7 +162,14 @@
                 <button type="button" class="btn-outline" id="btn-av-wireframe">WIREFRAME : OFF</button>
                 <button type="button" class="btn-outline" id="btn-av-autorotate">ROTATE : OFF</button>
               </div>
-              <div class="av-hint">DRAG : ROTATE · RIGHT-DRAG : PAN · SCROLL : ZOOM · CLICK MESH : INSPECT</div>
+            </div>
+
+            <div class="av-guide-bar" id="av-guide-bar" aria-hidden="true">
+              <span class="av-guide-text" id="av-guide-text">DRAG 회전 · SCROLL 확대 · CLICK 근육 정보</span>
+              <span class="av-sound-hint" id="av-sound-hint">
+                <span class="av-sound-dot"></span>
+                <span>TAP FOR SOUND</span>
+              </span>
             </div>
           </section>
 
@@ -214,29 +213,6 @@
         </div>
       </div>
     </section>
-
-    <!-- STUDY 00: TORUS KNOT ASCII PROTOTYPE MODAL (OPENED FROM 01. ANATOMY CORNER) -->
-    <div id="sec-anatomy" class="knot-study-modal" role="dialog" aria-modal="true" aria-label="STUDY 00 매듭 조형 예시" onclick="if (event.target === this) closeKnotStudyModal()">
-      <div class="knot-study-dialog">
-        <div class="knot-study-head">
-          <span class="knot-study-kicker">STUDY 00 // PROCEDURAL ASCII TORUS KNOT · 초기 조형 예시</span>
-          <button type="button" class="btn-sm" onclick="closeKnotStudyModal()">CLOSE ✕</button>
-        </div>
-        <div class="stage-wrap">
-          <div id="anatomy-stage"></div>
-          <div class="stage-telemetry" id="sculpture-telemetry" aria-hidden="true">ROT X:  0.0° Y:000.0° · Z:6.90 · PAN:+0.00,+0.02</div>
-          <div class="stage-hud">
-            <div class="stage-controls">
-              <button class="btn-outline active" id="btn-autorotate" onclick="toggleAutoRotate()">ROTATE : ON</button>
-              <button class="btn-outline" id="btn-flow" onclick="toggleFlow()">FLOW : OFF</button>
-              <button class="btn-outline" id="btn-invert" onclick="toggleInvertMode()">INVERT : OFF</button>
-              <button class="btn-outline" onclick="resetAnatomyView()">RESET VIEW</button>
-            </div>
-            <div class="stage-hint">DRAG / TOUCH : ROTATE · SHIFT+DRAG : PAN · SCROLL / PINCH : ZOOM</div>
-          </div>
-        </div>
-      </div>
-    </div>
 
     <!-- 02. ARCHIVE -->
     <section id="sec-archive" class="section">
@@ -435,7 +411,7 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><polygon points="12,2 22,20 2,20" stroke="#e5e5e5" stroke-width="1.8"/><polygon points="12,8 17,18 7,18" stroke="#7a7a7a" stroke-width="1.4"/></svg>
             </div>
             <div class="eco-card-body">
-              <div class="eco-card-top"><span class="eco-card-title">01. 3D ANATOMY &amp; SCULPTURE</span><span class="eco-card-tag">LIVE</span></div>
+              <div class="eco-card-top"><span class="eco-card-title">01. ANATOMIC BOY</span><span class="eco-card-tag">LIVE</span></div>
               <div class="eco-card-desc">인체 해부학·조형 포인트클라우드 3D 뷰어</div>
               <div class="eco-card-stack">Three.js · WebGL/GLSL · 65 Muscles DB</div>
             </div>
@@ -851,12 +827,12 @@
   </footer>
 
   <script src="js/theme.js?v=2"></script>
-  <script src="js/app.js?v=4"></script>
+  <script src="js/app.js?v=5"></script>
   <script src="js/korea_dot_grid.js?v=4"></script>
   <script src="js/footprints.js?v=4a"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=43"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=44"></script>
 </body>
 </html>
 

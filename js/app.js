@@ -216,55 +216,6 @@ function loadStylesheetOnce(href) {
   return p;
 }
 
-let __sculptureInitPromise = null;
-function ensureSculptureEngine() {
-  if (window.__sculptureEngineInitialized) return Promise.resolve();
-  if (__sculptureInitPromise) return __sculptureInitPromise;
-  __sculptureInitPromise = (async () => {
-    if (typeof window.THREE === "undefined") {
-      await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js");
-    }
-    if (typeof window.initAnatomyEngine !== "function") {
-      await loadScriptOnce("js/sculpture.js?v=2r");
-    }
-    if (!window.__sculptureEngineInitialized && typeof window.initAnatomyEngine === "function") {
-      window.initAnatomyEngine();
-      window.__sculptureEngineInitialized = true;
-    }
-    if (typeof window.resizeAnatomyViewport === "function") {
-      window.resizeAnatomyViewport();
-    }
-  })().catch((err) => {
-    __sculptureInitPromise = null;
-    throw err;
-  });
-  return __sculptureInitPromise;
-}
-
-function openKnotStudyModal() {
-  const modal = document.getElementById("sec-anatomy");
-  if (!modal) return;
-  modal.classList.add("active");
-  ensureSculptureEngine()
-    .then(() => {
-      if (typeof resizeAnatomyViewport === "function") {
-        requestAnimationFrame(() => resizeAnatomyViewport());
-      }
-    })
-    .catch(err => console.warn("[SCULPTURE] Lazy load failed:", err));
-}
-
-function closeKnotStudyModal() {
-  const modal = document.getElementById("sec-anatomy");
-  if (modal) modal.classList.remove("active");
-}
-
-window.openKnotStudyModal = openKnotStudyModal;
-window.closeKnotStudyModal = closeKnotStudyModal;
-window.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape") closeKnotStudyModal();
-});
-
 function ensureChartJs() {
   if (typeof window.Chart !== "undefined") return Promise.resolve();
   return loadScriptOnce("https://cdn.jsdelivr.net/npm/chart.js");
@@ -367,15 +318,11 @@ function switchTab(tabName) {
     btn.classList.toggle("active", btn.getAttribute("data-mobile-tab") === tabName);
   });
   closeMobileMenu();
+  document.body.classList.toggle("tab-anatomy-active", tabName === "anatomy3d");
 
   if (tabName === "anatomy3d" && typeof window.resizeAnatomy3dViewer === "function") {
-    window.resizeAnatomy3dViewer();
+    requestAnimationFrame(() => window.resizeAnatomy3dViewer());
   }
-  if (tabName === "anatomy") {
-    openKnotStudyModal();
-    return;
-  }
-  closeKnotStudyModal();
   if (tabName === "archive") loadArchives();
   if (tabName === "bio") updateBioTelemetry();
   if (tabName === "guestbook") loadGuestbook();
@@ -2594,9 +2541,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   const rawHash = (window.location.hash || "").replace(/^#/, "").toLowerCase();
   if (rawHash === "sculpture" || rawHash === "anatomy") {
     switchTab("anatomy3d");
-    openKnotStudyModal();
   } else if (["anatomy3d", "archive", "bio", "guestbook", "footprints"].includes(rawHash)) {
     switchTab(rawHash);
+  } else {
+    document.body.classList.add("tab-anatomy-active");
   }
 
   const runDeferredSecondaryLoads = () => {
