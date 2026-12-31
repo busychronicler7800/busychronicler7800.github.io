@@ -326,34 +326,17 @@ if (hostEl) {
     el.setAttribute("role", "status");
     el.setAttribute("aria-live", "polite");
     el.innerHTML = `
-      <div class="av-loader-card">
-        <div class="av-loader-head">
-          <span class="av-loader-title">LOADING 3D SCULPTURE // 모델 로딩</span>
-          <span class="av-loader-pct" id="av-loader-pct">000%</span>
-        </div>
-        <div class="av-loader-graph" id="av-loader-graph" aria-hidden="true">
-          ${Array.from({ length: LOADER_BAR_COUNT }, () => '<span class="av-loader-bar"></span>').join("")}
-        </div>
+      <div class="av-loader-minimal" aria-label="Loading">
         <div class="av-loader-track"><div class="av-loader-fill" id="av-loader-fill"></div></div>
-        <div class="av-loader-steps" id="av-loader-steps">
-          <span data-step="0" class="is-active">01 CACHE</span>
-          <span data-step="1">02 FETCH</span>
-          <span data-step="2">03 BUILD</span>
-          <span data-step="3">04 MOUNT</span>
-        </div>
-        <div class="av-loader-foot">
-          <span id="av-loader-stage">초기화 중 · INITIALIZING</span>
-          <span>anatomic boy</span>
-        </div>
       </div>
     `;
     stageShell.appendChild(el);
     bootLoaderEl = el;
-    loaderPctEl = el.querySelector("#av-loader-pct");
+    loaderPctEl = null;
     loaderFillEl = el.querySelector("#av-loader-fill");
-    loaderStageEl = el.querySelector("#av-loader-stage");
-    loaderBarEls = Array.from(el.querySelectorAll(".av-loader-bar"));
-    loaderStepEls = Array.from(el.querySelectorAll("#av-loader-steps span"));
+    loaderStageEl = null;
+    loaderBarEls = [];
+    loaderStepEls = [];
     tickBootLoader();
     return el;
   }
@@ -555,21 +538,16 @@ if (hostEl) {
   const btnControlsToggle = document.getElementById("btn-av-controls-toggle");
   const mobileAuthBtnEl = document.getElementById("av-mobile-auth-btn");
 
-  let controlsCollapsed = window.innerWidth <= 768;
+  let controlsCollapsed = true;
   function setControlsCollapsed(collapsed) {
     controlsCollapsed = Boolean(collapsed);
-    const isMobileViewport = window.innerWidth <= 768;
     if (avRootShell) {
       avRootShell.classList.toggle("av-controls-collapsed", controlsCollapsed);
     }
     if (btnControlsToggle) {
       btnControlsToggle.setAttribute("aria-expanded", controlsCollapsed ? "false" : "true");
       btnControlsToggle.classList.toggle("is-open", !controlsCollapsed);
-      if (controlsCollapsed) {
-        btnControlsToggle.textContent = "CONTROLS ▾";
-      } else {
-        btnControlsToggle.textContent = isMobileViewport ? "닫기 ✕" : "HIDE UI";
-      }
+      btnControlsToggle.textContent = controlsCollapsed ? "CONTROLS" : "HIDE UI";
     }
     setTimeout(() => {
       if (typeof resizeRenderer === "function") resizeRenderer();
@@ -2035,11 +2013,11 @@ if (hostEl) {
           return;
         }
         vec3 Nocc = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
-        vec3 shrunkPos = position - Nocc * 0.0014;
+        vec3 shrunkPos = position - Nocc * 0.0018;
         vec4 mvPos = modelViewMatrix * vec4(shrunkPos, 1.0);
         float viewDist = max(0.005, -mvPos.z);
         vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
-        mvPos.xyz -= Vdir * (0.0018 + viewDist * 0.00045);
+        mvPos.xyz -= Vdir * (0.0022 + viewDist * 0.00065);
         gl_Position = projectionMatrix * mvPos;
       }
     `;
@@ -2229,7 +2207,7 @@ if (hostEl) {
 
             flowOffset = (tDown * slideDown + tCross * slideCross) * uFlowMix;
           }
-          vec3 liftedPos = position + flowOffset + Nobj * 0.0014;
+          vec3 liftedPos = position + flowOffset + Nobj * 0.0016;
           vec3 Nraw = normalMatrix * Nobj;
           vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
@@ -2244,8 +2222,8 @@ if (hostEl) {
           }
 
           float dist = max(0.014, -mvPosition.z);
-          float grazingComp = (1.0 - clamp(abs(ndotv), 0.0, 1.0)) * 0.0012;
-          float viewPull = min(0.0016 + dist * 0.00035 + grazingComp, max(0.0, dist - 0.016));
+          float grazingComp = (1.0 - clamp(abs(ndotv), 0.0, 1.0)) * 0.0014;
+          float viewPull = min(0.0020 + dist * 0.00045 + grazingComp, max(0.0, dist - 0.016));
           mvPosition.xyz += V * viewPull;
           gl_Position = projectionMatrix * mvPosition;
 
@@ -2271,23 +2249,23 @@ if (hostEl) {
           float rim = pow(1.0 - clamp(ndotvF, 0.0, 1.0), 3.4) * 0.16 * smoothstep(0.04, 0.45, diff);
           float hemi = mix(0.86, 1.08, smoothstep(0.05, 1.68, position.y));
 
-          float rawShade = clamp((0.05 + diff * 0.84 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
+          float rawShade = clamp((0.12 + diff * 0.80 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
           vRim = rim;
-          vShade = pow(rawShade, 1.28);
+          vShade = pow(rawShade, 1.15);
 
           // Ultra-dense pointillism micro point sizing with safe GPU max clamp
-          float angleShrink = mix(0.88, 1.0, smoothstep(-0.08, 0.40, ndotv));
-          float halftoneScale = mix(0.80, 1.04, smoothstep(0.04, 0.88, vShade));
+          float angleShrink = mix(0.90, 1.0, smoothstep(-0.08, 0.40, ndotv));
+          float halftoneScale = mix(0.84, 1.06, smoothstep(0.04, 0.88, vShade));
           float rawPxCss = (uWorldSize * aMeshMeta.w * halftoneScale * angleShrink * uProjectionScale) / dist;
           float rawPxPhys = rawPxCss * uDpr;
-          float ptSizePhys = clamp(rawPxPhys, 1.8 * uDpr, uMaxPointSize);
+          float ptSizePhys = clamp(rawPxPhys, 2.1 * uDpr, uMaxPointSize);
           gl_PointSize = ptSizePhys;
 
           vRawPxCss = rawPxCss;
           vPtSizePhys = ptSizePhys;
-          float areaRatio = clamp(rawPxPhys / max(ptSizePhys, 1.0), 0.06, 1.0);
-          vEnergyAtten = pow(areaRatio, 1.56) * mix(0.80, 1.0, smoothstep(1.2, 4.4, rawPxCss));
-          vCloseBoost = mix(1.0, 1.28, smoothstep(3.8, 9.6, rawPxCss));
+          float areaRatio = clamp(rawPxPhys / max(ptSizePhys, 1.0), 0.14, 1.0);
+          vEnergyAtten = pow(areaRatio, 1.35) * mix(0.88, 1.0, smoothstep(1.2, 4.4, rawPxCss));
+          vCloseBoost = mix(1.0, 1.24, smoothstep(3.8, 9.6, rawPxCss));
 
           // Ryoji Ikeda horizontal telemetry bands & binary/decimal numeric stream
           float band = floor(position.y * 85.0);
@@ -2489,15 +2467,15 @@ if (hostEl) {
               outCol = monoTone * (mix(0.24, 0.44, shadeEff) * toneScale * inkComp + vRim * 0.22);
               opacityWeight = mix(0.42, 0.68, shadeEff) * mix(1.0, inkComp, 0.5);
             } else {
-              outCol = monoTone * (mix(0.04, 1.00, shadeEff) * toneScale * vCloseBoost * cadence * inkComp);
-              opacityWeight = mix(0.16, 1.0, smoothstep(0.0, 0.80, shadeEff)) * mix(0.50, 1.0, toneScale) * mix(1.0, inkComp, 0.5);
+              outCol = monoTone * (mix(0.14, 1.00, shadeEff) * toneScale * vCloseBoost * cadence * inkComp);
+              opacityWeight = mix(0.28, 1.0, smoothstep(0.0, 0.78, shadeEff)) * mix(0.58, 1.0, toneScale) * mix(1.0, inkComp, 0.5);
             }
           }
 
           float closeInkFactor = uInvert > 0.5 ? mix(1.0, closeDepthShade, 0.35) : 1.0;
           float closeColFactor = uInvert > 0.5 ? 1.0 : closeDepthShade;
           float ink = glyph * edgeFade * vEnergyAtten * opacityWeight * closeInkFactor * uMountFade;
-          if (ink < 0.02) discard;
+          if (ink < 0.0006) discard;
           vec3 rawCol = outCol * closeColFactor;
           // Soft highlight shoulder prevents close-up specular white clipping while preserving crisp legibility
           vec3 softCol = uInvert > 0.5 ? rawCol : (rawCol / (1.0 + max(vec3(0.0), rawCol - 0.86) * 0.65));
@@ -4856,9 +4834,9 @@ if (hostEl) {
       if (state.flowEnabled && pu.uTime) {
         pu.uTime.value = nowFlowTs * 0.001;
       }
-      if (pu.uMountFade && pu.uMountFade.value < 0.999) {
-        const ft = Math.min(1, (performance.now() - state.mountFadeStartTs) / 550);
-        pu.uMountFade.value = 1 - Math.pow(1 - ft, 3);
+      if (pu.uMountFade && pu.uMountFade.value < 1.0) {
+        const ft = Math.min(1, (performance.now() - state.mountFadeStartTs) / 480);
+        pu.uMountFade.value = ft >= 1 ? 1.0 : 1 - Math.pow(1 - ft, 3);
       }
       if (pu.uAudioBreath) {
         pu.uAudioBreath.value = 1.0;

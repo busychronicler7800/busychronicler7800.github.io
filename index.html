@@ -38,7 +38,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=9" />
   <link rel="stylesheet" href="anatomy_panel.css?v=2" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=20" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=21" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -108,7 +108,7 @@
   <main>
     <!-- 01. 3D ANATOMY VIEWER (FIRST SCREEN) -->
     <section id="sec-anatomy3d" class="section active">
-      <div class="av-embedded-wrap" id="av-root-shell">
+      <div class="av-embedded-wrap av-controls-collapsed" id="av-root-shell">
         <div class="av-status-bar">
           <div class="av-status-bar-head">
             <div class="av-status-left">
@@ -118,9 +118,9 @@
               type="button"
               class="btn-outline av-top-btn av-controls-toggle-btn"
               id="btn-av-controls-toggle"
-              aria-expanded="true"
+              aria-expanded="false"
               aria-controls="av-status-wrap"
-            >HIDE UI</button>
+            >CONTROLS</button>
           </div>
           <div class="av-status-wrap" id="av-status-wrap">
             <div class="av-top-controls" role="group" aria-label="렌더링 모드, 표기 방식 및 컬러 제어">
@@ -832,7 +832,7 @@
   <script src="js/footprints.js?v=4a"></script>
   <script src="js/push.js?v=1"></script>
   <script src="js/anatomy_panel.js?v=1"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=45"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=46"></script>
 </body>
 </html>
 
