@@ -27,7 +27,7 @@
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=9" />
-  <link rel="stylesheet" href="anatomy_viewer.css?v=21" />
+  <link rel="stylesheet" href="anatomy_viewer.css?v=22" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="importmap">
     {
@@ -136,22 +136,9 @@
           <div class="av-telemetry" id="av-telemetry" hidden></div>
         </div>
 
-        <div class="av-hud">
-          <div class="av-controls">
-            <button type="button" class="btn-outline" id="btn-av-isolate" disabled>ISOLATE : OFF</button>
-            <button type="button" class="btn-outline" id="btn-av-hide" disabled>HIDE</button>
-            <button type="button" class="btn-outline" id="btn-av-reset">RESET</button>
-            <button type="button" class="btn-outline" id="btn-av-wireframe">WIREFRAME : OFF</button>
-            <button type="button" class="btn-outline" id="btn-av-autorotate">ROTATE : OFF</button>
-          </div>
-        </div>
-
         <div class="av-guide-bar" id="av-guide-bar" aria-hidden="true">
-          <span class="av-guide-text" id="av-guide-text">DRAG 회전 · SCROLL 확대 · CLICK 근육 정보</span>
-          <span class="av-sound-hint" id="av-sound-hint">
-            <span class="av-sound-dot"></span>
-            <span>TAP FOR SOUND</span>
-          </span>
+          <span class="av-guide-text" id="av-guide-text">DRAG ROTATE · SCROLL ZOOM · CLICK INSPECT</span>
+          <span class="av-sound-hint" id="av-sound-hint">· TAP FOR SOUND</span>
         </div>
 
         <!-- NON-ADMIN / LICENSE PROTECTION OVERLAY -->
@@ -249,6 +236,6 @@
   </div>
 
   <script src="js/theme.js?v=2"></script>
-  <script type="module" src="js/anatomy_viewer.js?v=46"></script>
+  <script type="module" src="js/anatomy_viewer.js?v=47"></script>
 </body>
 </html>

@@ -462,8 +462,8 @@ if (hostEl) {
     window.innerWidth <= 768;
   if (guideTextEl) {
     guideTextEl.textContent = isTouchDevice
-      ? "드래그 회전 · 두 손가락 확대 · 탭 근육 선택"
-      : "DRAG 회전 · SCROLL 확대 · CLICK 근육 정보";
+      ? "DRAG ROTATE · PINCH ZOOM · TAP INSPECT"
+      : "DRAG ROTATE · SCROLL ZOOM · CLICK INSPECT";
   }
 
   function syncSoundHint() {
