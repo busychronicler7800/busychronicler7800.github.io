@@ -19,7 +19,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v35";
+const CACHE_SCHEMA_VERSION = "v36";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -1079,10 +1079,10 @@ if (hostEl) {
   function makeAtlasDataTexture(atlasData, atlasDim) {
     const tex = new THREE.DataTexture(atlasData, atlasDim, atlasDim, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.flipY = false;
-    tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = maxAnisotropy;
+    tex.anisotropy = 1;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.colorSpace = THREE.NoColorSpace;
@@ -1130,9 +1130,9 @@ if (hostEl) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    // High-contrast 2048px+ glyph atlas with generous padding to prevent mip bleed
-    const hangulFont = `600 ${Math.floor(cellSize * 0.58)}px "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif`;
-    const monoFont = `600 ${Math.floor(cellSize * 0.62)}px "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace`;
+    // High-contrast 2048px+ bold glyph atlas (prevents thin glyphs like I/1/L from dropping out)
+    const hangulFont = `700 ${Math.floor(cellSize * 0.60)}px "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif`;
+    const monoFont = `700 ${Math.floor(cellSize * 0.64)}px "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace`;
 
     for (let i = 1; i < chars.length; i++) {
       const ch = chars[i];
@@ -1923,13 +1923,15 @@ if (hostEl) {
     if (!charIdxAttr || !atlas) return;
     const arr = charIdxAttr.array;
 
+    const fallbackGlyphIdx = Math.max(1, atlas.charMap.get("M") || atlas.charMap.get("A") || 1);
     const toIdxArr = (phrase) => {
+      const cleaned = String(phrase || "").replace(/\s+/g, "");
       const out = [];
-      for (const ch of phrase) {
+      for (const ch of cleaned) {
         const idx = atlas.charMap.get(ch);
-        if (idx !== undefined) out.push(idx);
+        if (idx !== undefined && idx > 0) out.push(idx);
       }
-      return out.length > 0 ? out : [0];
+      return out.length > 0 ? out : [fallbackGlyphIdx];
     };
 
     for (const mesh of meshes) {
@@ -2032,10 +2034,12 @@ if (hostEl) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vec3 Nocc = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
+        vec3 shrunkPos = position - Nocc * 0.0014;
+        vec4 mvPos = modelViewMatrix * vec4(shrunkPos, 1.0);
         float viewDist = max(0.005, -mvPos.z);
         vec3 Vdir = length(mvPos.xyz) > 1e-4 ? normalize(-mvPos.xyz) : vec3(0.0, 0.0, 1.0);
-        mvPos.xyz -= Vdir * (0.0012 + viewDist * 0.00035);
+        mvPos.xyz -= Vdir * (0.0018 + viewDist * 0.00045);
         gl_Position = projectionMatrix * mvPos;
       }
     `;
@@ -2052,8 +2056,8 @@ if (hostEl) {
       depthWrite: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 1.2,
-      polygonOffsetUnits: 2.0,
+      polygonOffsetFactor: 2.5,
+      polygonOffsetUnits: 2.5,
     });
 
     const occMatWire = new THREE.ShaderMaterial({
@@ -2212,44 +2216,36 @@ if (hostEl) {
 
           vec3 Nobj = length(aNormal) > 1e-4 ? normalize(aNormal) : vec3(0.0, 0.0, 1.0);
           vec3 flowOffset = vec3(0.0);
-          float flowEnv = 1.0;
-          float flowMod = 1.0;
           if (uFlowMix > 0.001) {
-            // Surface-following water flow: steepest-descent gravity tangent + orthogonal contour curl
+            // Closed-loop continuous surface sliding (100% constant alpha=1.0, zero fade-out gaps, zero teleport)
             vec3 downRef = abs(Nobj.y) > 0.94 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0);
             vec3 tDown = normalize(downRef - Nobj * dot(downRef, Nobj));
             vec3 tCross = normalize(cross(Nobj, tDown));
 
             float seed = fract(sin(dot(position.xz * 47.3 + position.y * 29.1, vec2(12.9898, 78.233))) * 43758.5453);
-            float speed = mix(0.22, 0.36, seed);
-            float phase = fract(seed + aFlowCol * 0.017 + position.y * 1.4 + uFlowTime * speed);
-            float glide = (phase - 0.5) * 0.056;
-            float curl = sin(phase * 6.2831853 + position.y * 16.0 + seed * 6.2831853) * 0.0072;
+            float theta = uFlowTime * mix(1.15, 1.65, seed) - position.y * 6.5 + aFlowCol * 0.14 + seed * 6.2831853;
+            float slideDown = sin(theta) * 0.0095 + sin(theta * 2.0 + seed * 3.14159) * 0.0022;
+            float slideCross = cos(theta * 0.85 + position.y * 10.0) * 0.0048;
 
-            flowOffset = (tDown * glide + tCross * curl) * uFlowMix;
-            // Smooth fade-in/out at wrap boundaries -> zero teleport or flicker
-            float env = smoothstep(0.0, 0.18, phase) * smoothstep(1.0, 0.82, phase);
-            flowEnv = mix(1.0, env, uFlowMix);
-            float wave = 0.5 + 0.5 * sin(position.y * 7.0 - uFlowTime * 1.9);
-            flowMod = mix(1.0, mix(0.92, 1.08, wave), uFlowMix);
+            flowOffset = (tDown * slideDown + tCross * slideCross) * uFlowMix;
           }
-          vec3 liftedPos = position + flowOffset + Nobj * 0.00035;
+          vec3 liftedPos = position + flowOffset + Nobj * 0.0014;
           vec3 Nraw = normalMatrix * Nobj;
           vec3 N = length(Nraw) > 1e-4 ? normalize(Nraw) : vec3(0.0, 0.0, 1.0);
           vec4 mvPosition = modelViewMatrix * vec4(liftedPos, 1.0);
           vec3 V = length(mvPosition.xyz) > 1e-4 ? normalize(-mvPosition.xyz) : vec3(0.0, 0.0, 1.0);
           float ndotv = dot(N, V);
 
-          // 24-bit depth buffer allows tight clearance: blocks underlying muscle bleed-through with zero flicker
-          if (ndotv < -0.10) {
+          // Backface guard with comfortable margin so grazing front-face glyphs never vanish
+          if (ndotv < -0.14) {
             gl_PointSize = 0.0;
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
 
           float dist = max(0.014, -mvPosition.z);
-          float grazingComp = (1.0 - clamp(abs(ndotv), 0.0, 1.0)) * 0.0007;
-          float viewPull = min(0.0009 + dist * 0.00025 + grazingComp, max(0.0, dist - 0.016));
+          float grazingComp = (1.0 - clamp(abs(ndotv), 0.0, 1.0)) * 0.0012;
+          float viewPull = min(0.0016 + dist * 0.00035 + grazingComp, max(0.0, dist - 0.016));
           mvPosition.xyz += V * viewPull;
           gl_Position = projectionMatrix * mvPosition;
 
@@ -2307,9 +2303,9 @@ if (hostEl) {
           vDigitIdx = uDigitBase + rawDigit;
           vBandTone = mix(0.86, 1.08, step(0.48, fract(band * 0.25)));
 
-          // Pure continuous surface-following FLOW (glyph keeps its own static character, zero swap flicker)
-          vFlowEnv = flowEnv;
-          vFlowMod = flowMod;
+          // Constant visibility (zero alpha fade-out or brightness flicker)
+          vFlowEnv = 1.0;
+          vFlowMod = 1.0;
         }
       `,
       fragmentShader: `
@@ -2341,8 +2337,9 @@ if (hostEl) {
         varying float vFlowMod;
 
         vec4 sampleGlyphCell(float idx, vec2 localCoord) {
-          float col = mod(idx, uGridSize);
-          float row = floor(idx / uGridSize);
+          float snappedIdx = floor(idx + 0.5);
+          float col = mod(snappedIdx, uGridSize);
+          float row = floor(snappedIdx / uGridSize);
           vec2 uv = vec2(
             (col + localCoord.x) / uGridSize,
             (row + localCoord.y) / uGridSize
@@ -2370,8 +2367,8 @@ if (hostEl) {
         void main() {
           float closeAmt = smoothstep(5.5, 13.0, vRawPxCss);
           float edgeFade = smoothstep(
-            mix(-0.08, 0.06, closeAmt),
-            mix(0.20, 0.36, closeAmt),
+            mix(-0.12, -0.02, closeAmt),
+            mix(0.16, 0.28, closeAmt),
             vFacing
           );
           if (edgeFade <= 0.0008) discard;
@@ -2399,7 +2396,8 @@ if (hostEl) {
             texel = mix(t0, t1, blend);
             glyph = mix(g0, g1, blend);
           } else {
-            float charIdx = uScriptMode > 1.5 ? vCharIdx.z : (uScriptMode > 0.5 ? vCharIdx.y : vCharIdx.x);
+            float rawCharIdx = uScriptMode > 1.5 ? vCharIdx.z : (uScriptMode > 0.5 ? vCharIdx.y : vCharIdx.x);
+            float charIdx = floor(rawCharIdx + 0.5);
             if (charIdx < 0.5) discard;
             texel = sampleGlyphCell(charIdx, localCoord);
             glyph = evalNyquistLodGlyph(texel, shadeEff, vRawPxCss, vPtSizePhys, gl_PointCoord);
@@ -2498,9 +2496,9 @@ if (hostEl) {
 
           float closeInkFactor = uInvert > 0.5 ? mix(1.0, closeDepthShade, 0.35) : 1.0;
           float closeColFactor = uInvert > 0.5 ? 1.0 : closeDepthShade;
-          float ink = glyph * edgeFade * vEnergyAtten * opacityWeight * closeInkFactor * uMountFade * vFlowEnv;
-          if (ink < 0.0006) discard;
-          vec3 rawCol = outCol * closeColFactor * vFlowMod * (uInvert > 0.5 ? 1.0 : uAudioBreath);
+          float ink = glyph * edgeFade * vEnergyAtten * opacityWeight * closeInkFactor * uMountFade;
+          if (ink < 0.02) discard;
+          vec3 rawCol = outCol * closeColFactor;
           // Soft highlight shoulder prevents close-up specular white clipping while preserving crisp legibility
           vec3 softCol = uInvert > 0.5 ? rawCol : (rawCol / (1.0 + max(vec3(0.0), rawCol - 0.86) * 0.65));
           vec3 finalCol = clamp(softCol, 0.0, 1.0);
@@ -2601,13 +2599,15 @@ if (hostEl) {
     const pointOffsets = new Uint32Array(meshes.length);
     const pointCounts = new Uint32Array(meshes.length);
 
+    const fallbackGlyphIdx = Math.max(1, atlas.charMap.get("M") || atlas.charMap.get("A") || 1);
     const toIdxArr = (phrase) => {
+      const cleaned = String(phrase || "").replace(/\s+/g, "");
       const out = [];
-      for (const ch of phrase) {
+      for (const ch of cleaned) {
         const idx = atlas.charMap.get(ch);
-        if (idx !== undefined) out.push(idx);
+        if (idx !== undefined && idx > 0) out.push(idx);
       }
-      return out.length > 0 ? out : [0];
+      return out.length > 0 ? out : [fallbackGlyphIdx];
     };
 
     let ptCursor = 0;
@@ -2863,14 +2863,14 @@ if (hostEl) {
     for (let mIdx = 0; mIdx < count; mIdx++) {
       const mesh = state.meshes[mIdx];
       const terms = mesh.userData.terms || getMeshTermSet(mesh.name, Boolean(mesh.userData.isBone));
-      const str = String(terms[key] || terms.eng || "MUSCLE");
+      const str = String(terms[key] || terms.eng || "MUSCLE").replace(/\s+/g, "");
       const idxs = [];
       for (const ch of str) {
         const ci = cmap.get(ch);
-        if (ci !== undefined) idxs.push(ci);
+        if (ci !== undefined && ci > 0) idxs.push(ci);
         if (idxs.length >= 63) break;
       }
-      if (idxs.length === 0) idxs.push(0);
+      if (idxs.length === 0) idxs.push(Math.max(1, cmap.get("M") || 1));
       const rowOff = mIdx * 64 * 4;
       pData[rowOff] = idxs.length & 255;
       for (let k = 0; k < idxs.length; k++) {
@@ -3178,13 +3178,15 @@ if (hostEl) {
     const pointOffsets = new Uint32Array(rawMeshes.length);
     const pointCounts = new Uint32Array(rawMeshes.length);
 
+    const fallbackWorkerGlyph = Math.max(1, sheet.charMap.get("M") || sheet.charMap.get("A") || 1);
     const toIdxArr = (phrase) => {
+      const cleaned = String(phrase || "").replace(/\s+/g, "");
       const out = [];
-      for (const ch of phrase) {
+      for (const ch of cleaned) {
         const idx = sheet.charMap.get(ch);
-        if (idx !== undefined) out.push(idx);
+        if (idx !== undefined && idx > 0) out.push(idx);
       }
-      return out.length > 0 ? out : [0];
+      return out.length > 0 ? out : [fallbackWorkerGlyph];
     };
 
     let ptCursor = 0;
@@ -3725,13 +3727,15 @@ if (hostEl) {
     // Phase 2: Background Web Worker Full HD Multi-Scale SDF + Contour-Row Point Cloud
     const jobId = ++state.activeWorkerJobId;
     const workerDbSig = computeDbSig();
+    const fallbackWorkerGlyph = Math.max(1, sheet.charMap.get("M") || sheet.charMap.get("A") || 1);
     const toIdxArr = (phrase) => {
+      const cleaned = String(phrase || "").replace(/\s+/g, "");
       const out = [];
-      for (const ch of phrase) {
+      for (const ch of cleaned) {
         const idx = sheet.charMap.get(ch);
-        if (idx !== undefined) out.push(idx);
+        if (idx !== undefined && idx > 0) out.push(idx);
       }
-      return out.length > 0 ? out : [0];
+      return out.length > 0 ? out : [fallbackWorkerGlyph];
     };
     const getPriority = (m) => {
       if (!m.userData.isBone) return 0;
@@ -3740,7 +3744,7 @@ if (hostEl) {
     };
 
     try {
-      const worker = new Worker("js/anatomy_worker.js?v=9");
+      const worker = new Worker("js/anatomy_worker.js?v=10");
       state.activeWorker = worker;
 
       const transferables = [sheet.glyphAlphas.buffer];
@@ -4857,7 +4861,7 @@ if (hostEl) {
         pu.uMountFade.value = 1 - Math.pow(1 - ft, 3);
       }
       if (pu.uAudioBreath) {
-        pu.uAudioBreath.value = state.audioEnabled ? audioEngine.getBreathFactor() : 1.0;
+        pu.uAudioBreath.value = 1.0;
       }
     }
 

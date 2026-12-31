@@ -856,9 +856,14 @@ self.onmessage = function (ev) {
       const isBoneByte = m.isBone ? 255 : 0;
       const toneByte = Math.round(Math.max(0, Math.min(1, m.toneScale !== undefined ? m.toneScale : 1.0)) * 255);
       const sizeByte = Math.round(Math.max(0, Math.min(1, m.sizeScale !== undefined ? m.sizeScale : 1.0)) * 255);
-      const koArr = m.koIdx && m.koIdx.length ? m.koIdx : [0];
-      const hanjaArr = m.hanjaIdx && m.hanjaIdx.length ? m.hanjaIdx : [0];
-      const engArr = m.engIdx && m.engIdx.length ? m.engIdx : [0];
+      const sanitizeIdxArr = (src) => {
+        if (!Array.isArray(src)) return [1];
+        const clean = src.filter((v) => typeof v === "number" && v > 0);
+        return clean.length ? clean : [1];
+      };
+      const koArr = sanitizeIdxArr(m.koIdx);
+      const hanjaArr = sanitizeIdxArr(m.hanjaIdx);
+      const engArr = sanitizeIdxArr(m.engIdx);
 
       for (let i = 0; i < ptCount; i++) {
         const sOff = i * 11;
