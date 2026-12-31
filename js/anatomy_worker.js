@@ -381,8 +381,8 @@ function sampleMeshContourRowsRaw(rawMesh, surfData, mobile, globalGrid) {
   if (rawMesh.suppressGlyphs) return [];
 
   const sizeScale = rawMesh.sizeScale || 1.0;
-  const stepRow = (mobile ? 0.00245 : 0.00172) * sizeScale;
-  const stepCol = (mobile ? 0.00220 : 0.00156) * sizeScale;
+  const stepRow = 0.00172 * sizeScale;
+  const stepCol = 0.00156 * sizeScale;
   const normalOffset = 0.00024;
   const minGap = stepCol * 0.80;
   const minGapSq = minGap * minGap;
@@ -787,29 +787,6 @@ self.onmessage = function (ev) {
     }
     const _tPack0 = performance.now();
     self.postMessage({ type: "progress", jobId, pct: 89 });
-
-    // Mobile WKWebView stability guard: keep total points safely below GPU OOM ceiling while preserving uniform density
-    const MAX_MOBILE_POINTS = 420000;
-    const stride = mobile && totalPoints > MAX_MOBILE_POINTS ? Math.ceil(totalPoints / MAX_MOBILE_POINTS) : 1;
-    if (stride > 1) {
-      let cappedTotal = 0;
-      for (let idx = 0; idx < sampledFlat.length; idx++) {
-        const src = sampledFlat[idx];
-        const count = Math.floor(src.length / 11);
-        if (count <= 12) {
-          cappedTotal += count;
-          continue;
-        }
-        const kept = [];
-        for (let i = 0; i < count; i += stride) {
-          const base = i * 11;
-          for (let k = 0; k < 11; k++) kept.push(src[base + k]);
-        }
-        sampledFlat[idx] = kept;
-        cappedTotal += Math.floor(kept.length / 11);
-      }
-      totalPoints = cappedTotal;
-    }
 
     // 3. Compact Typed-Array Packing (VRAM + IndexedDB friendly)
     const safePts = Math.max(1, totalPoints);

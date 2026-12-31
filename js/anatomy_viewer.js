@@ -19,7 +19,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v37";
+const CACHE_SCHEMA_VERSION = "v38";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -1549,8 +1549,8 @@ if (hostEl) {
     if (opts.suppressGlyphs) return [];
 
     const sizeScale = opts.sizeScale || 1.0;
-    const stepRow = (mobile ? 0.00245 : 0.00172) * sizeScale;
-    const stepCol = (mobile ? 0.00220 : 0.00156) * sizeScale;
+    const stepRow = 0.00172 * sizeScale;
+    const stepCol = 0.00156 * sizeScale;
     const normalOffset = 0.00024;
     const minGap = stepCol * 0.80;
     const minGapSq = minGap * minGap;
@@ -2124,7 +2124,7 @@ if (hostEl) {
     if (bundle.dbSig) state.mountedDbSig = bundle.dbSig;
     updatePhraseTexture();
 
-    const worldSize = mobile ? 0.00182 : 0.00126;
+    const worldSize = 0.00126;
     const h = hostEl.clientHeight || 700;
     const fovRad = (camera.fov * Math.PI) / 180;
     const projScale = h / (2 * Math.tan(fovRad / 2));
@@ -2264,23 +2264,23 @@ if (hostEl) {
           float rim = pow(1.0 - clamp(ndotvF, 0.0, 1.0), 3.4) * 0.16 * smoothstep(0.04, 0.45, diff);
           float hemi = mix(0.86, 1.08, smoothstep(0.05, 1.68, position.y));
 
-          float rawShade = clamp((0.12 + diff * 0.80 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
+          float rawShade = clamp((0.05 + diff * 0.84 + fill + spec + rim) * hemi * aoVal, 0.0, 1.0);
           vRim = rim;
-          vShade = pow(rawShade, 1.15);
+          vShade = pow(rawShade, 1.28);
 
           // Ultra-dense pointillism micro point sizing with safe GPU max clamp
-          float angleShrink = mix(0.90, 1.0, smoothstep(-0.08, 0.40, ndotv));
-          float halftoneScale = mix(0.84, 1.06, smoothstep(0.04, 0.88, vShade));
+          float angleShrink = mix(0.88, 1.0, smoothstep(-0.08, 0.40, ndotv));
+          float halftoneScale = mix(0.80, 1.04, smoothstep(0.04, 0.88, vShade));
           float rawPxCss = (uWorldSize * aMeshMeta.w * halftoneScale * angleShrink * uProjectionScale) / dist;
           float rawPxPhys = rawPxCss * uDpr;
-          float ptSizePhys = clamp(rawPxPhys, 2.1 * uDpr, uMaxPointSize);
+          float ptSizePhys = clamp(rawPxPhys, 1.8 * uDpr, uMaxPointSize);
           gl_PointSize = ptSizePhys;
 
           vRawPxCss = rawPxCss;
           vPtSizePhys = ptSizePhys;
-          float areaRatio = clamp(rawPxPhys / max(ptSizePhys, 1.0), 0.14, 1.0);
-          vEnergyAtten = pow(areaRatio, 1.35) * mix(0.88, 1.0, smoothstep(1.2, 4.4, rawPxCss));
-          vCloseBoost = mix(1.0, 1.24, smoothstep(3.8, 9.6, rawPxCss));
+          float areaRatio = clamp(rawPxPhys / max(ptSizePhys, 1.0), 0.06, 1.0);
+          vEnergyAtten = pow(areaRatio, 1.56) * mix(0.80, 1.0, smoothstep(1.2, 4.4, rawPxCss));
+          vCloseBoost = mix(1.0, 1.28, smoothstep(3.8, 9.6, rawPxCss));
 
           // Ryoji Ikeda horizontal telemetry bands & binary/decimal numeric stream
           float band = floor(position.y * 85.0);
@@ -2482,8 +2482,8 @@ if (hostEl) {
               outCol = monoTone * (mix(0.24, 0.44, shadeEff) * toneScale * inkComp + vRim * 0.22);
               opacityWeight = mix(0.42, 0.68, shadeEff) * mix(1.0, inkComp, 0.5);
             } else {
-              outCol = monoTone * (mix(0.14, 1.00, shadeEff) * toneScale * vCloseBoost * cadence * inkComp);
-              opacityWeight = mix(0.28, 1.0, smoothstep(0.0, 0.78, shadeEff)) * mix(0.58, 1.0, toneScale) * mix(1.0, inkComp, 0.5);
+              outCol = monoTone * (mix(0.04, 1.00, shadeEff) * toneScale * vCloseBoost * cadence * inkComp);
+              opacityWeight = mix(0.16, 1.0, smoothstep(0.0, 0.80, shadeEff)) * mix(0.50, 1.0, toneScale) * mix(1.0, inkComp, 0.5);
             }
           }
 
@@ -3750,7 +3750,7 @@ if (hostEl) {
     };
 
     try {
-      const worker = new Worker("js/anatomy_worker.js?v=11");
+      const worker = new Worker("js/anatomy_worker.js?v=12");
       state.activeWorker = worker;
 
       const transferables = [sheet.glyphAlphas.buffer];
