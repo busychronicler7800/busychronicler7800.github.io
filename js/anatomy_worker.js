@@ -750,6 +750,7 @@ self.onmessage = function (ev) {
     // 1. Off-thread 4-channel Multi-Scale SDF + Gaussian LOD Atlas
     const { atlasData, atlasDim } = buildSdfAtlasFromAlphas(glyphAlphas, charsCount, cellSize, gridSize);
     const _tAtlas = performance.now();
+    self.postMessage({ type: "progress", jobId, pct: 52 });
 
     // 2. Priority-ordered geometry smoothing + contour-row sampling
     const globalGrid = new Map();
@@ -763,6 +764,7 @@ self.onmessage = function (ev) {
     let totalPoints = 0;
     let _extractMs = 0;
     let _sampleMs = 0;
+    const totalMeshes = Math.max(1, sortedOrder.length);
 
     for (let s = 0; s < sortedOrder.length; s++) {
       const { m, idx } = sortedOrder[s];
@@ -777,8 +779,37 @@ self.onmessage = function (ev) {
       _sampleMs += performance.now() - _te1;
       sampledFlat[idx] = pts;
       totalPoints += Math.floor(pts.length / 11);
+
+      if ((s & 7) === 7 || s === sortedOrder.length - 1) {
+        const pct = 52 + ((s + 1) / totalMeshes) * 34;
+        self.postMessage({ type: "progress", jobId, pct });
+      }
     }
     const _tPack0 = performance.now();
+    self.postMessage({ type: "progress", jobId, pct: 89 });
+
+    // Mobile WKWebView stability guard: keep total points safely below GPU OOM ceiling while preserving uniform density
+    const MAX_MOBILE_POINTS = 420000;
+    const stride = mobile && totalPoints > MAX_MOBILE_POINTS ? Math.ceil(totalPoints / MAX_MOBILE_POINTS) : 1;
+    if (stride > 1) {
+      let cappedTotal = 0;
+      for (let idx = 0; idx < sampledFlat.length; idx++) {
+        const src = sampledFlat[idx];
+        const count = Math.floor(src.length / 11);
+        if (count <= 12) {
+          cappedTotal += count;
+          continue;
+        }
+        const kept = [];
+        for (let i = 0; i < count; i += stride) {
+          const base = i * 11;
+          for (let k = 0; k < 11; k++) kept.push(src[base + k]);
+        }
+        sampledFlat[idx] = kept;
+        cappedTotal += Math.floor(kept.length / 11);
+      }
+      totalPoints = cappedTotal;
+    }
 
     // 3. Compact Typed-Array Packing (VRAM + IndexedDB friendly)
     const safePts = Math.max(1, totalPoints);

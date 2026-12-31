@@ -19,7 +19,7 @@ const DRACO_DECODER_PATH = "https://unpkg.com/three@0.169.0/examples/jsm/libs/dr
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const CACHE_DB_NAME = "bc7800_anatomy_cache_v1";
 const CACHE_STORE_NAME = "bundles";
-const CACHE_SCHEMA_VERSION = "v36";
+const CACHE_SCHEMA_VERSION = "v37";
 
 const ASCII_RAMP = ["-", "=", "+", "*", "#", "%", "@"];
 
@@ -2068,6 +2068,20 @@ if (hostEl) {
     state.occWireMesh = occWireMesh;
     scene.add(occWireMesh);
 
+    function waitForValidViewport(maxWaitMs = 2000) {
+      return new Promise((resolve) => {
+        const t0 = performance.now();
+        const check = () => {
+          if ((hostEl.clientWidth > 0 && hostEl.clientHeight > 0) || performance.now() - t0 >= maxWaitMs) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(check);
+        };
+        check();
+      });
+    }
+
     // 3. Single-Draw-Call Halftone Multi-Scale SDF Point-Cloud Geometry (compact typed arrays)
     const ptGeom = new THREE.BufferGeometry();
     ptGeom.setAttribute("position", new THREE.BufferAttribute(bundle.positions, 3));
@@ -2080,6 +2094,7 @@ if (hostEl) {
       ? bundle.flowColU16
       : new Uint16Array(Math.max(1, bundle.totalPoints));
     ptGeom.setAttribute("aFlowCol", new THREE.BufferAttribute(flowArr, 1, false));
+    ptGeom.setDrawRange(0, Infinity);
     ptGeom.computeBoundingSphere();
 
     // 4. Compact 64x256 Phrase Lookup Texture for GPU-only Ryoji Ikeda Micro-Text FLOW
@@ -2141,7 +2156,7 @@ if (hostEl) {
         uDigitBase: { value: digitBase },
         uTick: { value: 0.0 },
         uAccumScale: { value: ACCUM_SCALE },
-        uMountFade: { value: preserveCamera ? 1.0 : 0.0 },
+        uMountFade: { value: 1.0 },
         uAudioBreath: { value: 1.0 },
       },
       vertexShader: `
@@ -2497,20 +2512,39 @@ if (hostEl) {
     mergedPoints.renderOrder = 2;
     mergedPoints.frustumCulled = false;
     state.mergedPoints = mergedPoints;
-    if (!preserveCamera) {
-      state.mountFadeStartTs = performance.now();
-    }
+    state.mountFadeStartTs = performance.now();
     pointsRoot.add(mergedPoints);
 
-    resizeRenderer();
-    if (!preserveCamera) {
-      fitCameraToModel(false);
-    }
-    applyVisualState();
-    if (!state.hasPlayedIntro) {
-      triggerIntroOrbit();
-      finishBootLoader();
-    }
+    waitForValidViewport().then(() => {
+      resizeRenderer();
+      if (!preserveCamera) {
+        fitCameraToModel(false);
+      }
+      applyVisualState();
+      setBootProgress(93);
+
+      try {
+        renderer.compile(pointsScene, camera);
+        renderer.compile(scene, camera);
+        renderer.compile(compositeScene, compositeCam);
+        renderFrame();
+      } catch (_err) {
+        // Non-fatal compile guard
+      }
+      setBootProgress(98);
+
+      // Strict Ready Gate: require 2 consecutive real rendered frames before dismissing progress bar
+      requestAnimationFrame(() => {
+        renderFrame();
+        requestAnimationFrame(() => {
+          renderFrame();
+          if (!state.hasPlayedIntro) {
+            triggerIntroOrbit();
+          }
+          finishBootLoader();
+        });
+      });
+    });
   }
 
   function buildFullBundleSync(meshes, totalTris, totalPoints, atlas, mobile) {
@@ -3642,6 +3676,9 @@ if (hostEl) {
 
     await Promise.all([
       fontsReadyPromise,
+      document.fonts && document.fonts.ready
+        ? Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 2000))])
+        : Promise.resolve(),
       Promise.race([dbReadyPromise, new Promise((r) => setTimeout(r, 700))]),
     ]);
 
@@ -3681,28 +3718,19 @@ if (hostEl) {
       return;
     }
 
-    // Phase 1: Instant Fast Preview (< 80ms)
+    // Strict Ready Gate: rasterize glyph sheet & build 100% full HD point cloud in worker before revealing scene
+    setBootProgress(46);
     const sheet = rasterizeGlyphSheet(rawMeshes, mobile);
     const extractedInfo = extractRawMeshesForWorker(rawMeshes);
-    const previewBundle = buildInstantPreviewBundle(rawMeshes, extractedInfo, sheet, mobile);
-    mountPackedPointCloud(previewBundle, mobile, true);
-
-    const previewMs = Math.round(performance.now() - bootStartTs);
-    window.__avBootTiming.previewMs = previewMs;
-    hostEl.dataset.previewMs = String(previewMs);
-    hostEl.dataset.cacheHit = "0";
 
     if (modelStatusEl) {
       modelStatusEl.textContent = `${statusLabel} · HD...`;
       modelStatusEl.classList.toggle("is-live", isLiveModel);
     }
-    if (meshCounterEl) {
-      meshCounterEl.textContent = `${rawMeshes.length} MESH · PREVIEW`;
-    }
     renderMeshChips(searchEl ? searchEl.value : "");
     renderDetailPanel(false);
 
-    // Phase 2: Background Web Worker Full HD Multi-Scale SDF + Contour-Row Point Cloud
+    // Off-thread Web Worker Full HD Multi-Scale SDF + Contour-Row Point Cloud
     const jobId = ++state.activeWorkerJobId;
     const workerDbSig = computeDbSig();
     const fallbackWorkerGlyph = Math.max(1, sheet.charMap.get("M") || sheet.charMap.get("A") || 1);
@@ -3722,7 +3750,7 @@ if (hostEl) {
     };
 
     try {
-      const worker = new Worker("js/anatomy_worker.js?v=10");
+      const worker = new Worker("js/anatomy_worker.js?v=11");
       state.activeWorker = worker;
 
       const transferables = [sheet.glyphAlphas.buffer];
@@ -3771,6 +3799,10 @@ if (hostEl) {
       worker.onmessage = (ev) => {
         const msg = ev.data || {};
         if (msg.jobId !== state.activeWorkerJobId) return;
+        if (msg.type === "progress") {
+          setBootProgress(msg.pct);
+          return;
+        }
         try {
           worker.terminate();
         } catch (_err) {
@@ -3812,7 +3844,7 @@ if (hostEl) {
           pointCounts: msg.pointCounts,
         };
 
-        mountPackedPointCloud(hdBundle, mobile, true);
+        mountPackedPointCloud(hdBundle, mobile, false);
         if (computeDbSig() !== workerDbSig) {
           rebuildAllGlyphIndices();
         }
@@ -3876,24 +3908,21 @@ if (hostEl) {
   function loadGlbFromUrl(url, statusLabel, allowLocalFallback = true) {
     hideLockOverlay();
     if (modelStatusEl && !state.mountedFromCache) modelStatusEl.textContent = "LOADING 3D...";
-    setBootProgress(26, "모델 다운로드 중 · FETCHING GLB");
+    setBootProgress(10);
     gltfLoader.load(
       url,
       (gltf) => {
-        setBootProgress(86, "포인트클라우드 생성 중 · BUILDING SCULPTURE");
+        setBootProgress(45);
         finalizeLoadedScene(gltf.scene, statusLabel, true);
       },
       (xhr) => {
         if (!xhr || state.mountedFromCache) return;
         if (xhr.lengthComputable && xhr.total > 0) {
           const ratio = Math.min(1, xhr.loaded / xhr.total);
-          const mbDone = (xhr.loaded / (1024 * 1024)).toFixed(1);
-          const mbTot = (xhr.total / (1024 * 1024)).toFixed(1);
-          setBootProgress(26 + ratio * 54, `모델 다운로드 중 · ${mbDone} / ${mbTot} MB`);
+          setBootProgress(10 + ratio * 35);
         } else if (xhr.loaded > 0) {
-          const mbDone = (xhr.loaded / (1024 * 1024)).toFixed(1);
-          const approx = 26 + Math.min(50, (xhr.loaded / (8 * 1024 * 1024)) * 50);
-          setBootProgress(approx, `모델 다운로드 중 · ${mbDone} MB`);
+          const approx = 10 + Math.min(34, (xhr.loaded / (8 * 1024 * 1024)) * 34);
+          setBootProgress(approx);
         }
       },
       (err) => {
