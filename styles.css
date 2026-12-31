@@ -4579,11 +4579,14 @@ body.mobile-nav-open {
 
 @media (max-width: 768px) {
   header {
-    display: flex;
-    flex-wrap: nowrap;
-    justify-content: space-between;
-    align-items: center;
-    padding: 12px 14px;
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    height: 46px;
+    min-height: 46px;
+    padding: 0 14px !important;
     gap: 10px;
   }
 
@@ -4594,12 +4597,17 @@ body.mobile-nav-open {
 
   .header-menu-btn {
     display: inline-flex;
+    width: 34px;
+    height: 32px;
+    flex-shrink: 0;
   }
 
   .brand {
-    font-size: 0.84rem;
-    letter-spacing: 0.1em;
+    font-size: 0.80rem;
+    letter-spacing: 0.09em;
+    line-height: 1;
     white-space: nowrap;
+    flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
