@@ -4208,38 +4208,71 @@ html, body {
   border-color: #111111;
 }
 
-/* 03. BIO & ECOSYSTEM */
-[data-theme="light"] #bio-ecosystem-box .eco-card-min {
-  background: var(--bg);
-  border-color: var(--line);
+/* 03. BIO (MINIMAL PROFILE BLOCK) */
+.bio-minimal-card {
+  max-width: 520px;
+  margin: 24px auto 0;
+  padding: 28px 26px;
+}
+
+.bio-minimal-name {
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
   color: var(--fg);
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
 }
 
-[data-theme="light"] #bio-ecosystem-box .eco-card-min:hover {
-  background: var(--surface-elev);
-  border-color: var(--fg);
+.bio-minimal-links {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
 }
 
-[data-theme="light"] #bio-ecosystem-box .eco-card-ico svg {
-  filter: invert(1);
+.bio-minimal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-subtle);
+  text-decoration: none;
+  color: var(--fg);
+  transition: opacity 0.15s ease;
 }
 
-[data-theme="light"] #bio-ecosystem-box .eco-card-title {
-  color: #111111;
+.bio-minimal-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
 }
 
-[data-theme="light"] #bio-ecosystem-box .eco-card-tag {
-  border-color: var(--line);
-  color: var(--text-sub);
-  background: var(--panel);
+.bio-minimal-row:hover {
+  opacity: 0.68;
 }
 
-[data-theme="light"] #bio-ecosystem-box .eco-card-desc {
-  color: var(--text-body);
+.bio-minimal-key {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  flex-shrink: 0;
 }
 
-[data-theme="light"] #bio-ecosystem-box .eco-infra-bar {
-  border-top-color: var(--line);
+.bio-minimal-val {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+  color: var(--fg);
+  text-align: right;
+  word-break: break-all;
+}
+
+@media (max-width: 768px) {
+  .bio-minimal-card {
+    margin-top: 8px;
+    padding: 22px 18px;
+  }
 }
 
 [data-theme="light"] .tool-chip {
